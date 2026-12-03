@@ -1,0 +1,65 @@
+# Defaults, safe on a local cluster; values-dev.yaml and values-prod.yaml override them. The pipeline sets
+# image.repository, image.tag (sha-<commit>) and image.digest with --set-string. There is no secret anywhere: all of
+# config.json is public.
+#
+# Install the release as "web": the Service takes the release's name, and the gateway routes "/" to the Service "web".
+
+image:
+  repository: docker.io/example/web
+  tag: latest
+  # sha256:... of the image the pipeline built; when set, the Pod runs exactly that image.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+
+service:
+  port: 8080
+
+podAnnotations: {}
+
+# Rendered into the config.json of a ConfigMap, which is mounted over the image's file; the page reads it on load.
+# The container also takes the origin of the issuer from it at start for the Content-Security-Policy. The keys are
+# described in README.md.
+config:
+  # The Keycloak realm as the browser reaches it, which is also the "iss" of the tokens.
+  issuer: http://localhost:8081/realms/chance
+  clientId: web
+  # "" keeps the API calls on this origin, behind the gateway.
+  apiBase: ""
+  # The paths of payments' DEPOSIT_SUCCESS_URL and DEPOSIT_CANCEL_URL.
+  depositSuccessPath: /deposits/success
+  depositCancelPath: /deposits/cancelled
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 16Mi
+  limits:
+    memory: 64Mi
+
+probes:
+  startup:
+    path: /healthz
+    periodSeconds: 2
+    failureThreshold: 30
+  readiness:
+    path: /healthz
+    periodSeconds: 10
+    failureThreshold: 3
+  liveness:
+    path: /healthz
+    periodSeconds: 10
+    failureThreshold: 3
+
+# Lets only the API gateway reach the HTTP port. Needs a network policy engine in the cluster (plan section 9).
+networkPolicy:
+  enabled: false
+  gatewayNamespaceLabels:
+    kubernetes.io/metadata.name: gateway
+  gatewayPodLabels:
+    app.kubernetes.io/name: traefik
+
+# "helm test" after each deploy, through the Service: the health endpoint, config.json and the cache rule of index.html.
+smokeTest:
+  image: docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4

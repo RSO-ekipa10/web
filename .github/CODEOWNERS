@@ -1,0 +1,3 @@
+# What runs in prod: the pipeline and the chart. The other team member reviews changes to them.
+/.github/ @radov02 @DominikkMaximus
+/helm/ @radov02 @DominikkMaximus

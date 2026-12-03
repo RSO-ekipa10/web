@@ -1,0 +1,11 @@
+# Only what the image build reads; everything else (tests, chart, reports, secrets of a local .env) stays out.
+*
+!package.json
+!package-lock.json
+!.npmrc
+!index.html
+!tsconfig.json
+!vite.config.ts
+!public/
+!src/
+!nginx/

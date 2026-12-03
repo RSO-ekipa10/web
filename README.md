@@ -34,7 +34,8 @@ another gateway, start it with `GATEWAY_URL=http://host:port npm run dev`. The s
 `issuer` of `public/config.json` (`http://localhost:8081/realms/chance`). PKCE only works in a secure context, which
 means https or `localhost`.
 
-Checks, the same ones the pipeline runs:
+The first three are the checks of the pipeline; the image build only bundles (`npm run bundle`, see
+[Serving it](#serving-it)).
 
 ```bash
 npm run lint          # ESLint with type information and the React hooks rules
@@ -111,6 +112,58 @@ tenant). The API stays the real check.
 | `pages/` | the shell's own pages and the placeholder |
 | `lib/` | the tab title hook |
 | `styles.css` | all styling, light and dark, phone width; no inline styles |
+
+Outside `src`: `nginx/` (server, headers, the start script that builds the policy), `helm/` (the chart) and
+`compose.yaml` (the image on its own).
+
+## Serving it
+
+`npm run bundle` writes `dist/` (`npm run build` type-checks first). The `Dockerfile` has two stages: the pinned Node.js
+bundles the app, and a pinned unprivileged nginx (`nginxinc/nginx-unprivileged`, Alpine, the stable branch, tag and
+digest; Dependabot proposes updates) serves it on port 8080 as user 101. `nginx/default.conf.template` is the server,
+`nginx/security-headers.conf` the headers every response gets.
+
+| Request | Answer |
+|---|---|
+| `/assets/...` (hashed names) | `Cache-Control: public, max-age=31536000, immutable`; a missing file is a 404 |
+| `/index.html`, `/config.json` and other files | `Cache-Control: no-cache`, so the browser revalidates with the ETag; a missing file is a 404 |
+| a path without a file extension (`/wallet`, `/auth/callback`, ...) | `index.html`, for the app's own routes |
+| `/v1/...` (the gateway sends the paths it does not route here) | a 404 problem with `Cache-Control: private, no-store` |
+| `/healthz` | `ok`, never cached and not logged: the probes and the image's health check |
+| anything but GET or HEAD | 405 |
+
+Every response carries `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, a
+`Permissions-Policy` and the cross-origin policies; `server_tokens` is off and text is gzipped. Strict transport security
+is the gateway's, since TLS ends there. The document has the Content-Security-Policy: `default-src 'self'`, no inline
+script or style, `connect-src 'self'` and the origin of the issuer, `frame-ancestors 'none'`, `form-action 'self'`.
+
+The issuer is only known when the container runs, so `nginx/18-chance-csp.envsh` reads it from `config.json` at start,
+and the entrypoint then renders the template with its origin. Only a plain http(s) origin passes (host name or IPv4
+address, optional port); anything else stops the container with a message. Another issuer is another `config.json` and
+a restart, never a new image; the image's own `config.json` holds the development defaults.
+
+The image on its own: `docker compose up --build` serves http://localhost:5173 (the address the realm allows) with a
+read-only file system and no capabilities, and `CHANCE_WEB_CONFIG=./other.json` mounts another configuration. It serves
+the static files only; the API needs the gateway in front, so use `npm run dev` for pages with data. nginx writes to
+`/tmp` and to `/etc/nginx/conf.d` (the rendered server block), which compose and the chart mount as memory or empty-dir
+volumes of user 101.
+
+The Helm chart in `helm/` is installed as the release `web`: the Service takes the release's name, and the gateway
+routes `/` to `web:8080`. `values.yaml` documents every key. `config` becomes the `config.json` of a ConfigMap mounted
+over the image's file, and a change restarts the Pods; `networkPolicy.enabled` (off by default) admits only the gateway;
+the chart's test hook runs the smoke test after a deploy (health endpoint, `config.json` names an issuer, `index.html` is
+`no-cache`). The pipeline passes `image.repository`, `image.tag` and `image.digest`. `config.issuer` is empty in
+`values-prod.yaml` on purpose, and the schema lets an empty issuer render: the deploy fills in
+`https://<public host>/realms/chance` from the organization variable `PUBLIC_HOST` (plan INF-01). A deploy without it
+stops the container at start, so the Pod restarts and the release rolls back instead of serving a sign-in that goes to
+localhost. The deposit return paths are paths on the same host, so they do not depend on the public host.
+`.github/workflows/ci-cd.yml` calls the organization's shared workflow with `service: web`; deploys are off for now, but
+a push to main builds and pushes the image.
+
+```bash
+helm lint helm -f helm/values-prod.yaml --set-string image.tag=sha-test
+helm template web helm -n prod -f helm/values-prod.yaml --set-string image.tag=sha-test | kubeconform -strict -summary -kubernetes-version 1.35.0 -
+```
 
 ## Dependencies
 

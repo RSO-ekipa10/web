@@ -1,0 +1,16 @@
+# Prod. The pipeline sets the image tag and digest; there is no Secret.
+replicaCount: 1
+
+config:
+  # Left empty on purpose: the deploy fills in https://<public host>/realms/chance from the organization variable
+  # PUBLIC_HOST (host-values in ci-cd.yml), the address the browser signs in at, as AUTH_ISSUER of the services.
+  # Without it the container stops at start (18-chance-csp.envsh finds no http(s) issuer) instead of serving a sign-in
+  # that goes to localhost.
+  issuer: ""
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 16Mi
+  limits:
+    memory: 64Mi

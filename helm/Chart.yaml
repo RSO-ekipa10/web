@@ -1,0 +1,7 @@
+apiVersion: v2
+name: web
+description: The web UI of Chance, a single-page app that an unprivileged nginx serves behind the API gateway.
+type: application
+# Bump on every change of the chart. The pipeline sets the image tag (sha-<commit>).
+version: 0.1.0
+appVersion: "0.1.0"

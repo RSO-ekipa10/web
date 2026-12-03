@@ -1,0 +1,59 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "web.fullname" . }}
+  labels:
+    {{- include "web.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "web.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "web.selectorLabels" . | nindent 8 }}
+      annotations:
+        # A file mounted with subPath is never refreshed, and the policy is built from it at start: a changed
+        # config.json has to restart the Pods.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile: { type: RuntimeDefault }
+      volumes:
+        - name: config
+          configMap: { name: {{ include "web.fullname" . }} }
+        # The root file system is read-only: nginx keeps its temporary files and pid in /tmp, and the entrypoint
+        # renders the server block into conf.d.
+        - name: tmp
+          emptyDir: { sizeLimit: 16Mi }
+        - name: nginx-conf
+          emptyDir: { sizeLimit: 1Mi }
+      containers:
+        - name: web
+          image: {{ include "web.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- include "web.containerSecurityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          ports:
+            - { name: http, containerPort: {{ .Values.service.port }}, protocol: TCP }
+          volumeMounts:
+            - { name: config, mountPath: /usr/share/nginx/html/config.json, subPath: config.json, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+            - { name: nginx-conf, mountPath: /etc/nginx/conf.d }
+          startupProbe:
+            {{- include "web.probe" .Values.probes.startup | nindent 12 }}
+          readinessProbe:
+            {{- include "web.probe" .Values.probes.readiness | nindent 12 }}
+          livenessProbe:
+            {{- include "web.probe" .Values.probes.liveness | nindent 12 }}

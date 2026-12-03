@@ -1,0 +1,41 @@
+# Runs after every deploy, through the Service: the health endpoint answers, config.json names an issuer, and the
+# document is sent with Cache-Control: no-cache (plan INF-02). A failure rolls the release back (ADR-048).
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "web.fullname" . }}-smoke-test
+  labels:
+    {{- include "web.labels" . | nindent 4 }}
+    app.kubernetes.io/component: smoke-test
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: smoke-test
+      image: {{ .Values.smokeTest.image }}
+      command:
+        - sh
+        - -ec
+        - |
+          web="http://{{ include "web.fullname" . }}:{{ .Values.service.port }}"
+          echo "health";      wget -q -T 5 -O - "$web{{ .Values.probes.readiness.path }}"
+          echo "config.json"; wget -q -T 5 -O - "$web/config.json" | grep -q '"issuer"'
+          echo "no-cache";    wget -q -T 5 -S -O /dev/null "$web/" 2>&1 | grep -qi 'cache-control: no-cache'
+          echo "all passed"
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          memory: 32Mi
+      securityContext:
+        {{- include "web.containerSecurityContext" . | nindent 8 }}

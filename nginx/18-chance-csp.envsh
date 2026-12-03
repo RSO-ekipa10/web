@@ -1,0 +1,22 @@
+#!/bin/sh
+# Sourced by the nginx image's entrypoint before it renders /etc/nginx/templates. connect-src of the
+# Content-Security-Policy has to name Keycloak's origin, and only config.json knows it: the cluster mounts one per
+# environment. So the image is the same everywhere; another issuer is another config.json and a restart.
+#
+# The origin lands in a response header. Anything but a plain http(s) origin (host name or IPv4 address, optional
+# port) stops the container rather than serving a broken or wider policy.
+chance_config=/usr/share/nginx/html/config.json
+
+# No JSON tool in the image. The file may be on one line or pretty-printed (the chart's toPrettyJson), so join the lines
+# first; it has a single "issuer" key.
+chance_issuer=$(tr '\n' ' ' < "$chance_config" 2>/dev/null | sed -n -E 's/.*"issuer"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p')
+chance_origin=$(printf '%s\n' "$chance_issuer" | sed -n -E 's#^(https?://[A-Za-z0-9._-]{1,253}(:[0-9]{1,5})?)(/.*)?$#\1#p')
+
+if [ -z "$chance_origin" ]; then
+    echo "18-chance-csp.envsh: $chance_config needs an \"issuer\" that is an http or https address (host name or IPv4 address, optional port)" >&2
+    exit 1
+fi
+
+export CHANCE_ISSUER_ORIGIN="$chance_origin"
+echo "18-chance-csp.envsh: connect-src is 'self' $CHANCE_ISSUER_ORIGIN"
+unset chance_config chance_issuer chance_origin

@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "Values of the web chart",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["image", "replicaCount", "service", "config", "resources", "probes", "networkPolicy", "smokeTest"],
+  "definitions": {
+    "probe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "periodSeconds", "failureThreshold"],
+      "properties": {
+        "path": { "type": "string", "pattern": "^/" },
+        "periodSeconds": { "type": "integer", "minimum": 1 },
+        "failureThreshold": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "labels": { "type": "object", "additionalProperties": { "type": "string" } },
+    "sitePath": { "type": "string", "pattern": "^/[^\\s?#]*$" }
+  },
+  "properties": {
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "tag"],
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "tag": { "type": "string", "minLength": 1 },
+        "digest": { "type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$" },
+        "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
+      }
+    },
+    "replicaCount": { "type": "integer", "minimum": 1, "maximum": 5 },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["port"],
+      "properties": { "port": { "type": "integer", "minimum": 1, "maximum": 65535 } }
+    },
+    "podAnnotations": { "$ref": "#/definitions/labels" },
+    "config": {
+      "type": "object",
+      "description": "The content of config.json, which is public: no secret belongs here.",
+      "additionalProperties": false,
+      "required": ["issuer", "clientId", "apiBase", "depositSuccessPath", "depositCancelPath"],
+      "properties": {
+        "issuer": {
+          "type": "string",
+          "description": "The http(s) address of the Keycloak realm (host name or IPv4 address, optional port); its origin goes into the Content-Security-Policy. Empty only in values-prod.yaml, until the pipeline fills in the public host: the chart renders, and the container refuses to start.",
+          "pattern": "^(https?://[A-Za-z0-9._-]{1,253}(:[0-9]{1,5})?(/.*)?)?$"
+        },
+        "clientId": { "type": "string", "minLength": 1 },
+        "apiBase": { "type": "string", "pattern": "^(https?://[^\\s]+)?$" },
+        "depositSuccessPath": { "$ref": "#/definitions/sitePath" },
+        "depositCancelPath": { "$ref": "#/definitions/sitePath" }
+      }
+    },
+    "resources": { "type": "object" },
+    "probes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["startup", "readiness", "liveness"],
+      "properties": {
+        "startup": { "$ref": "#/definitions/probe" },
+        "readiness": { "$ref": "#/definitions/probe" },
+        "liveness": { "$ref": "#/definitions/probe" }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "gatewayNamespaceLabels": { "$ref": "#/definitions/labels" },
+        "gatewayPodLabels": { "$ref": "#/definitions/labels" }
+      }
+    },
+    "smokeTest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image"],
+      "properties": { "image": { "type": "string", "minLength": 1 } }
+    }
+  }
+}
