@@ -1,0 +1,95 @@
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { Bootstrap } from "../src/Bootstrap";
+import { ConfigContext, useConfig } from "../src/config/ConfigContext";
+import { ConfigError } from "../src/config/runtime-config";
+import type { AppConfig } from "../src/config/types";
+import { createFakeOidc } from "./support/fake-oidc";
+import { TEST_CONFIG } from "./support/render";
+
+const loaded = () => Promise.resolve(TEST_CONFIG);
+
+describe("Bootstrap", () => {
+  it("shows a loading line, then the app with the configuration it read", async () => {
+    const oidc = createFakeOidc();
+    const createManager = vi.fn(() => oidc.client);
+    render(<Bootstrap load={loaded} createManager={createManager} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Loading...");
+    expect(await screen.findByRole("button", { name: "Sign in" })).toBeInTheDocument();
+    expect(createManager).toHaveBeenCalledWith(TEST_CONFIG);
+  });
+
+  it("builds the real OIDC client when it is given none", async () => {
+    render(<Bootstrap load={loaded} />);
+    expect(await screen.findByRole("button", { name: "Sign in" })).toBeInTheDocument();
+  });
+
+  it("stops with the reason of a wrong configuration", async () => {
+    render(<Bootstrap load={() => Promise.reject(new ConfigError('config.json: "issuer" is required'))} />);
+    expect(await screen.findByRole("heading", { name: "The app cannot start" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent('config.json: "issuer" is required');
+  });
+
+  it("stops with a general reason when the failure is no Error", async () => {
+    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- a rejection that is no Error is the case under test
+    render(<Bootstrap load={() => Promise.reject("broken")} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("The configuration could not be read.");
+  });
+
+  it("stops when the OIDC client cannot be built from the configuration", async () => {
+    const createManager = () => {
+      throw new Error("The issuer is not usable");
+    };
+    render(<Bootstrap load={loaded} createManager={createManager} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("The issuer is not usable");
+  });
+
+  it("reads /config.json by default", async () => {
+    // jsdom's page has no server behind it, so the default fetch fails like an unreachable one.
+    render(<Bootstrap />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("config.json could not be loaded");
+  });
+
+  it("drops a configuration that arrives after it went away", async () => {
+    let arrive: (config: AppConfig) => void = () => undefined;
+    const createManager = vi.fn(() => createFakeOidc().client);
+    const view = render(<Bootstrap load={() => new Promise((resolve) => (arrive = resolve))} createManager={createManager} />);
+    view.unmount();
+    arrive(TEST_CONFIG);
+    await Promise.resolve();
+    expect(createManager).not.toHaveBeenCalled();
+  });
+
+  it("drops a failure that arrives after it went away", async () => {
+    let fail: (error: Error) => void = () => undefined;
+    const view = render(<Bootstrap load={() => new Promise((_resolve, reject) => (fail = reject))} />);
+    view.unmount();
+    fail(new ConfigError("too late"));
+    await Promise.resolve();
+    expect(view.container).toBeEmptyDOMElement();
+  });
+});
+
+describe("ConfigContext", () => {
+  function ClientId() {
+    return <p>{useConfig().clientId}</p>;
+  }
+
+  it("hands the configuration to the components", () => {
+    render(
+      <ConfigContext value={{ ...TEST_CONFIG, clientId: "web-test" }}>
+        <ClientId />
+      </ConfigContext>,
+    );
+    expect(screen.getByText("web-test")).toBeInTheDocument();
+  });
+
+  it("is required", () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      expect(() => render(<ClientId />)).toThrow("useConfig must be used inside the app's ConfigContext");
+    } finally {
+      quiet.mockRestore();
+    }
+  });
+});

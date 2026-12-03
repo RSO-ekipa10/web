@@ -7,7 +7,7 @@ const notMeasured = ["src/main.tsx", "src/vite-env.d.ts", "src/**/types.ts"];
 export default defineConfig({
   plugins: [react()],
   test: {
-    // jsdom, no browser: the tests reach no network, no Keycloak and no Docker.
+    // jsdom and a fake OIDC client: no browser, no network, no Keycloak, no Docker.
     environment: "jsdom",
     include: ["tests/**/*.test.{ts,tsx}"],
     setupFiles: ["tests/setup.ts"],

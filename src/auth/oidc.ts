@@ -1,0 +1,54 @@
+import { UserManager, WebStorageStateStore } from "oidc-client-ts";
+import type { AppConfig } from "../config/types";
+
+/** The return address of the login; the realm allows "<web url>/*". */
+export const CALLBACK_PATH = "/auth/callback";
+
+export const BASE_SCOPE = "openid profile email";
+
+/**
+ * The realm's client scope that adds the organization and its groups to the token. Plain, Keycloak lets a member of
+ * several organizations choose one; "chance-organization:<alias>" asks for that one and fails for a non-member.
+ */
+export const ORGANIZATION_SCOPE = "chance-organization";
+
+const ALIAS = /^[A-Za-z0-9._-]+$/;
+
+/** The scope of a sign-in: for one organization, or without an alias for the one the user picks. */
+export function scopeFor(alias?: string | null): string {
+  if (!alias) return `${BASE_SCOPE} ${ORGANIZATION_SCOPE}`;
+  if (!ALIAS.test(alias)) throw new Error("The organization alias is not valid");
+  return `${BASE_SCOPE} ${ORGANIZATION_SCOPE}:${alias}`;
+}
+
+type Watched = "UserLoaded" | "UserUnloaded" | "AccessTokenExpired" | "AccessTokenExpiring";
+
+/** The part of UserManager the app calls, so the tests can hand in a fake. Each add... returns its own unsubscribe. */
+export type OidcClient = Pick<UserManager, "getUser" | "signinRedirect" | "signinCallback" | "signinSilent" | "signoutRedirect" | "removeUser"> & {
+  events: Pick<UserManager["events"], `add${Watched}`>;
+};
+
+/**
+ * Code flow with PKCE: for response type "code" the library makes a code verifier and sends its S256 challenge.
+ * The tokens and the short-lived login state stay in sessionStorage (ADR-024). No user info call: the ID token has
+ * the name, the access token the roles and the tenant.
+ *
+ * automaticSilentRenew is off on purpose. The realm rotates refresh tokens and refuses a reused one, so the library's
+ * timer next to a renewal of our own could spend the same refresh token twice. AuthProvider renews on the "expiring"
+ * event through the one renewal that every caller shares.
+ */
+export function createUserManager(config: AppConfig, origin = window.location.origin): UserManager {
+  const sessionStore = new WebStorageStateStore({ store: window.sessionStorage });
+  return new UserManager({
+    authority: config.issuer,
+    client_id: config.clientId,
+    response_type: "code",
+    scope: scopeFor(),
+    redirect_uri: new URL(CALLBACK_PATH, origin).href,
+    post_logout_redirect_uri: new URL("/", origin).href,
+    loadUserInfo: false,
+    automaticSilentRenew: false,
+    userStore: sessionStore,
+    stateStore: sessionStore,
+  });
+}

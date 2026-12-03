@@ -1,0 +1,157 @@
+import { createContext, use, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import type { User } from "oidc-client-ts";
+import { useLocation, useNavigate } from "react-router";
+import { CALLBACK_PATH } from "./oidc";
+import type { OidcClient } from "./oidc";
+import { safeReturnTo } from "./return-to";
+import { userFromTokens } from "./token";
+import type { AuthStatus, AuthUser } from "./types";
+
+export interface AuthContextValue {
+  status: AuthStatus;
+  /** Set only while status is "authenticated". */
+  user: AuthUser | null;
+  /** Why the login failed; set only while status is "error". */
+  error: Error | null;
+  /** A line for the sign-in page, such as why the session ended. */
+  notice: string | null;
+  /** Off to the identity provider; back at returnTo afterwards (a path of this app, fragment included). */
+  login: (returnTo?: string) => Promise<void>;
+  /** Ends the session at the identity provider, which sends the browser back to the start page. */
+  logout: () => Promise<void>;
+  /** An access token for the API, renewed first when it has run out; null without a session. */
+  getAccessToken: () => Promise<string | null>;
+  /** Renews the tokens so changed roles or a new tenant reach them. True when that worked. */
+  refreshSession: () => Promise<boolean>;
+  /** For an API that refuses the token for good: drops the session and shows the sign-in page. */
+  expireSession: () => Promise<void>;
+}
+
+type Session = Pick<AuthContextValue, "status" | "user" | "error" | "notice">;
+
+const SESSION_ENDED = "Your session has ended. Sign in again to continue.";
+
+const LOADING: Session = { status: "loading", user: null, error: null, notice: null };
+
+const signedOut = (notice: string | null = null): Session => ({ status: "unauthenticated", user: null, error: null, notice });
+
+const broken = (cause: unknown): Session => ({
+  status: "error",
+  user: null,
+  error: cause instanceof Error ? cause : new Error(String(cause)),
+  notice: null,
+});
+
+function sessionOf(oidcUser: User | null | undefined): Session {
+  if (!oidcUser || oidcUser.expired) return signedOut();
+  try {
+    return { status: "authenticated", user: userFromTokens(oidcUser.access_token, oidcUser.profile), error: null, notice: null };
+  } catch (error) {
+    return broken(error);
+  }
+}
+
+export const AuthContext = createContext<AuthContextValue | null>(null);
+
+export function useAuth(): AuthContextValue {
+  const value = use(AuthContext);
+  if (value === null) throw new Error("useAuth must be used inside <AuthProvider>");
+  return value;
+}
+
+/**
+ * The login state. At start it either finishes a login (the identity provider sent the browser to CALLBACK_PATH) or
+ * picks up the session kept in sessionStorage, renewed first when it has run out. Needs a router above it.
+ */
+export function AuthProvider({ manager, children }: { manager: OidcClient; children: ReactNode }) {
+  const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  // The address the app was opened at: later navigations must not start the login over.
+  const openedAt = useRef({ pathname, search });
+  const [session, setSession] = useState<Session>(LOADING);
+  const started = useRef<Promise<void>>(undefined);
+  const inFlight = useRef<Promise<User | null>>(undefined);
+
+  // The realm rotates refresh tokens and refuses a reused one, so all callers share the renewal in flight.
+  const renew = useCallback((): Promise<User | null> => {
+    inFlight.current ??= manager.signinSilent().finally(() => {
+      inFlight.current = undefined;
+    });
+    return inFlight.current;
+  }, [manager]);
+
+  useEffect(() => {
+    // StrictMode runs effects twice, and the code of a login can be redeemed only once.
+    started.current ??= (async () => {
+      const opened = openedAt.current;
+      if (opened.pathname === CALLBACK_PATH) {
+        const user = await manager.signinCallback(`${window.location.origin}${opened.pathname}${opened.search}`);
+        setSession(sessionOf(user));
+        const state = user?.state as { returnTo?: unknown } | undefined;
+        void navigate(safeReturnTo(state?.returnTo), { replace: true });
+        return;
+      }
+      const stored = await manager.getUser();
+      const user = stored?.expired
+        ? await renew().catch(async () => {
+            await manager.removeUser();
+            return null;
+          })
+        : stored;
+      setSession(sessionOf(user));
+    })().catch((error: unknown) => setSession(broken(error)));
+  }, [manager, navigate, renew]);
+
+  useEffect(() => {
+    const unsubscribe = [
+      manager.events.addUserLoaded((user) => setSession(sessionOf(user))),
+      manager.events.addUserUnloaded(() => setSession(signedOut())),
+      manager.events.addAccessTokenExpired(() => setSession(signedOut(SESSION_ENDED))),
+      // A failed early renewal changes nothing: the "expired" event ends the session when the time is up.
+      manager.events.addAccessTokenExpiring(() => void renew().catch(() => null)),
+    ];
+    return () => unsubscribe.forEach((stop) => stop());
+  }, [manager, renew]);
+
+  const login = useCallback(
+    async (returnTo = "/") => {
+      await manager.signinRedirect({ state: { returnTo: safeReturnTo(returnTo) } });
+    },
+    [manager],
+  );
+
+  const logout = useCallback(async () => {
+    try {
+      await manager.signoutRedirect();
+    } catch {
+      // The end-session request did not start; this tab signs out anyway.
+      await manager.removeUser();
+      setSession(signedOut());
+    }
+  }, [manager]);
+
+  const getAccessToken = useCallback(async () => {
+    const stored = await manager.getUser();
+    const user = stored?.expired ? await renew().catch(() => null) : stored;
+    return user?.access_token ?? null;
+  }, [manager, renew]);
+
+  const refreshSession = useCallback(async () => {
+    const user = await renew().catch(() => null);
+    if (user) setSession(sessionOf(user));
+    return user !== null;
+  }, [renew]);
+
+  const expireSession = useCallback(async () => {
+    await manager.removeUser();
+    setSession(signedOut(SESSION_ENDED));
+  }, [manager]);
+
+  const value = useMemo<AuthContextValue>(
+    () => ({ ...session, login, logout, getAccessToken, refreshSession, expireSession }),
+    [session, login, logout, getAccessToken, refreshSession, expireSession],
+  );
+
+  return <AuthContext value={value}>{children}</AuthContext>;
+}

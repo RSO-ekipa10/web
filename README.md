@@ -1,9 +1,22 @@
 # web
 
 The browser app of **Chance**: a React single-page app built with Vite and TypeScript. Users sign in with OpenID
-Connect, and every call reaches the services through the gateway on the same origin (ADR-024, requirement 15): the
-gateway serves the app as the backend of `/` (Service `web`) and routes `/v1/...` to the services, with the user's
-access token on each request.
+Connect at the identity provider, and the app lives on the same origin as the API (ADR-024, requirement 15): the
+gateway serves it as the backend of `/` (Service `web`) and routes `/v1/...` to the services.
+
+## What it holds
+
+| Area | Pages | Status |
+|---|---|---|
+| Shell | sign-in, menu by role, "not allowed", "page not found", login callback | done |
+| Tenants | profile, join with an invite code, platform admin (tenants), tenant admin (members, invites) | placeholders |
+| Payments | wallet and the two return pages of the payment provider | placeholders |
+| Audit | audit log | placeholder |
+| Markets, trading, market-data | market list, one market, portfolio, market overview | placeholders |
+
+Every page that is not built yet is a placeholder (`src/pages/OwnedElsewherePage.tsx`) with its real address, menu entry
+and access rule. A page takes its place by changing the `element` of its route in `src/routes/route-table.tsx`; the
+rest of the shell stays as it is.
 
 ## Run locally
 
@@ -44,6 +57,60 @@ is secret. When one is missing or wrong, the app stops and names it.
 | `apiBase` | no | `""` | Put in front of every API path; empty keeps the calls on this origin, the normal case |
 | `depositSuccessPath` | no | `/deposits/success` | Where the payment page returns the buyer after paying; the path of payments' `DEPOSIT_SUCCESS_URL` |
 | `depositCancelPath` | no | `/deposits/cancelled` | The same after declining; the path of payments' `DEPOSIT_CANCEL_URL` |
+
+## Sign-in and roles
+
+- **Flow.** Authorization code with PKCE (S256) against the realm `chance` and its public client `web`, with
+  [oidc-client-ts](https://github.com/authts/oidc-client-ts) 3.5.0. For the response type `code` the library makes a code
+  verifier and sends its S256 challenge; `signinSilent` uses the refresh token when there is one; `signoutRedirect` drops
+  the stored user and sends `id_token_hint` and `post_logout_redirect_uri`. A test builds a real sign-in request from our
+  settings and checks the challenge.
+- **Return addresses.** `<origin>/auth/callback` after the login, `<origin>/` after the logout; the realm allows
+  `${CHANCE_WEB_URL}/*`. The page to return to travels in the login state, so only a path of this app is accepted.
+- **Where the tokens live.** In `sessionStorage`, the library's user and its short-lived login state alike; never in
+  `localStorage`. A lint rule forbids the name and a test checks where the library writes. The access token lives five
+  minutes, and `AuthProvider` renews it with the refresh token when the library says it is about to run out. The realm
+  rotates refresh tokens and refuses a reused one, so every renewal (start, a token request, a session refresh, the
+  expiring token) goes through one shared call, and the library's own renewal timer is off. A session that cannot be
+  renewed ends with a line on the sign-in page.
+- **What the app reads from the token (token contract v2).** One organization per token: its alias in the `organization`
+  claim is the tenant (two organizations are refused, as the services refuse them), and the tenant role is the one group
+  the user has there, `/tenant-admin` or `/trader` in `organization.<alias>.groups`. `platform-admin` is a realm role in
+  `realm_access.roles`; a realm role named `trader` or `tenant-admin` counts for nothing. The browser does not check the
+  signature: what it reads only shapes the menu, and every service verifies the token itself. A new user has **no app
+  role until the first invite code is accepted**; the join page is open to everyone except a platform admin, because an
+  invite adds a further organization. The first sign-in asks for the plain scope `chance-organization`, so Keycloak lets
+  a member of several organizations pick one.
+
+## Routes and access
+
+`src/routes/route-table.tsx` is the one list of pages. The router, the menu and the guard all read it, so a page hidden
+from the menu is refused at its address as well ("Not allowed", with a link to the join page for a user without a
+tenant). The API stays the real check.
+
+| Address | Who | Menu entry |
+|---|---|---|
+| `/profile` | any signed-in user | Profile |
+| `/join` | any signed-in user except a platform admin | Join an organization |
+| `/markets`, `/markets/:marketId`, `/portfolio`, `/market-data` | trader or tenant admin, in a tenant | Markets, Portfolio, Market data |
+| `/wallet`, the two deposit return paths of the configuration | trader or tenant admin, in a tenant | Wallet (return pages: none) |
+| `/admin/members`, `/admin/invites`, `/audit` | tenant admin, in a tenant | Members, Invites, Audit log |
+| `/platform/tenants` | platform admin | Tenants |
+
+`/` leads to the first page that fits: the tenants for a platform admin, `/join` before joining, `/markets` otherwise.
+
+## Layout of `src`
+
+| Path | What |
+|---|---|
+| `main.tsx`, `Bootstrap.tsx`, `App.tsx` | entry, loading the configuration, providers |
+| `config/` | the `/config.json` loader and its checks, the configuration context |
+| `auth/` | OIDC client settings, auth context, reading the token, access rules |
+| `routes/` | route table, router, guard |
+| `components/` | the signed-in layout, the frame without a session, the status line |
+| `pages/` | the shell's own pages and the placeholder |
+| `lib/` | the tab title hook |
+| `styles.css` | all styling, light and dark, phone width; no inline styles |
 
 ## Dependencies
 

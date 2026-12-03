@@ -1,0 +1,366 @@
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { User } from "oidc-client-ts";
+import { StrictMode, useState } from "react";
+import { MemoryRouter, useLocation } from "react-router";
+import { describe, expect, it, vi } from "vitest";
+import { AuthProvider, useAuth } from "../src/auth/AuthContext";
+import { createFakeOidc, oidcUser } from "./support/fake-oidc";
+import type { FakeOidc } from "./support/fake-oidc";
+
+/** Shows the auth state as text and offers every action as a button. */
+function Panel() {
+  const auth = useAuth();
+  const { pathname } = useLocation();
+  const [answer, setAnswer] = useState("");
+  const show = (value: unknown) => setAnswer(String(value));
+  return (
+    <>
+      <output aria-label="status">{auth.status}</output>
+      <output aria-label="path">{pathname}</output>
+      <output aria-label="user">{auth.user ? [auth.user.name, auth.user.roles.join("+"), auth.user.tenantId ?? "-"].join(" / ") : "-"}</output>
+      <output aria-label="error">{auth.error?.message}</output>
+      <output aria-label="notice">{auth.notice}</output>
+      <output aria-label="answer">{answer}</output>
+      <button onClick={() => void auth.login("/wallet")}>log in to the wallet</button>
+      <button onClick={() => void auth.login("https://elsewhere.test")}>log in elsewhere</button>
+      <button onClick={() => void auth.login()}>log in</button>
+      <button onClick={() => void auth.logout()}>log out</button>
+      <button onClick={() => void auth.getAccessToken().then(show)}>token</button>
+      <button onClick={() => void auth.refreshSession().then(show)}>refresh</button>
+      <button onClick={() => void auth.expireSession()}>expire</button>
+    </>
+  );
+}
+
+function mount(oidc: FakeOidc, { path = "/", strict = false } = {}) {
+  const tree = (
+    <MemoryRouter initialEntries={[path]}>
+      <AuthProvider manager={oidc.client}>
+        <Panel />
+      </AuthProvider>
+    </MemoryRouter>
+  );
+  return render(strict ? <StrictMode>{tree}</StrictMode> : tree);
+}
+
+const read = (name: string) => screen.getByRole("status", { name }).textContent;
+const press = (name: string) => userEvent.setup().click(screen.getByRole("button", { name }));
+const settled = (status: string) => waitFor(() => expect(read("status")).toBe(status));
+
+/** A renewal that stays open until the test settles it. */
+function heldRenewal(oidc: FakeOidc) {
+  let resolve: (user: User | null) => void = () => undefined;
+  const renewal = new Promise<User | null>((done) => (resolve = done));
+  oidc.signinSilent.mockReturnValue(renewal);
+  return (user: User | null) =>
+    act(async () => {
+      resolve(user);
+      await renewal;
+    });
+}
+
+describe("at start", () => {
+  it("is loading first", () => {
+    mount(createFakeOidc());
+    expect(read("status")).toBe("loading");
+  });
+
+  it("is signed out without a stored session", async () => {
+    mount(createFakeOidc());
+    await settled("unauthenticated");
+    expect(read("user")).toBe("-");
+  });
+
+  it("picks up the stored session with roles and tenant from the token", async () => {
+    mount(createFakeOidc(oidcUser({ roles: ["trader"], organization: ["acme"] })));
+    await settled("authenticated");
+    expect(read("user")).toBe("Ana Novak / trader / acme");
+  });
+
+  it("renews a stored session that has run out before it shows it", async () => {
+    const oidc = createFakeOidc(oidcUser({ expired: true }));
+    oidc.signinSilent.mockResolvedValue(oidcUser({ roles: ["tenant-admin"], organization: { acme: {} } }));
+    mount(oidc);
+    await settled("authenticated");
+    expect(read("user")).toBe("Ana Novak / tenant-admin / acme");
+  });
+
+  it("forgets a session that has run out and cannot be renewed", async () => {
+    const oidc = createFakeOidc(oidcUser({ expired: true }));
+    oidc.signinSilent.mockRejectedValue(new Error("refresh token already used"));
+    mount(oidc);
+    await settled("unauthenticated");
+    expect(oidc.removeUser).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a token with two organizations", async () => {
+    mount(createFakeOidc(oidcUser({ organization: ["a", "b"] })));
+    await settled("error");
+    expect(read("error")).toBe("The token belongs to more than one organization");
+  });
+
+  it("reports storage that cannot be read, also when the failure is no Error", async () => {
+    const oidc = createFakeOidc();
+    oidc.getUser.mockRejectedValue("storage unavailable");
+    mount(oidc);
+    await settled("error");
+    expect(read("error")).toBe("storage unavailable");
+  });
+});
+
+describe("back from the identity provider", () => {
+  const CALLBACK = "/auth/callback?code=abc&state=xyz";
+
+  it("finishes the login and goes on to the page the user asked for", async () => {
+    const oidc = createFakeOidc();
+    oidc.signinCallback.mockResolvedValue(oidcUser({ roles: ["trader"], organization: ["acme"], state: { returnTo: "/wallet" } }));
+    mount(oidc, { path: CALLBACK });
+    await settled("authenticated");
+    // The navigation comes a render after the status.
+    await waitFor(() => expect(read("path")).toBe("/wallet"));
+    expect(oidc.signinCallback).toHaveBeenCalledWith(`${window.location.origin}${CALLBACK}`);
+  });
+
+  it("goes to the start page instead of an address outside the app", async () => {
+    const oidc = createFakeOidc();
+    oidc.signinCallback.mockResolvedValue(oidcUser({ state: { returnTo: "//elsewhere.test" } }));
+    mount(oidc, { path: CALLBACK });
+    await waitFor(() => expect(read("path")).toBe("/"));
+  });
+
+  it("goes to the start page when the state has no address", async () => {
+    const oidc = createFakeOidc();
+    oidc.signinCallback.mockResolvedValue(oidcUser());
+    mount(oidc, { path: CALLBACK });
+    await waitFor(() => expect(read("path")).toBe("/"));
+  });
+
+  it("redeems the code once, also under StrictMode", async () => {
+    const oidc = createFakeOidc();
+    oidc.signinCallback.mockResolvedValue(oidcUser({ state: {} }));
+    mount(oidc, { path: CALLBACK, strict: true });
+    await settled("authenticated");
+    expect(oidc.signinCallback).toHaveBeenCalledOnce();
+  });
+
+  it("reports a refused or broken login", async () => {
+    const oidc = createFakeOidc();
+    oidc.signinCallback.mockRejectedValue(new Error("access_denied"));
+    mount(oidc, { path: "/auth/callback?error=access_denied" });
+    await settled("error");
+    expect(read("error")).toBe("access_denied");
+  });
+
+  it("stays signed out when the callback brings no user", async () => {
+    const oidc = createFakeOidc();
+    oidc.signinCallback.mockResolvedValue(undefined);
+    mount(oidc, { path: CALLBACK });
+    await settled("unauthenticated");
+  });
+});
+
+describe("login and logout", () => {
+  it("remembers the page to come back to, and only a page of the app", async () => {
+    const oidc = createFakeOidc();
+    mount(oidc);
+    await settled("unauthenticated");
+    await press("log in to the wallet");
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith({ state: { returnTo: "/wallet" } });
+    await press("log in elsewhere");
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith({ state: { returnTo: "/" } });
+    await press("log in");
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith({ state: { returnTo: "/" } });
+  });
+
+  it("ends the session at the identity provider", async () => {
+    const oidc = createFakeOidc(oidcUser());
+    mount(oidc);
+    await settled("authenticated");
+    await press("log out");
+    expect(oidc.signoutRedirect).toHaveBeenCalledOnce();
+    expect(oidc.removeUser).not.toHaveBeenCalled();
+  });
+
+  it("still signs this tab out when the end-session request cannot start", async () => {
+    const oidc = createFakeOidc(oidcUser());
+    oidc.signoutRedirect.mockRejectedValue(new Error("offline"));
+    mount(oidc);
+    await settled("authenticated");
+    await press("log out");
+    await settled("unauthenticated");
+    expect(oidc.removeUser).toHaveBeenCalledOnce();
+  });
+
+  it("drops the session for good when the API asks for it", async () => {
+    const oidc = createFakeOidc(oidcUser());
+    mount(oidc);
+    await settled("authenticated");
+    await press("expire");
+    await settled("unauthenticated");
+    expect(read("notice")).toBe("Your session has ended. Sign in again to continue.");
+    expect(oidc.removeUser).toHaveBeenCalledOnce();
+  });
+});
+
+describe("tokens and renewal", () => {
+  async function signedInWithExpiredToken() {
+    const oidc = createFakeOidc(oidcUser({ sub: "first" }));
+    mount(oidc);
+    await settled("authenticated");
+    oidc.user = oidcUser({ sub: "first", expired: true });
+    return oidc;
+  }
+
+  it("hands out the stored access token while it is valid", async () => {
+    const oidc = createFakeOidc(oidcUser());
+    mount(oidc);
+    await settled("authenticated");
+    await press("token");
+    expect(read("answer")).toBe(oidc.user?.access_token);
+    expect(oidc.signinSilent).not.toHaveBeenCalled();
+  });
+
+  it("renews a token that has run out, and gives null when that fails or no session is left", async () => {
+    const oidc = await signedInWithExpiredToken();
+    const fresh = oidcUser({ sub: "second" });
+    oidc.signinSilent.mockResolvedValueOnce(fresh).mockRejectedValueOnce(new Error("refused"));
+    await press("token");
+    expect(read("answer")).toBe(fresh.access_token);
+    await press("token");
+    expect(read("answer")).toBe("null");
+    oidc.user = null;
+    await press("token");
+    expect(read("answer")).toBe("null");
+  });
+
+  it("refreshes the session so a new role and tenant reach the app", async () => {
+    const oidc = createFakeOidc(oidcUser());
+    mount(oidc);
+    await settled("authenticated");
+    expect(read("user")).toBe("Ana Novak /  / -");
+    oidc.signinSilent.mockResolvedValue(oidcUser({ roles: ["trader"], organization: ["acme"] }));
+    await press("refresh");
+    await waitFor(() => expect(read("answer")).toBe("true"));
+    expect(read("user")).toBe("Ana Novak / trader / acme");
+  });
+
+  it("says false for a refresh that brings no user or fails, and keeps the session", async () => {
+    const oidc = createFakeOidc(oidcUser());
+    mount(oidc);
+    await settled("authenticated");
+    oidc.signinSilent.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error("expired"));
+    await press("refresh");
+    await waitFor(() => expect(read("answer")).toBe("false"));
+    await press("refresh");
+    await waitFor(() => expect(oidc.signinSilent).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(read("answer")).toBe("false"));
+    expect(read("status")).toBe("authenticated");
+    expect(read("user")).toBe("Ana Novak /  / -");
+  });
+
+  // The realm rotates refresh tokens and refuses a reused one: two renewals at once would end the session.
+  it("runs one renewal for token requests, a refresh and the expiring event that come together", async () => {
+    const oidc = await signedInWithExpiredToken();
+    const settle = heldRenewal(oidc);
+    await press("token");
+    await press("refresh");
+    await press("token");
+    act(() => oidc.emit.expiring());
+    await waitFor(() => expect(oidc.signinSilent).toHaveBeenCalledOnce());
+    await settle(oidcUser({ sub: "second", roles: ["trader"], organization: ["acme"] }));
+    await waitFor(() => expect(read("user")).toBe("Ana Novak / trader / acme"));
+    expect(oidc.signinSilent).toHaveBeenCalledOnce();
+  });
+
+  it("gives every waiting caller the same renewed token", async () => {
+    const oidc = createFakeOidc(oidcUser({ sub: "first" }));
+    const tokens: (string | null)[] = [];
+    function Twice() {
+      const auth = useAuth();
+      return (
+        <>
+          <output aria-label="status">{auth.status}</output>
+          <button onClick={() => void Promise.all([auth.getAccessToken(), auth.getAccessToken()]).then((both) => tokens.push(...both))}>twice</button>
+        </>
+      );
+    }
+    render(
+      <MemoryRouter>
+        <AuthProvider manager={oidc.client}>
+          <Twice />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    await settled("authenticated");
+    oidc.user = oidcUser({ sub: "first", expired: true });
+    const settle = heldRenewal(oidc);
+    await press("twice");
+    const fresh = oidcUser({ sub: "second" });
+    await settle(fresh);
+    await waitFor(() => expect(tokens).toEqual([fresh.access_token, fresh.access_token]));
+    expect(oidc.signinSilent).toHaveBeenCalledOnce();
+  });
+
+  it("starts a new renewal once the last one is over, a failed one included", async () => {
+    const oidc = await signedInWithExpiredToken();
+    oidc.signinSilent.mockRejectedValueOnce(new Error("refused")).mockResolvedValue(oidcUser({ sub: "second" }));
+    await press("refresh");
+    expect(read("answer")).toBe("false");
+    await press("refresh");
+    expect(read("answer")).toBe("true");
+    await press("refresh");
+    expect(oidc.signinSilent).toHaveBeenCalledTimes(3);
+  });
+
+  it("renews on the expiring event and keeps the session when that fails", async () => {
+    const oidc = await signedInWithExpiredToken();
+    oidc.signinSilent.mockRejectedValue(new Error("offline"));
+    act(() => oidc.emit.expiring());
+    await waitFor(() => expect(oidc.signinSilent).toHaveBeenCalledOnce());
+    expect(read("status")).toBe("authenticated");
+    expect(read("notice")).toBe("");
+  });
+});
+
+describe("events of the OIDC library", () => {
+  it("follow a loaded user, a removed user and a token that ran out", async () => {
+    const oidc = createFakeOidc(oidcUser());
+    mount(oidc);
+    await settled("authenticated");
+
+    act(() => oidc.emit.loaded(oidcUser({ name: "Renewed", roles: ["tenant-admin"], organization: ["acme"] })));
+    expect(read("user")).toBe("Renewed / tenant-admin / acme");
+
+    act(() => oidc.emit.expired());
+    expect(read("status")).toBe("unauthenticated");
+    expect(read("notice")).toBe("Your session has ended. Sign in again to continue.");
+
+    act(() => oidc.emit.loaded(oidcUser()));
+    expect(read("status")).toBe("authenticated");
+
+    act(() => oidc.emit.unloaded());
+    expect(read("status")).toBe("unauthenticated");
+    expect(read("notice")).toBe("");
+  });
+
+  it("are unsubscribed when the provider goes away", async () => {
+    const oidc = createFakeOidc();
+    const view = mount(oidc);
+    await settled("unauthenticated");
+    expect(oidc.subscribed()).toEqual({ loaded: 1, unloaded: 1, expired: 1, expiring: 1 });
+    view.unmount();
+    expect(oidc.subscribed()).toEqual({ loaded: 0, unloaded: 0, expired: 0, expiring: 0 });
+  });
+});
+
+describe("useAuth", () => {
+  it("needs the provider", () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      expect(() => render(<Panel />, { wrapper: MemoryRouter })).toThrow("useAuth must be used inside <AuthProvider>");
+    } finally {
+      quiet.mockRestore();
+    }
+  });
+});
