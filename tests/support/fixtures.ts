@@ -1,3 +1,4 @@
+import type { Deposit, Withdrawal } from "../../src/api/payments";
 import type { Me, Member, Tenant } from "../../src/api/tenants";
 import { contractHandler, reply } from "./contract";
 import { oidcUser } from "./fake-oidc";
@@ -36,6 +37,36 @@ export const tenant = (overrides: Partial<Tenant> = {}): Tenant => ({
 });
 
 export const member = (overrides: Partial<Member> = {}): Member => ({ userId: "member-1", role: "trader", joinedAt: CREATED_AT, ...overrides });
+
+export const CHECKOUT_URL = "https://checkout.example.test/session/cs_test_1";
+
+/** A deposit just started: pending, with its payment page. */
+export const deposit = (overrides: Partial<Deposit> = {}): Deposit => ({
+  id: "0d1e2f3a-4b5c-4d6e-8f70-81920a1b2c3d",
+  userId: USER_ID,
+  amount: 1250,
+  status: "pending",
+  checkoutUrl: CHECKOUT_URL,
+  failureReason: null,
+  expiresAt: "2026-11-11T10:30:00Z",
+  createdAt: CREATED_AT,
+  updatedAt: CREATED_AT,
+  completedAt: null,
+  ...overrides,
+});
+
+/** A withdrawal whose credits trading has taken. */
+export const withdrawal = (overrides: Partial<Withdrawal> = {}): Withdrawal => ({
+  id: "5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9",
+  userId: USER_ID,
+  amount: 500,
+  status: "debited",
+  reason: null,
+  createdAt: CREATED_AT,
+  updatedAt: CREATED_AT,
+  completedAt: null,
+  ...overrides,
+});
 
 const emptyPage = () => reply(200, { items: [], nextCursor: null });
 

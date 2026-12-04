@@ -10,7 +10,7 @@ gateway serves it as the backend of `/` (Service `web`) and routes `/v1/...` to 
 |---|---|---|
 | Shell | sign-in, menu by role, "not allowed", "page not found", login callback, API client | done |
 | Tenants | profile, join with an invite code; platform admin (tenants), tenant admin (invites, members and roles) | done |
-| Payments | wallet and the two return pages of the payment provider | placeholders |
+| Payments | wallet (deposit, withdraw) and the two return pages of the payment provider | done |
 | Audit | audit log | placeholder |
 | Markets, trading, market-data | market list, one market, portfolio, market overview | placeholders |
 
@@ -64,7 +64,8 @@ copy with the service's file when that repository sits next to this one.
 - an answer that is no success becomes an `ApiError` with the RFC 9457 problem's title, detail, code, fields at fault,
   `Retry-After` and correlation id; an answer without a problem (a gateway's error page) gets words by its status;
   `ProblemDisplay` shows it, never raw JSON;
-- deposits and withdrawals send an `Idempotency-Key` from `newIdempotencyKey()` (`src/lib/ids.ts`);
+- deposits and withdrawals send an `Idempotency-Key`; the forms that send one (deposit, withdraw) get it from
+  `useIdempotencyKey(scope)`;
 - `request()` also returns the status and the headers, e.g. the `Location` of a `202`.
 
 ## Runtime configuration
@@ -137,11 +138,27 @@ off while a request runs.
 | Join | `/join` | `POST /v1/invites/{code}/accept` with the code a tenant admin handed over (16 to 128 characters, checked first); says what to do after a 404 or 410, then opens the profile |
 | Tenants | `/platform/tenants` | All tenants, oldest first, 20 per page with "Load more tenants"; a form that creates one (name 1 to 100 characters, slug as in the contract) and shows the first admin's invite code once |
 | Invites | `/admin/invites` | Creates an invite for the own tenant (role, 1 to 100 people, 1 to 720 hours; a trader for a week by default) and shows its code once, with a copy button |
+| Wallet | `/wallet` | Deposit and withdraw, an amount in credits (1 to 1,000,000) with its value in euros under the field |
+| Deposit return | the two return paths of the configuration | Where the payment provider sends the buyer back; reads the deposit every 2 s until it succeeded or failed, and offers "Check again" after 2 minutes |
 | Members | `/admin/members` | The members of the own tenant page by page, the user marked; a role change per row, with the service's reason when it refuses (the last tenant admin stays) |
 
 An invite code comes back from the service once and is stored only as a hash, so `OneTimeCode` shows it with a copy
 button until the user closes it. Lists follow the cursor the service hands out (`lib/use-paged-list.ts`): reloading
 or leaving the page cancels the page still on its way, so a late answer never lands in the wrong list.
+
+**Deposit.** `POST /v1/deposits` answers with the provider's payment page; the deposit id is kept in the tab's
+`sessionStorage` and the browser goes to the page (only an `http` or `https` address is opened). The webhook settles the
+deposit a little after the payment, so the return page reads it until it is final. An answer without a payment page yet
+keeps the key, so the next press finishes the same deposit; Back from the provider makes the form usable again.
+
+**Withdrawal.** `POST /v1/withdrawals` answers `202` while under way and the form follows the status every 2 s until it
+is paid out, rejected or refunded (a failed payout is refunded, so it is not final). A `409 insufficient_credits` or a
+`503 trading_unavailable` is stored by the service as a rejected withdrawal, so the next try gets a new key.
+
+**One key per attempt.** The key stays while the same request is sent again after no answer, a `503` or a `429`, so the
+service finishes the first try instead of making a second deposit or withdrawal; any other answer, or another amount,
+gets a new key. A failed status read that may pass is tried again after the interval or the `Retry-After`, whichever is
+longer; any other failure (a `404`) stops the reading.
 
 Polling is tested with fake `setTimeout` (`tests/support/clock.ts`), so no test waits for real seconds.
 
@@ -153,10 +170,10 @@ Polling is tested with fake `setTimeout` (`tests/support/clock.ts`), so no test 
 | `config/` | the `/config.json` loader and its checks, the configuration context |
 | `auth/` | OIDC client settings, auth context, reading the token, access rules |
 | `routes/` | route table, router, guard |
-| `api/` | the API client, its typed errors, the context that hands it to the pages |
+| `api/` | the API client, its typed errors, the context that hands it to the pages; `tenants.ts`, `payments.ts` |
 | `components/` | the signed-in layout, the frame without a session, the status line, the problem display, form fields, the one-time code, times, the "load more" footer |
-| `pages/` | the shell's own pages, the placeholder, the profile and join pages; `admin/` (invites, members), `platform/` (tenants) |
-| `lib/` | the tab title hook, ids, the formatting of amounts, waits and moments, whole numbers of a form field, the paged list |
+| `pages/` | the shell's own pages, the placeholder, the profile and join pages; `admin/` (invites, members), `platform/` (tenants), `wallet/` (deposit, withdrawal, return pages) |
+| `lib/` | the tab title hook, ids, the formatting of amounts, waits and moments, whole numbers of a form field, the paged list, `usePolling`, `useIdempotencyKey`, the payment page jump |
 | `styles.css` | all styling, light and dark, phone width; no inline styles |
 
 Outside `src`: `nginx/` (server, headers, the start script that builds the policy), `helm/` (the chart) and
