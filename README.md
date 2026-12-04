@@ -8,9 +8,9 @@ gateway serves it as the backend of `/` (Service `web`) and routes `/v1/...` to 
 
 | Area | Pages | Status |
 |---|---|---|
-| Shell | sign-in, menu by role, "not allowed", "page not found", login callback | done |
-| Tenants | profile, join with an invite code, platform admin (tenants), tenant admin (members, invites) | placeholders |
-| Payments | wallet and the two return pages of the payment provider | placeholders |
+| Shell | sign-in, menu by role, "not allowed", "page not found", login callback, API client | done |
+| Tenants | profile, join with an invite code; platform admin (tenants), tenant admin (invites, members and roles) | done |
+| Payments | wallet (deposit, withdraw) and the two return pages of the payment provider | done |
 | Audit | audit log | placeholder |
 | Markets, trading, market-data | market list, one market, portfolio, market overview | placeholders |
 
@@ -44,6 +44,29 @@ npm test              # Vitest in jsdom; -- --coverage adds the 80 % gate on src
 npm run build         # type check, then the Vite build into dist/
 npm run preview       # dist/ on :4173, with the same forwarding
 ```
+
+Tests need no network: every API call goes to a mock (MSW) that checks the request and its answer against the copies of
+the services' contracts, and an unexpected request fails the test.
+
+## Contracts
+
+`contracts/` holds copies of the OpenAPI files of `tenants`, `payments` and `audit`, taken from those repositories. Every
+mocked request and answer in the tests is checked against them, so a page cannot call a route, send a field or read an
+answer the service does not have. When a service changes its contract, copy the new file here; a test compares each
+copy with the service's file when that repository sits next to this one.
+
+## API client
+
+`src/api/client.ts` is the one way the pages call the services (`useApi()` gives the signed-in user's client):
+
+- the access token as a Bearer header, a new `X-Correlation-Id` per request, no cookies and no cached answers;
+- a 401 renews the session once and sends the request again; a second 401 ends the session;
+- an answer that is no success becomes an `ApiError` with the RFC 9457 problem's title, detail, code, fields at fault,
+  `Retry-After` and correlation id; an answer without a problem (a gateway's error page) gets words by its status;
+  `ProblemDisplay` shows it, never raw JSON;
+- deposits and withdrawals send an `Idempotency-Key`; the forms that send one (deposit, withdraw) get it from
+  `useIdempotencyKey(scope)`;
+- `request()` also returns the status and the headers, e.g. the `Location` of a `202`.
 
 ## Runtime configuration
 
@@ -82,6 +105,9 @@ is secret. When one is missing or wrong, the app stops and names it.
   role until the first invite code is accepted**; the join page is open to everyone except a platform admin, because an
   invite adds a further organization. The first sign-in asks for the plain scope `chance-organization`, so Keycloak lets
   a member of several organizations pick one.
+- **After joining.** The database knows the new membership at once, the identity provider a moment later (tenants
+  writes it there in the background), and the token only after a renewal. The profile page therefore waits while
+  `GET /v1/me` says `identityPending`, then renews the session once if `tokenNeedsRefresh`; it never renews in a loop.
 
 ## Routes and access
 
@@ -100,6 +126,42 @@ tenant). The API stays the real check.
 
 `/` leads to the first page that fits: the tenants for a platform admin, `/join` before joining, `/markets` otherwise.
 
+## Pages
+
+How the pages of the tenants, payments and audit services work: each reads and writes through the API client, shows a
+failure with `ProblemDisplay`, checks a form against the contract's limits before sending it, and keeps its buttons
+off while a request runs.
+
+| Page | Address | What it does |
+|---|---|---|
+| Profile | `/profile` | Name, user id, tenant and role from `GET /v1/me`; waits while the identity provider catches up (every 5 s, about 2 minutes), then renews the session once; offers "Check again" and "Refresh your session" when the wait runs out or the token still differs |
+| Join | `/join` | `POST /v1/invites/{code}/accept` with the code a tenant admin handed over (16 to 128 characters, checked first); says what to do after a 404 or 410, then opens the profile |
+| Tenants | `/platform/tenants` | All tenants, oldest first, 20 per page with "Load more tenants"; a form that creates one (name 1 to 100 characters, slug as in the contract) and shows the first admin's invite code once |
+| Invites | `/admin/invites` | Creates an invite for the own tenant (role, 1 to 100 people, 1 to 720 hours; a trader for a week by default) and shows its code once, with a copy button |
+| Wallet | `/wallet` | Deposit and withdraw, an amount in credits (1 to 1,000,000) with its value in euros under the field |
+| Deposit return | the two return paths of the configuration | Where the payment provider sends the buyer back; reads the deposit every 2 s until it succeeded or failed, and offers "Check again" after 2 minutes |
+| Members | `/admin/members` | The members of the own tenant page by page, the user marked; a role change per row, with the service's reason when it refuses (the last tenant admin stays) |
+
+An invite code comes back from the service once and is stored only as a hash, so `OneTimeCode` shows it with a copy
+button until the user closes it. Lists follow the cursor the service hands out (`lib/use-paged-list.ts`): reloading
+or leaving the page cancels the page still on its way, so a late answer never lands in the wrong list.
+
+**Deposit.** `POST /v1/deposits` answers with the provider's payment page; the deposit id is kept in the tab's
+`sessionStorage` and the browser goes to the page (only an `http` or `https` address is opened). The webhook settles the
+deposit a little after the payment, so the return page reads it until it is final. An answer without a payment page yet
+keeps the key, so the next press finishes the same deposit; Back from the provider makes the form usable again.
+
+**Withdrawal.** `POST /v1/withdrawals` answers `202` while under way and the form follows the status every 2 s until it
+is paid out, rejected or refunded (a failed payout is refunded, so it is not final). A `409 insufficient_credits` or a
+`503 trading_unavailable` is stored by the service as a rejected withdrawal, so the next try gets a new key.
+
+**One key per attempt.** The key stays while the same request is sent again after no answer, a `503` or a `429`, so the
+service finishes the first try instead of making a second deposit or withdrawal; any other answer, or another amount,
+gets a new key. A failed status read that may pass is tried again after the interval or the `Retry-After`, whichever is
+longer; any other failure (a `404`) stops the reading.
+
+Polling is tested with fake `setTimeout` (`tests/support/clock.ts`), so no test waits for real seconds.
+
 ## Layout of `src`
 
 | Path | What |
@@ -108,9 +170,10 @@ tenant). The API stays the real check.
 | `config/` | the `/config.json` loader and its checks, the configuration context |
 | `auth/` | OIDC client settings, auth context, reading the token, access rules |
 | `routes/` | route table, router, guard |
-| `components/` | the signed-in layout, the frame without a session, the status line |
-| `pages/` | the shell's own pages and the placeholder |
-| `lib/` | the tab title hook |
+| `api/` | the API client, its typed errors, the context that hands it to the pages; `tenants.ts`, `payments.ts` |
+| `components/` | the signed-in layout, the frame without a session, the status line, the problem display, form fields, the one-time code, times, the "load more" footer |
+| `pages/` | the shell's own pages, the placeholder, the profile and join pages; `admin/` (invites, members), `platform/` (tenants), `wallet/` (deposit, withdrawal, return pages) |
+| `lib/` | the tab title hook, ids, the formatting of amounts, waits and moments, whole numbers of a form field, the paged list, `usePolling`, `useIdempotencyKey`, the payment page jump |
 | `styles.css` | all styling, light and dark, phone width; no inline styles |
 
 Outside `src`: `nginx/` (server, headers, the start script that builds the policy), `helm/` (the chart) and
@@ -169,4 +232,5 @@ helm template web helm -n prod -f helm/values-prod.yaml --set-string image.tag=s
 
 All pinned to exact versions in `package.json` (`.npmrc` has `save-exact`), with `package-lock.json`; versions taken
 from the npm registry on 2026-11-11. TypeScript stays on 6.0.3: typescript-eslint 8.72 supports TypeScript only below
-6.1.0, so 7.0 is out of its range.
+6.1.0, so 7.0 is out of its range. `ajv`, `ajv-formats` and `yaml` (tests only) read the contract copies and check the
+mocked requests and answers against them; `msw` is the mock API.

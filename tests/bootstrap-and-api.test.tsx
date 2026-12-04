@@ -1,10 +1,18 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
+import { ApiProvider, useApi } from "../src/api/ApiContext";
+import { ApiError } from "../src/api/errors";
+import { AuthProvider } from "../src/auth/AuthContext";
 import { Bootstrap } from "../src/Bootstrap";
 import { ConfigContext, useConfig } from "../src/config/ConfigContext";
 import { ConfigError } from "../src/config/runtime-config";
 import type { AppConfig } from "../src/config/types";
-import { createFakeOidc } from "./support/fake-oidc";
+import { contractHandler, reply, unauthorized } from "./support/contract";
+import { createFakeOidc, oidcUser } from "./support/fake-oidc";
+import { server } from "./support/server";
 import { TEST_CONFIG } from "./support/render";
 
 const loaded = () => Promise.resolve(TEST_CONFIG);
@@ -91,5 +99,83 @@ describe("ConfigContext", () => {
     } finally {
       quiet.mockRestore();
     }
+  });
+});
+
+describe("ApiProvider", () => {
+  /** Asks GET /v1/me on a click and shows the answer or the problem's title. */
+  function Probe() {
+    const api = useApi();
+    const [shown, setShown] = useState("");
+    const ask = () =>
+      api.get<{ userId: string }>("/v1/me").then(
+        (me) => setShown(`user ${me.userId}`),
+        (error: unknown) => setShown(error instanceof ApiError ? error.title : "failed"),
+      );
+    return (
+      <>
+        <button onClick={() => void ask()}>Ask</button>
+        <output>{shown}</output>
+      </>
+    );
+  }
+
+  function renderProbe(oidc = createFakeOidc(oidcUser({ sub: "u-1" })), fetchImpl?: typeof fetch) {
+    render(
+      <MemoryRouter>
+        <ConfigContext value={TEST_CONFIG}>
+          <AuthProvider manager={oidc.client}>
+            <ApiProvider {...(fetchImpl ? { fetchImpl } : {})}>
+              <Probe />
+            </ApiProvider>
+          </AuthProvider>
+        </ConfigContext>
+      </MemoryRouter>,
+    );
+    return oidc;
+  }
+
+  const me = { userId: "u-1", tenantId: null, role: null, tokenTenantId: null, tokenNeedsRefresh: false, identityPending: false };
+
+  it("calls the gateway with the session's access token", async () => {
+    const oidc = createFakeOidc(oidcUser({ sub: "u-1" }));
+    const seen: (string | null)[] = [];
+    server.use(
+      contractHandler("getMe", ({ request }) => {
+        seen.push(request.headers.get("Authorization"));
+        return reply(200, me);
+      }),
+    );
+    renderProbe(oidc);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Ask" }));
+
+    expect(await screen.findByText("user u-1")).toBeInTheDocument();
+    expect(seen).toEqual([`Bearer ${oidc.user?.access_token ?? ""}`]);
+  });
+
+  it("ends the session when the gateway keeps refusing the token", async () => {
+    server.use(contractHandler("getMe", () => unauthorized()));
+    const oidc = renderProbe();
+    oidc.signinSilent.mockResolvedValue(oidcUser({ sub: "u-1" }));
+
+    await userEvent.click(await screen.findByRole("button", { name: "Ask" }));
+
+    expect(await screen.findByText("Unauthorized")).toBeInTheDocument();
+    expect(oidc.signinSilent).toHaveBeenCalledOnce();
+    expect(oidc.removeUser).toHaveBeenCalled();
+  });
+
+  it("takes another fetch, for the tests of the pages", async () => {
+    const fetchImpl = vi.fn(() => Promise.resolve(new Response(JSON.stringify(me), { headers: { "Content-Type": "application/json" } })));
+    renderProbe(undefined, fetchImpl);
+    await userEvent.click(await screen.findByRole("button", { name: "Ask" }));
+    expect(await screen.findByText("user u-1")).toBeInTheDocument();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("is required by useApi", () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(() => render(<Probe />)).toThrow("useApi must be used inside <ApiProvider>");
   });
 });

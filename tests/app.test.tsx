@@ -1,14 +1,18 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { evaluateAccess, landingPath } from "../src/auth/access";
 import type { AccessDecision, RouteAccess } from "../src/auth/access";
 import type { AuthUser } from "../src/auth/types";
 import { navigationFor } from "../src/components/Layout";
 import { buildRoutes } from "../src/routes/route-table";
 import { createFakeOidc, oidcUser } from "./support/fake-oidc";
-import { newcomerOidc, platformAdminOidc, tenantAdminOidc, TENANT_ID, traderOidc } from "./support/fixtures";
+import { newcomerOidc, platformAdminOidc, quietHandlers, tenantAdminOidc, TENANT_ID, traderOidc } from "./support/fixtures";
+import { server } from "./support/server";
 import { renderApp, TEST_CONFIG } from "./support/render";
+
+// The pages these tests open read the API on their own; these answers keep them quiet.
+beforeEach(() => server.use(...quietHandlers()));
 
 const TRADER_MENU = ["Profile", "Join an organization", "Markets", "Portfolio", "Market data", "Wallet"];
 const ADMIN_MENU = [...TRADER_MENU, "Members", "Invites", "Audit log"];

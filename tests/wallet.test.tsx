@@ -1,0 +1,527 @@
+import { act, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { PENDING_DEPOSIT_KEY, recallDeposit } from "../src/api/payments";
+import { goToExternal } from "../src/lib/navigation";
+import { DEPOSIT_POLL_MAX, DEPOSIT_POLL_MS } from "../src/pages/wallet/DepositReturnPage";
+import { WITHDRAWAL_POLL_MAX, WITHDRAWAL_POLL_MS } from "../src/pages/wallet/WithdrawalProgress";
+import { useFakeClock } from "./support/clock";
+import { API_BASE, contractHandler, problem, reply, unauthorized, unavailable } from "./support/contract";
+import { CHECKOUT_URL, deposit, platformAdminOidc, tenantAdminOidc, traderOidc, withdrawal } from "./support/fixtures";
+import { renderApp } from "./support/render";
+import { server } from "./support/server";
+
+// jsdom cannot leave the page, so the jump to the provider is a spy.
+vi.mock("../src/lib/navigation", async (importOriginal) => ({ ...(await importOriginal<Record<string, unknown>>()), goToExternal: vi.fn() }));
+
+beforeEach(() => vi.mocked(goToExternal).mockClear());
+
+const typing = () => userEvent.setup({ delay: null });
+const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const linkTo = (kind: "deposits" | "withdrawals", id: string) => ({ Location: `/v1/${kind}/${id}` });
+const started = () => reply(201, deposit(), { headers: linkTo("deposits", deposit().id) });
+const keyOf = (request: Request) => request.headers.get("Idempotency-Key") ?? "";
+const PAID = "2026-11-11T10:05:00Z";
+
+async function submit(label: string, amount: string, button: string) {
+  const user = typing();
+  const field = await screen.findByLabelText(label);
+  await user.clear(field);
+  if (amount !== "") await user.type(field, amount);
+  await user.click(screen.getByRole("button", { name: button }));
+}
+
+describe("deposit", () => {
+  const startDeposit = (amount: string) => submit("Credits to deposit", amount, "Go to payment");
+
+  it("shows the amount in euros while it is typed", async () => {
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await typing().type(await screen.findByLabelText("Credits to deposit"), "1250");
+    expect(screen.getByLabelText("Credits to deposit")).toHaveAccessibleDescription("1,250 credits (EUR 12.50). 1 credit is 1 euro cent.");
+  });
+
+  it("starts the deposit with an Idempotency-Key, keeps its id and opens the payment page", async () => {
+    const sent: { key: string; body: unknown }[] = [];
+    server.use(
+      contractHandler("createDeposit", ({ request, body }) => {
+        sent.push({ key: keyOf(request), body });
+        return started();
+      }),
+    );
+    renderApp({ user: tenantAdminOidc(), path: "/wallet" });
+
+    await startDeposit("1250");
+
+    await waitFor(() => expect(goToExternal).toHaveBeenCalledWith(CHECKOUT_URL));
+    expect(sent).toEqual([{ key: expect.stringMatching(/^[0-9a-f-]{36}$/) as string, body: { amount: 1250 } }]);
+    expect(recallDeposit()).toBe(deposit().id);
+    expect(screen.getByText("Opening the payment page...")).toBeInTheDocument();
+  });
+
+  it("sends one request for a double click", async () => {
+    const keys: string[] = [];
+    let answer: (response: Response) => void = () => undefined;
+    server.use(
+      contractHandler("createDeposit", ({ request }) => {
+        keys.push(keyOf(request));
+        return new Promise<Response>((resolve) => {
+          answer = resolve;
+        });
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    const user = typing();
+    await user.type(await screen.findByLabelText("Credits to deposit"), "1250");
+    await user.dblClick(screen.getByRole("button", { name: "Go to payment" }));
+
+    await waitFor(() => expect(keys).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "Go to payment" })).toBeDisabled();
+    answer(started());
+    await waitFor(() => expect(goToExternal).toHaveBeenCalledOnce());
+    expect(keys).toHaveLength(1);
+  });
+
+  it("is usable again when Back restores the page from the back-forward cache", async () => {
+    server.use(contractHandler("createDeposit", started));
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await startDeposit("1250");
+    await screen.findByText("Opening the payment page...");
+
+    act(() => void window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false })));
+    expect(screen.getByRole("button", { name: "Go to payment" })).toBeDisabled();
+    act(() => void window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    expect(screen.getByRole("button", { name: "Go to payment" })).toBeEnabled();
+    expect(screen.queryByText("Opening the payment page...")).not.toBeInTheDocument();
+  });
+
+  it.each(["", "0", "-5", "12.5", "1e3", "ten", "1000001"])("refuses the amount %j before any request", async (amount) => {
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await startDeposit(amount);
+    expect(await screen.findByText("Enter a whole number of credits from 1 to 1,000,000.", { selector: "p.field-error" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Credits to deposit")).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("sends the same key again after a 503, so the service finishes the first try", async () => {
+    const keys: string[] = [];
+    server.use(
+      contractHandler("createDeposit", ({ request }) => {
+        keys.push(keyOf(request));
+        return keys.length === 1 ? unavailable("provider_unavailable", 9) : started();
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    await startDeposit("300");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again in about 9 seconds.");
+    await typing().click(screen.getByRole("button", { name: "Go to payment" }));
+
+    await waitFor(() => expect(goToExternal).toHaveBeenCalled());
+    expect(keys).toEqual([keys[0], keys[0]]);
+  });
+
+  it("keeps the key of a lost answer while another amount is refused in between", async () => {
+    const keys: Record<string, string[]> = {};
+    server.use(
+      http.post(`${API_BASE}/v1/deposits`, async ({ request }) => {
+        const { amount } = (await request.clone().json()) as { amount: number };
+        (keys[amount] ??= []).push(keyOf(request));
+        if (amount === 400) return HttpResponse.json(problem(400, "Bad Request", { code: "validation_failed" }), { status: 400, headers: { "Content-Type": "application/problem+json" } });
+        return keys[amount]?.length === 1 ? HttpResponse.error() : HttpResponse.json(deposit(), { status: 200 });
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    await startDeposit("300");
+    expect(await screen.findByRole("alert")).toHaveTextContent("The server cannot be reached");
+    await startDeposit("400");
+    await waitFor(() => expect(keys[400]).toHaveLength(1));
+    await startDeposit("300");
+
+    await waitFor(() => expect(goToExternal).toHaveBeenCalled());
+    expect(keys[300]).toEqual([keys[300]?.[0], keys[300]?.[0]]);
+    expect(keys[400]?.[0]).not.toBe(keys[300]?.[0]);
+  });
+
+  it("makes a new key for another amount, and after an answer that settles the attempt", async () => {
+    const keys: string[] = [];
+    server.use(
+      contractHandler("createDeposit", ({ request }) => {
+        keys.push(keyOf(request));
+        return keys.length === 1 ? unavailable("provider_unavailable", 1) : reply(409, problem(409, "Key reused", { code: "idempotency_key_reused", detail: "This key came with another body." }));
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    await startDeposit("300");
+    await screen.findByRole("alert");
+    await startDeposit("400");
+    expect(await screen.findByText("This key came with another body.")).toBeInTheDocument();
+    await startDeposit("400");
+
+    await waitFor(() => expect(keys).toHaveLength(3));
+    expect(new Set(keys).size).toBe(3);
+  });
+
+  it("keeps the key while the provider has no payment page yet, and goes on with the same deposit", async () => {
+    const keys: string[] = [];
+    server.use(
+      contractHandler("createDeposit", ({ request }) => {
+        keys.push(keyOf(request));
+        return keys.length === 1 ? reply(201, deposit({ checkoutUrl: null }), { headers: linkTo("deposits", deposit().id) }) : reply(200, deposit());
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    await startDeposit("1250");
+    expect(await screen.findByText(/payment page is not ready yet/)).toBeInTheDocument();
+    await typing().click(screen.getByRole("button", { name: "Go to payment" }));
+
+    await waitFor(() => expect(goToExternal).toHaveBeenCalledWith(CHECKOUT_URL));
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it("never opens an address that is not http or https", async () => {
+    server.use(contractHandler("createDeposit", () => reply(201, deposit({ checkoutUrl: "javascript:alert(1)" }), { headers: linkTo("deposits", deposit().id) })));
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await startDeposit("1250");
+    expect(await screen.findByText(/address the app does not open/)).toBeInTheDocument();
+    expect(goToExternal).not.toHaveBeenCalled();
+  });
+
+  it("opens the return page when the same attempt already ended", async () => {
+    const done = deposit({ status: "succeeded", completedAt: PAID });
+    server.use(contractHandler("createDeposit", () => reply(200, done)), contractHandler("getDeposit", () => reply(200, done)));
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await startDeposit("1250");
+    expect(await screen.findByText("Deposit complete: 1,250 credits (EUR 12.50) added to your balance.")).toBeInTheDocument();
+  });
+
+  it.each([
+    [400, "Bad Request"],
+    [403, "Forbidden"],
+  ])("shows a %i in the service's words", async (status, title) => {
+    server.use(contractHandler("createDeposit", () => reply(status, problem(status, title, { detail: "Said by payments." }))));
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await startDeposit("1250");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The deposit was not started");
+    expect(alert).toHaveTextContent("Said by payments.");
+  });
+
+  it("ends the session on a 401", async () => {
+    server.use(contractHandler("createDeposit", unauthorized));
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await startDeposit("1250");
+    expect(await screen.findByText(/Your session has ended/)).toBeInTheDocument();
+  });
+});
+
+describe("withdrawal", () => {
+  const withdraw = (amount: string) => submit("Credits to withdraw", amount, "Withdraw");
+
+  it("follows a 202 until the payout is sent, then stops reading", async () => {
+    useFakeClock();
+    const steps = ["requested", "debited", "paid_out"] as const;
+    let reads = 0;
+    let sent: unknown;
+    server.use(
+      contractHandler("createWithdrawal", ({ body }) => {
+        sent = body;
+        return reply(202, withdrawal({ status: "requested" }), { headers: linkTo("withdrawals", withdrawal().id) });
+      }),
+      contractHandler("getWithdrawal", ({ params }) => {
+        const status = steps[Math.min(reads++, steps.length - 1)] ?? "paid_out";
+        return reply(200, withdrawal({ id: params["id"] ?? "", status, completedAt: status === "paid_out" ? PAID : null }));
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    await withdraw("500");
+    expect(await screen.findByText("Requested 500 credits (EUR 5.00); taking the credits from your balance.")).toBeInTheDocument();
+    expect(sent).toEqual({ amount: 500 });
+    await advance(WITHDRAWAL_POLL_MS);
+    expect(await screen.findByText(/taken from your balance; the payout is on its way/)).toBeInTheDocument();
+    await advance(WITHDRAWAL_POLL_MS);
+    expect(await screen.findByText("Paid out: 500 credits (EUR 5.00).")).toBeInTheDocument();
+
+    await advance(WITHDRAWAL_POLL_MS * 5);
+    expect(reads).toBe(3);
+  });
+
+  it("explains a payout that failed and was refunded", async () => {
+    useFakeClock();
+    const steps = ["failed", "refunded"] as const;
+    let reads = 0;
+    server.use(
+      contractHandler("createWithdrawal", () => reply(202, withdrawal(), { headers: linkTo("withdrawals", withdrawal().id) })),
+      contractHandler("getWithdrawal", () => reply(200, withdrawal({ status: steps[Math.min(reads++, 1)] ?? "refunded", reason: "declined" }))),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    await withdraw("500");
+    expect(await screen.findByText(/on their way back to your balance/)).toBeInTheDocument();
+    await advance(WITHDRAWAL_POLL_MS);
+    expect(await screen.findByText(/credits are back in your balance/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["paid_out", null, "Paid out: 500 credits (EUR 5.00)."],
+    ["rejected", "insufficient_credits", "Rejected: your balance is too low, so no credits were taken."],
+    ["rejected", "trading_unavailable", "Rejected: trading was not available, so no credits were taken. Try again later."],
+    ["refunded", "payout_lost", "The payout failed and your credits are back in your balance."],
+  ] as const)("shows a withdrawal that already ended (%s, %s) without reading it", async (status, reason, text) => {
+    const read = vi.fn(() => reply(200, withdrawal()));
+    server.use(contractHandler("createWithdrawal", () => reply(200, withdrawal({ status, reason, completedAt: PAID }))), contractHandler("getWithdrawal", read));
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await withdraw("500");
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("says plainly when the balance is too low (409)", async () => {
+    server.use(
+      contractHandler("createWithdrawal", () =>
+        reply(409, problem(409, "Insufficient credits", { code: "insufficient_credits", detail: "The balance is 100 credits.", withdrawalId: withdrawal().id }), {
+          headers: linkTo("withdrawals", withdrawal().id),
+        }),
+      ),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await withdraw("500");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The withdrawal was not made");
+    expect(alert).toHaveTextContent("The balance is 100 credits.");
+    expect(screen.getByText(/Your balance is too low for this amount/)).toBeInTheDocument();
+  });
+
+  it("shows trading's 503 with its wait, and the next try gets a new key because the rejection is stored", async () => {
+    const keys: string[] = [];
+    server.use(
+      contractHandler("createWithdrawal", ({ request }) => {
+        keys.push(keyOf(request));
+        return keys.length === 1
+          ? reply(503, problem(503, "Trading unavailable", { code: "trading_unavailable", withdrawalId: withdrawal().id }), {
+              headers: { "Retry-After": "30", ...linkTo("withdrawals", withdrawal().id) },
+            })
+          : reply(200, withdrawal({ status: "paid_out", completedAt: PAID }));
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    await withdraw("500");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again in about 30 seconds.");
+    expect(screen.getByText(/Trading cannot take the credits right now/)).toBeInTheDocument();
+    await typing().click(screen.getByRole("button", { name: "Withdraw" }));
+
+    expect(await screen.findByText("Paid out: 500 credits (EUR 5.00).")).toBeInTheDocument();
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).not.toBe(keys[0]);
+  });
+
+  it("keeps the key after a 503 that stored nothing, and after a lost answer", async () => {
+    const keys: string[] = [];
+    server.use(
+      http.post(`${API_BASE}/v1/withdrawals`, ({ request }) => {
+        keys.push(keyOf(request));
+        if (keys.length === 1) return HttpResponse.json(problem(503, "Service unavailable", { code: "tenant_not_ready" }), { status: 503, headers: { "Content-Type": "application/problem+json", "Retry-After": "3" } });
+        if (keys.length === 2) return HttpResponse.error();
+        return HttpResponse.json(withdrawal({ status: "paid_out", completedAt: PAID }), { status: 200 });
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    const again = () => typing().click(screen.getByRole("button", { name: "Withdraw" }));
+
+    await withdraw("500");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again in about 3 seconds.");
+    await again();
+    expect(await screen.findByText(/The server cannot be reached/)).toBeInTheDocument();
+    await again();
+
+    expect(await screen.findByText("Paid out: 500 credits (EUR 5.00).")).toBeInTheDocument();
+    expect(keys).toEqual([keys[0], keys[0], keys[0]]);
+  });
+
+  it.each([
+    [400, "Bad Request"],
+    [403, "Forbidden"],
+  ])("shows a %i in the service's words", async (status, title) => {
+    server.use(contractHandler("createWithdrawal", () => reply(status, problem(status, title))));
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await withdraw("500");
+    expect(await screen.findByRole("alert")).toHaveTextContent(title);
+  });
+
+  it("refuses a wrong amount before any request", async () => {
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await withdraw("0");
+    expect(await screen.findByText(/Enter a whole number of credits/, { selector: "p.field-error" })).toBeInTheDocument();
+  });
+
+  it("reads again after a 503 of the status, waiting as long as asked, and stops on a 404", async () => {
+    useFakeClock();
+    let reads = 0;
+    server.use(
+      contractHandler("createWithdrawal", () => reply(202, withdrawal(), { headers: linkTo("withdrawals", withdrawal().id) })),
+      contractHandler("getWithdrawal", () => {
+        reads += 1;
+        if (reads === 1) return unavailable("tenant_not_ready", 4);
+        if (reads === 2) return reply(200, withdrawal());
+        return reply(404, problem(404, "Withdrawal not found"));
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    await withdraw("500");
+    expect(await screen.findByText("Could not read the withdrawal's status")).toBeInTheDocument();
+    await advance(WITHDRAWAL_POLL_MS);
+    expect(reads).toBe(1);
+    await advance(4000 - WITHDRAWAL_POLL_MS);
+    await waitFor(() => expect(reads).toBe(2));
+    await advance(WITHDRAWAL_POLL_MS);
+    expect(await screen.findByText("Withdrawal not found")).toBeInTheDocument();
+
+    await advance(WITHDRAWAL_POLL_MS * 5);
+    expect(reads).toBe(3);
+  });
+
+  it("stops after a while and offers to check again", async () => {
+    useFakeClock();
+    let reads = 0;
+    server.use(
+      contractHandler("createWithdrawal", () => reply(202, withdrawal(), { headers: linkTo("withdrawals", withdrawal().id) })),
+      contractHandler("getWithdrawal", () => {
+        reads += 1;
+        return reply(200, withdrawal());
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    await withdraw("500");
+    await waitFor(() => expect(reads).toBe(1));
+    await advance(WITHDRAWAL_POLL_MS * WITHDRAWAL_POLL_MAX);
+    expect(await screen.findByText(/taking longer than usual/)).toBeInTheDocument();
+    expect(reads).toBe(WITHDRAWAL_POLL_MAX);
+
+    await typing().click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(reads).toBe(WITHDRAWAL_POLL_MAX + 1));
+  });
+});
+
+describe("deposit return pages", () => {
+  const remember = () => sessionStorage.setItem(PENDING_DEPOSIT_KEY, deposit().id);
+  const succeeded = () => deposit({ status: "succeeded", completedAt: PAID });
+
+  it("waits for the payment to be confirmed, then stops reading", async () => {
+    useFakeClock();
+    remember();
+    const ids: string[] = [];
+    server.use(
+      contractHandler("getDeposit", ({ params }) => {
+        ids.push(params["id"] ?? "");
+        return reply(200, ids.length < 3 ? deposit() : succeeded());
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/deposits/success" });
+
+    expect(await screen.findByRole("heading", { name: "Deposit" })).toBeInTheDocument();
+    expect(await screen.findByText(/Your payment is being confirmed/)).toBeInTheDocument();
+    await advance(DEPOSIT_POLL_MS);
+    expect(screen.getByText(/Your payment is being confirmed/)).toBeInTheDocument();
+    await advance(DEPOSIT_POLL_MS);
+    expect(await screen.findByText("Deposit complete: 1,250 credits (EUR 12.50) added to your balance.")).toBeInTheDocument();
+    expect(screen.queryByText(/being confirmed/)).not.toBeInTheDocument();
+
+    await advance(DEPOSIT_POLL_MS * 5);
+    expect(ids).toEqual([deposit().id, deposit().id, deposit().id]);
+  });
+
+  it("tells a buyer on the cancel path that it checks for a payment anyway", async () => {
+    remember();
+    server.use(contractHandler("getDeposit", () => reply(200, deposit())));
+    renderApp({ user: traderOidc(), path: "/deposits/cancelled" });
+    expect(await screen.findByRole("heading", { name: "Deposit cancelled" })).toBeInTheDocument();
+    expect(await screen.findByText(/You left the payment page/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["declined", /payment was declined/],
+    ["expired", /payment page expired/],
+    ["provider_unavailable", /could not be reached in time/],
+  ] as const)("explains a failed deposit (%s)", async (failureReason, text) => {
+    remember();
+    server.use(contractHandler("getDeposit", () => reply(200, deposit({ status: "failed", failureReason, completedAt: PAID }))));
+    renderApp({ user: traderOidc(), path: "/deposits/success" });
+    expect(await screen.findByText("The deposit did not go through.")).toBeInTheDocument();
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to the wallet" })).toHaveAttribute("href", "/wallet");
+  });
+
+  it("says so when the tab does not know the deposit", async () => {
+    renderApp({ user: traderOidc(), path: "/deposits/success" });
+    expect(await screen.findByText(/does not know which deposit/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open your wallet" })).toHaveAttribute("href", "/wallet");
+  });
+
+  it("shows a 404 and stops reading, no longer busy", async () => {
+    useFakeClock();
+    remember();
+    let reads = 0;
+    server.use(
+      contractHandler("getDeposit", () => {
+        reads += 1;
+        return reply(404, problem(404, "Not Found", { detail: "No such deposit." }));
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/deposits/success" });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("No such deposit.");
+    await advance(DEPOSIT_POLL_MS * 5);
+    expect(reads).toBe(1);
+    expect(screen.getByRole("heading", { name: "Deposit" }).closest("section")).toHaveAttribute("aria-busy", "false");
+  });
+
+  it("waits as long as a 503 asks, then reads again", async () => {
+    useFakeClock();
+    remember();
+    let reads = 0;
+    server.use(contractHandler("getDeposit", () => (reads++ === 0 ? unavailable("tenant_not_ready", 3) : reply(200, succeeded()))));
+    renderApp({ user: traderOidc(), path: "/deposits/success" });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again in about 3 seconds.");
+    await advance(DEPOSIT_POLL_MS);
+    expect(reads).toBe(1);
+    await advance(1000);
+    expect(await screen.findByText(/Deposit complete/)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("stops after a while and offers to check again", async () => {
+    useFakeClock();
+    remember();
+    let reads = 0;
+    server.use(
+      contractHandler("getDeposit", () => {
+        reads += 1;
+        return reply(200, deposit());
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/deposits/success" });
+
+    await waitFor(() => expect(reads).toBe(1));
+    await advance(DEPOSIT_POLL_MS * DEPOSIT_POLL_MAX);
+    expect(await screen.findByText(/has not confirmed the payment yet/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Deposit" }).closest("section")).toHaveAttribute("aria-busy", "false");
+
+    await typing().click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(reads).toBe(DEPOSIT_POLL_MAX + 1));
+    expect(screen.queryByText(/has not confirmed/)).not.toBeInTheDocument();
+  });
+
+  it("is closed to a platform admin", async () => {
+    remember();
+    renderApp({ user: platformAdminOidc(), path: "/deposits/success" });
+    expect(await screen.findByRole("heading", { name: "Not allowed" })).toBeInTheDocument();
+  });
+});

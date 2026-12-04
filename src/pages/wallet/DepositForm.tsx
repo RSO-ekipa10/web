@@ -1,0 +1,97 @@
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { useNavigate } from "react-router";
+import { useApi } from "../../api/ApiContext";
+import { createDeposit, rememberDeposit } from "../../api/payments";
+import type { Deposit } from "../../api/payments";
+import { ProblemDisplay } from "../../components/ProblemDisplay";
+import { StatusMessage } from "../../components/StatusMessage";
+import { useConfig } from "../../config/ConfigContext";
+import { goToExternal, isSafeCheckoutUrl } from "../../lib/navigation";
+import { useIdempotencyKey } from "../../lib/use-idempotency-key";
+import { AMOUNT_RULE, AmountField, parseAmount } from "./AmountField";
+
+type Phase = "idle" | "sending" | "leaving";
+
+/**
+ * Buys credits: POST /v1/deposits answers with the provider's payment page, and the browser goes there with the deposit
+ * id kept in the tab. The provider sends the buyer back to the return paths, which wait for the webhook's result.
+ */
+export function DepositForm() {
+  const api = useApi();
+  const config = useConfig();
+  const navigate = useNavigate();
+  const keys = useIdempotencyKey("deposit");
+  const [amountText, setAmountText] = useState("");
+  const [fieldError, setFieldError] = useState<string | null>(null);
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [failure, setFailure] = useState<unknown>(null);
+
+  // Back from the payment page may bring this page out of the back-forward cache, frozen in "leaving".
+  useEffect(() => {
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) setPhase("idle");
+    };
+    window.addEventListener("pageshow", restored);
+    return () => window.removeEventListener("pageshow", restored);
+  }, []);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setNotice(null);
+    setFailure(null);
+    const amount = parseAmount(amountText);
+    setFieldError(amount === null ? AMOUNT_RULE : null);
+    if (amount === null) return;
+
+    setPhase("sending");
+    let deposit: Deposit;
+    try {
+      deposit = (await createDeposit(api, amount, keys.keyFor(`deposit:${amount}`))).data;
+    } catch (error) {
+      keys.done(error);
+      setFailure(error);
+      setPhase("idle");
+      return;
+    }
+    rememberDeposit(deposit.id);
+
+    if (deposit.status !== "pending") {
+      // This key's deposit already ended; the return page tells how.
+      keys.done();
+      void navigate(config.depositSuccessPath);
+      return;
+    }
+    if (deposit.checkoutUrl === null) {
+      // No payment page from the provider yet. The key stays, so pressing again finishes this same deposit.
+      setNotice("The payment page is not ready yet. Press the button again in a moment; you will not be charged twice.");
+      setPhase("idle");
+      return;
+    }
+    keys.done();
+    if (!isSafeCheckoutUrl(deposit.checkoutUrl)) {
+      setNotice("The payment page has an address the app does not open. Try again later.");
+      setPhase("idle");
+      return;
+    }
+    setPhase("leaving");
+    goToExternal(deposit.checkoutUrl);
+  }
+
+  const busy = phase !== "idle";
+  return (
+    <form className="card" noValidate aria-labelledby="deposit-heading" aria-busy={busy} onSubmit={(event) => void submit(event)}>
+      <h2 id="deposit-heading">Deposit</h2>
+      <p>You pay on the payment provider&apos;s page and come back here afterwards.</p>
+      <AmountField id="deposit-amount" label="Credits to deposit" value={amountText} error={fieldError} disabled={busy} onChange={setAmountText} />
+      <button type="submit" className="button" disabled={busy}>
+        Go to payment
+      </button>
+      {phase === "sending" ? <StatusMessage>Preparing the payment...</StatusMessage> : null}
+      {phase === "leaving" ? <StatusMessage>Opening the payment page...</StatusMessage> : null}
+      {notice ? <p role="status">{notice}</p> : null}
+      {failure ? <ProblemDisplay error={failure} heading="The deposit was not started" /> : null}
+    </form>
+  );
+}

@@ -1,3 +1,4 @@
+import { ApiProvider } from "./api/ApiContext";
 import { AuthProvider } from "./auth/AuthContext";
 import type { OidcClient } from "./auth/oidc";
 import { ConfigContext } from "./config/ConfigContext";
@@ -7,14 +8,18 @@ import { AppRoutes } from "./routes/AppRoutes";
 interface AppProps {
   config: AppConfig;
   manager: OidcClient;
+  /** The tests' fetch; the browser's otherwise. */
+  fetchImpl?: typeof fetch;
 }
 
 /** Everything below the router, which the caller brings: BrowserRouter in the browser, MemoryRouter in the tests. */
-export function App({ config, manager }: AppProps) {
+export function App({ config, manager, fetchImpl }: AppProps) {
   return (
     <ConfigContext value={config}>
       <AuthProvider manager={manager}>
-        <AppRoutes />
+        <ApiProvider {...(fetchImpl ? { fetchImpl } : {})}>
+          <AppRoutes />
+        </ApiProvider>
       </AuthProvider>
     </ConfigContext>
   );

@@ -1,7 +1,14 @@
 import type { ReactElement } from "react";
 import type { RouteAccess } from "../auth/access";
 import type { AppConfig } from "../config/types";
+import { InvitesPage } from "../pages/admin/InvitesPage";
+import { MembersPage } from "../pages/admin/MembersPage";
+import { JoinPage } from "../pages/JoinPage";
 import { OwnedElsewherePage } from "../pages/OwnedElsewherePage";
+import { PlatformTenantsPage } from "../pages/platform/PlatformTenantsPage";
+import { ProfilePage } from "../pages/ProfilePage";
+import { DepositReturnPage } from "../pages/wallet/DepositReturnPage";
+import { WalletPage } from "../pages/wallet/WalletPage";
 
 export interface AppRoute {
   path: string;
@@ -27,13 +34,13 @@ const placeholder = (title: string, services: string) => <OwnedElsewherePage tit
 export function buildRoutes(config: AppConfig): AppRoute[] {
   return [
     // Every signed-in user. An invite adds a further organization, so members may join again; a platform admin may not.
-    { path: "/profile", title: "Profile", access: {}, nav: { label: "Profile", order: 10 }, element: placeholder("Profile", "tenants") },
+    { path: "/profile", title: "Profile", access: {}, nav: { label: "Profile", order: 10 }, element: <ProfilePage /> },
     {
       path: "/join",
       title: "Join an organization",
       access: { notRoles: ["platform-admin"] },
       nav: { label: "Join an organization", order: 20 },
-      element: placeholder("Join an organization", "tenants"),
+      element: <JoinPage />,
     },
 
     // Trading, inside a tenant.
@@ -43,16 +50,16 @@ export function buildRoutes(config: AppConfig): AppRoute[] {
     { path: "/market-data", title: "Market data", access: TRADING, nav: { label: "Market data", order: 50 }, element: placeholder("Market data", "market-data") },
 
     // The wallet and the two pages the payment provider sends the buyer back to.
-    { path: "/wallet", title: "Wallet", access: TRADING, nav: { label: "Wallet", order: 60 }, element: placeholder("Wallet", "payments") },
-    { path: config.depositSuccessPath, title: "Deposit", access: TRADING, element: placeholder("Deposit", "payments") },
-    { path: config.depositCancelPath, title: "Deposit cancelled", access: TRADING, element: placeholder("Deposit cancelled", "payments") },
+    { path: "/wallet", title: "Wallet", access: TRADING, nav: { label: "Wallet", order: 60 }, element: <WalletPage /> },
+    { path: config.depositSuccessPath, title: "Deposit", access: TRADING, element: <DepositReturnPage variant="success" /> },
+    { path: config.depositCancelPath, title: "Deposit cancelled", access: TRADING, element: <DepositReturnPage variant="cancelled" /> },
 
     // Running a tenant.
-    { path: "/admin/members", title: "Members", access: TENANT_ADMIN, nav: { label: "Members", order: 70 }, element: placeholder("Members", "tenants") },
-    { path: "/admin/invites", title: "Invites", access: TENANT_ADMIN, nav: { label: "Invites", order: 80 }, element: placeholder("Invites", "tenants") },
+    { path: "/admin/members", title: "Members", access: TENANT_ADMIN, nav: { label: "Members", order: 70 }, element: <MembersPage /> },
+    { path: "/admin/invites", title: "Invites", access: TENANT_ADMIN, nav: { label: "Invites", order: 80 }, element: <InvitesPage /> },
     { path: "/audit", title: "Audit log", access: TENANT_ADMIN, nav: { label: "Audit log", order: 90 }, element: placeholder("Audit log", "audit") },
 
     // Running the platform.
-    { path: "/platform/tenants", title: "Tenants", access: PLATFORM_ADMIN, nav: { label: "Tenants", order: 100 }, element: placeholder("Tenants", "tenants") },
+    { path: "/platform/tenants", title: "Tenants", access: PLATFORM_ADMIN, nav: { label: "Tenants", order: 100 }, element: <PlatformTenantsPage /> },
   ];
 }
