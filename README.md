@@ -45,6 +45,16 @@ npm run build         # type check, then the Vite build into dist/
 npm run preview       # dist/ on :4173, with the same forwarding
 ```
 
+Tests need no network: every API call goes to a mock (MSW) that checks the request and its answer against the copies of
+the services' contracts, and an unexpected request fails the test.
+
+## Contracts
+
+`contracts/` holds copies of the OpenAPI files of `tenants`, `payments` and `audit`, taken from those repositories. Every
+mocked request and answer in the tests is checked against them, so a page cannot call a route, send a field or read an
+answer the service does not have. When a service changes its contract, copy the new file here; a test compares each
+copy with the service's file when that repository sits next to this one.
+
 ## Runtime configuration
 
 The same image runs in every environment because the settings are not built in: before it starts, the app fetches
@@ -169,4 +179,5 @@ helm template web helm -n prod -f helm/values-prod.yaml --set-string image.tag=s
 
 All pinned to exact versions in `package.json` (`.npmrc` has `save-exact`), with `package-lock.json`; versions taken
 from the npm registry on 2026-11-11. TypeScript stays on 6.0.3: typescript-eslint 8.72 supports TypeScript only below
-6.1.0, so 7.0 is out of its range.
+6.1.0, so 7.0 is out of its range. `ajv`, `ajv-formats` and `yaml` (tests only) read the contract copies and check the
+mocked requests and answers against them; `msw` is the mock API.
