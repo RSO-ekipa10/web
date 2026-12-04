@@ -1,0 +1,166 @@
+import { act, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { PENDING_MAX_WAITS, PENDING_WAIT_MS } from "../src/pages/use-me";
+import { useFakeClock } from "./support/clock";
+import { contractHandler, problem, reply, unauthorized, unavailable } from "./support/contract";
+import { createFakeOidc } from "./support/fake-oidc";
+import { me, newcomerOidc, platformAdminOidc, TENANT_ID, traderOidc, USER_ID } from "./support/fixtures";
+import { renderApp } from "./support/render";
+import { server } from "./support/server";
+
+const INVITE_CODE = "inv-0123456789abcdef";
+const typing = () => userEvent.setup({ delay: null });
+
+/** The value next to a term of the details list. */
+const definition = (term: string): string => screen.getByText(term, { selector: "dt" }).nextElementSibling?.textContent ?? "";
+
+/** GET /v1/me answering these, one per read, the last one again and again; a function makes an error answer. */
+function meAnswers(...answers: ((() => Response) | ReturnType<typeof me>)[]) {
+  let reads = 0;
+  server.use(
+    contractHandler("getMe", () => {
+      const answer = answers[Math.min(reads++, answers.length - 1)];
+      return typeof answer === "function" ? answer() : reply(200, answer);
+    }),
+  );
+  return () => reads;
+}
+
+describe("profile", () => {
+  it("shows the user, the tenant and the role", async () => {
+    meAnswers(me());
+    renderApp({ user: traderOidc(), path: "/profile" });
+
+    expect(await screen.findByText(USER_ID)).toBeInTheDocument();
+    expect(definition("Tenant")).toBe(TENANT_ID);
+    expect(definition("Role in the tenant")).toBe("Trader");
+    expect(screen.queryByText("Platform role")).not.toBeInTheDocument();
+  });
+
+  it("points a user without a tenant to the invite code, and names a platform admin's role", async () => {
+    meAnswers(me({ tenantId: null, role: null, tokenTenantId: null }));
+    renderApp({ user: newcomerOidc(), path: "/profile" });
+    expect(await screen.findByRole("link", { name: "join an organization" })).toHaveAttribute("href", "/join");
+    expect(definition("Role in the tenant")).toBe("None");
+  });
+
+  it("names the platform role of a platform admin", async () => {
+    meAnswers(me({ tenantId: null, role: null, tokenTenantId: null }));
+    renderApp({ user: platformAdminOidc(), path: "/profile" });
+    expect(await screen.findByText("Platform role")).toBeInTheDocument();
+  });
+
+  it("waits while the identity provider catches up, then renews the session once and reads again", async () => {
+    useFakeClock();
+    const reads = meAnswers(me({ identityPending: true, tokenNeedsRefresh: true }), me({ tokenNeedsRefresh: true }), me());
+    const oidc = createFakeOidc(traderOidc());
+    renderApp({ oidc, path: "/profile" });
+
+    expect(await screen.findByText(/being set up at the identity provider/)).toBeInTheDocument();
+    expect(oidc.signinSilent).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(PENDING_WAIT_MS));
+
+    await waitFor(() => expect(reads()).toBe(3));
+    expect(oidc.signinSilent).toHaveBeenCalledOnce();
+    await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
+  });
+
+  it("gives up waiting after a while and offers to check again", async () => {
+    useFakeClock();
+    const reads = meAnswers(me({ identityPending: true }));
+    renderApp({ user: traderOidc(), path: "/profile" });
+    await screen.findByText(/being set up/);
+
+    for (let wait = 0; wait < PENDING_MAX_WAITS; wait++) await act(() => vi.advanceTimersByTimeAsync(PENDING_WAIT_MS));
+
+    expect(await screen.findByText(/has not caught up yet/)).toBeInTheDocument();
+    expect(reads()).toBe(PENDING_MAX_WAITS + 1);
+    await act(() => vi.advanceTimersByTimeAsync(PENDING_WAIT_MS * 3));
+    expect(reads()).toBe(PENDING_MAX_WAITS + 1);
+
+    await typing().click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(reads()).toBe(PENDING_MAX_WAITS + 2));
+  });
+
+  it("says so when the renewed session still differs, and renews again on request", async () => {
+    meAnswers(me({ tokenNeedsRefresh: true }));
+    const oidc = createFakeOidc(traderOidc());
+    renderApp({ oidc, path: "/profile" });
+
+    expect(await screen.findByText(/does not show your latest tenant or role/)).toBeInTheDocument();
+    await typing().click(screen.getByRole("button", { name: "Refresh your session" }));
+    await waitFor(() => expect(oidc.signinSilent).toHaveBeenCalledTimes(2));
+  });
+
+  it("shows a 503 with its wait, and recovers on a second try", async () => {
+    meAnswers(() => unavailable("identity_provider_unavailable", 7), me());
+    renderApp({ user: traderOidc(), path: "/profile" });
+
+    expect(await screen.findByText("Your profile could not be loaded")).toBeInTheDocument();
+    expect(screen.getByText("Try again in about 7 seconds.")).toBeInTheDocument();
+    await typing().click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(USER_ID)).toBeInTheDocument();
+  });
+
+  it("ends the session on a 401 that the renewal does not cure", async () => {
+    meAnswers(unauthorized);
+    const oidc = createFakeOidc(traderOidc());
+    renderApp({ oidc, path: "/profile" });
+    await waitFor(() => expect(oidc.removeUser).toHaveBeenCalled());
+  });
+});
+
+describe("join", () => {
+  async function submit(code: string) {
+    const user = typing();
+    await user.type(await screen.findByLabelText("Invite code"), code);
+    await user.click(screen.getByRole("button", { name: "Join" }));
+  }
+
+  it("accepts the invite code and opens the profile, which waits for the identity provider", async () => {
+    const codes: string[] = [];
+    server.use(
+      contractHandler("acceptInvite", ({ params }) => {
+        codes.push(params["code"] ?? "");
+        return reply(200, { tenantId: TENANT_ID, role: "trader" });
+      }),
+    );
+    meAnswers(me({ identityPending: true }));
+    renderApp({ user: newcomerOidc(), path: "/join" });
+
+    await submit(`  ${INVITE_CODE} `);
+
+    expect(await screen.findByText("You joined the organization as trader.")).toBeInTheDocument();
+    expect(await screen.findByText(/being set up at the identity provider/)).toBeInTheDocument();
+    expect(codes).toEqual([INVITE_CODE]);
+  });
+
+  it("refuses a code of the wrong length before any request", async () => {
+    renderApp({ user: newcomerOidc(), path: "/join" });
+    await submit("short");
+    expect(await screen.findByText(/An invite code has 16 to 128 characters/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Invite code")).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it.each([
+    [404, "invite_not_found", "Check the code for typing mistakes"],
+    [410, "invite_expired", "Ask the admin of the organization for a new invite code."],
+  ])("says what to do after a %i", async (status, code, advice) => {
+    server.use(contractHandler("acceptInvite", () => reply(status, problem(status, status === 404 ? "Not Found" : "Gone", { code, detail: "The invite cannot be used" }))));
+    renderApp({ user: newcomerOidc(), path: "/join" });
+
+    await submit(INVITE_CODE);
+
+    expect(await screen.findByText("You could not join")).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(advice))).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Join" })).toBeEnabled();
+  });
+
+  it("shows a 503 with its wait", async () => {
+    server.use(contractHandler("acceptInvite", () => unavailable("identity_provider_unavailable", 3)));
+    renderApp({ user: newcomerOidc(), path: "/join" });
+    await submit(INVITE_CODE);
+    expect(await screen.findByText("Try again in about 3 seconds.")).toBeInTheDocument();
+  });
+});

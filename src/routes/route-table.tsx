@@ -1,7 +1,9 @@
 import type { ReactElement } from "react";
 import type { RouteAccess } from "../auth/access";
 import type { AppConfig } from "../config/types";
+import { JoinPage } from "../pages/JoinPage";
 import { OwnedElsewherePage } from "../pages/OwnedElsewherePage";
+import { ProfilePage } from "../pages/ProfilePage";
 
 export interface AppRoute {
   path: string;
@@ -27,13 +29,13 @@ const placeholder = (title: string, services: string) => <OwnedElsewherePage tit
 export function buildRoutes(config: AppConfig): AppRoute[] {
   return [
     // Every signed-in user. An invite adds a further organization, so members may join again; a platform admin may not.
-    { path: "/profile", title: "Profile", access: {}, nav: { label: "Profile", order: 10 }, element: placeholder("Profile", "tenants") },
+    { path: "/profile", title: "Profile", access: {}, nav: { label: "Profile", order: 10 }, element: <ProfilePage /> },
     {
       path: "/join",
       title: "Join an organization",
       access: { notRoles: ["platform-admin"] },
       nav: { label: "Join an organization", order: 20 },
-      element: placeholder("Join an organization", "tenants"),
+      element: <JoinPage />,
     },
 
     // Trading, inside a tenant.
