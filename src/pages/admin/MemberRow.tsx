@@ -1,0 +1,85 @@
+import { useState } from "react";
+import { useApi } from "../../api/ApiContext";
+import { changeMemberRole, MEMBER_ROLES, MEMBER_ROLE_LABELS } from "../../api/tenants";
+import type { Member, MemberRole, Membership } from "../../api/tenants";
+import { ProblemDisplay } from "../../components/ProblemDisplay";
+import { StatusMessage } from "../../components/StatusMessage";
+import { Time } from "../../components/Time";
+
+interface MemberRowProps {
+  tenantId: string;
+  member: Member;
+  isSelf: boolean;
+  onChanged: (membership: Membership) => void;
+}
+
+type Outcome = { kind: "none" } | { kind: "saving" } | { kind: "saved"; role: MemberRole } | { kind: "failed"; error: unknown };
+
+/** A member and the role picker; the outcome of a change shows in a row of its own under it. */
+export function MemberRow({ tenantId, member, isSelf, onChanged }: MemberRowProps) {
+  const api = useApi();
+  const [picked, setPicked] = useState<MemberRole>(member.role);
+  const [outcome, setOutcome] = useState<Outcome>({ kind: "none" });
+  const saving = outcome.kind === "saving";
+
+  async function save() {
+    setOutcome({ kind: "saving" });
+    try {
+      const membership = await changeMemberRole(api, tenantId, member.userId, picked);
+      setOutcome({ kind: "saved", role: membership.role });
+      onChanged(membership);
+    } catch (error) {
+      // E.g. demoting the last tenant admin: the service says why, and the picker goes back to the real role.
+      setPicked(member.role);
+      setOutcome({ kind: "failed", error });
+    }
+  }
+
+  return (
+    <>
+      <tr>
+        <th scope="row">
+          <code>{member.userId}</code>
+          {isSelf ? <span className="badge">you</span> : null}
+        </th>
+        <td>{MEMBER_ROLE_LABELS[member.role]}</td>
+        <td>
+          <Time value={member.joinedAt} />
+        </td>
+        <td>
+          <div className="inline-form">
+            <select aria-label={`Role for ${member.userId}`} value={picked} disabled={saving} onChange={(event) => setPicked(event.target.value as MemberRole)}>
+              {MEMBER_ROLES.map((value) => (
+                <option key={value} value={value}>
+                  {MEMBER_ROLE_LABELS[value]}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="button button-quiet"
+              aria-label={`Save the role of ${member.userId}`}
+              disabled={saving || picked === member.role}
+              onClick={() => void save()}
+            >
+              Save
+            </button>
+          </div>
+        </td>
+      </tr>
+      {outcome.kind === "none" ? null : (
+        <tr>
+          <td colSpan={4}>
+            {outcome.kind === "saving" ? <StatusMessage>Saving the role...</StatusMessage> : null}
+            {outcome.kind === "saved" ? (
+              <p role="status" className="success">
+                Saved: {MEMBER_ROLE_LABELS[outcome.role]}. The member&apos;s current session keeps the old role until it renews, at most 5 minutes.
+              </p>
+            ) : null}
+            {outcome.kind === "failed" ? <ProblemDisplay error={outcome.error} heading="The role was not changed" /> : null}
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}

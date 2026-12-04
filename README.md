@@ -9,8 +9,7 @@ gateway serves it as the backend of `/` (Service `web`) and routes `/v1/...` to 
 | Area | Pages | Status |
 |---|---|---|
 | Shell | sign-in, menu by role, "not allowed", "page not found", login callback, API client | done |
-| Tenants | profile, join with an invite code | done |
-| Tenants, still to come | platform admin (tenants), tenant admin (members, invites) | placeholders |
+| Tenants | profile, join with an invite code; platform admin (tenants), tenant admin (invites, members and roles) | done |
 | Payments | wallet and the two return pages of the payment provider | placeholders |
 | Audit | audit log | placeholder |
 | Markets, trading, market-data | market list, one market, portfolio, market overview | placeholders |
@@ -136,6 +135,13 @@ off while a request runs.
 |---|---|---|
 | Profile | `/profile` | Name, user id, tenant and role from `GET /v1/me`; waits while the identity provider catches up (every 5 s, about 2 minutes), then renews the session once; offers "Check again" and "Refresh your session" when the wait runs out or the token still differs |
 | Join | `/join` | `POST /v1/invites/{code}/accept` with the code a tenant admin handed over (16 to 128 characters, checked first); says what to do after a 404 or 410, then opens the profile |
+| Tenants | `/platform/tenants` | All tenants, oldest first, 20 per page with "Load more tenants"; a form that creates one (name 1 to 100 characters, slug as in the contract) and shows the first admin's invite code once |
+| Invites | `/admin/invites` | Creates an invite for the own tenant (role, 1 to 100 people, 1 to 720 hours; a trader for a week by default) and shows its code once, with a copy button |
+| Members | `/admin/members` | The members of the own tenant page by page, the user marked; a role change per row, with the service's reason when it refuses (the last tenant admin stays) |
+
+An invite code comes back from the service once and is stored only as a hash, so `OneTimeCode` shows it with a copy
+button until the user closes it. Lists follow the cursor the service hands out (`lib/use-paged-list.ts`): reloading
+or leaving the page cancels the page still on its way, so a late answer never lands in the wrong list.
 
 Polling is tested with fake `setTimeout` (`tests/support/clock.ts`), so no test waits for real seconds.
 
@@ -148,9 +154,9 @@ Polling is tested with fake `setTimeout` (`tests/support/clock.ts`), so no test 
 | `auth/` | OIDC client settings, auth context, reading the token, access rules |
 | `routes/` | route table, router, guard |
 | `api/` | the API client, its typed errors, the context that hands it to the pages |
-| `components/` | the signed-in layout, the frame without a session, the status line, the problem display |
-| `pages/` | the shell's own pages, the placeholder, the profile and join pages |
-| `lib/` | the tab title hook, ids, the formatting of amounts, waits and moments |
+| `components/` | the signed-in layout, the frame without a session, the status line, the problem display, form fields, the one-time code, times, the "load more" footer |
+| `pages/` | the shell's own pages, the placeholder, the profile and join pages; `admin/` (invites, members), `platform/` (tenants) |
+| `lib/` | the tab title hook, ids, the formatting of amounts, waits and moments, whole numbers of a form field, the paged list |
 | `styles.css` | all styling, light and dark, phone width; no inline styles |
 
 Outside `src`: `nginx/` (server, headers, the start script that builds the policy), `helm/` (the chart) and

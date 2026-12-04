@@ -5,11 +5,10 @@ import { PENDING_MAX_WAITS, PENDING_WAIT_MS } from "../src/pages/use-me";
 import { useFakeClock } from "./support/clock";
 import { contractHandler, problem, reply, unauthorized, unavailable } from "./support/contract";
 import { createFakeOidc } from "./support/fake-oidc";
-import { me, newcomerOidc, platformAdminOidc, TENANT_ID, traderOidc, USER_ID } from "./support/fixtures";
+import { INVITE_CODE, me, newcomerOidc, platformAdminOidc, TENANT_ID, traderOidc, USER_ID } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
-const INVITE_CODE = "inv-0123456789abcdef";
 const typing = () => userEvent.setup({ delay: null });
 
 /** The value next to a term of the details list. */

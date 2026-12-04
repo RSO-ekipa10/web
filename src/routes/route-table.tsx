@@ -1,8 +1,11 @@
 import type { ReactElement } from "react";
 import type { RouteAccess } from "../auth/access";
 import type { AppConfig } from "../config/types";
+import { InvitesPage } from "../pages/admin/InvitesPage";
+import { MembersPage } from "../pages/admin/MembersPage";
 import { JoinPage } from "../pages/JoinPage";
 import { OwnedElsewherePage } from "../pages/OwnedElsewherePage";
+import { PlatformTenantsPage } from "../pages/platform/PlatformTenantsPage";
 import { ProfilePage } from "../pages/ProfilePage";
 
 export interface AppRoute {
@@ -50,11 +53,11 @@ export function buildRoutes(config: AppConfig): AppRoute[] {
     { path: config.depositCancelPath, title: "Deposit cancelled", access: TRADING, element: placeholder("Deposit cancelled", "payments") },
 
     // Running a tenant.
-    { path: "/admin/members", title: "Members", access: TENANT_ADMIN, nav: { label: "Members", order: 70 }, element: placeholder("Members", "tenants") },
-    { path: "/admin/invites", title: "Invites", access: TENANT_ADMIN, nav: { label: "Invites", order: 80 }, element: placeholder("Invites", "tenants") },
+    { path: "/admin/members", title: "Members", access: TENANT_ADMIN, nav: { label: "Members", order: 70 }, element: <MembersPage /> },
+    { path: "/admin/invites", title: "Invites", access: TENANT_ADMIN, nav: { label: "Invites", order: 80 }, element: <InvitesPage /> },
     { path: "/audit", title: "Audit log", access: TENANT_ADMIN, nav: { label: "Audit log", order: 90 }, element: placeholder("Audit log", "audit") },
 
     // Running the platform.
-    { path: "/platform/tenants", title: "Tenants", access: PLATFORM_ADMIN, nav: { label: "Tenants", order: 100 }, element: placeholder("Tenants", "tenants") },
+    { path: "/platform/tenants", title: "Tenants", access: PLATFORM_ADMIN, nav: { label: "Tenants", order: 100 }, element: <PlatformTenantsPage /> },
   ];
 }

@@ -1,5 +1,30 @@
 import { describe, expect, it } from "vitest";
 import { formatAmount, formatCredits, formatDateTime, formatEuro } from "../src/lib/format";
+import { parseWholeNumber } from "../src/lib/numbers";
+
+describe("whole numbers of a form field", () => {
+  it.each<[string, number | null]>([
+    ["7", 7],
+    [" 10 ", 10],
+    ["1", 1],
+    ["0", null],
+    ["11", null],
+    ["", null],
+    ["   ", null],
+    ["2.5", null],
+    ["1e1", null],
+    ["-3", null],
+    ["+3", null],
+    ["7x", null],
+    ["0x10", null],
+  ])("reads %j from 1 to 10 as %j", (text, expected) => {
+    expect(parseWholeNumber(text, 1, 10)).toBe(expected);
+  });
+
+  it("refuses digits beyond the safe integers even when the range allows them", () => {
+    expect(parseWholeNumber("99999999999999999999", 1, Number.MAX_VALUE)).toBeNull();
+  });
+});
 
 describe("amounts and moments", () => {
   it("show credits and the same amount in euros (a credit is a euro cent)", () => {
