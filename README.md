@@ -8,7 +8,7 @@ gateway serves it as the backend of `/` (Service `web`) and routes `/v1/...` to 
 
 | Area | Pages | Status |
 |---|---|---|
-| Shell | sign-in, menu by role, "not allowed", "page not found", login callback | done |
+| Shell | sign-in, menu by role, "not allowed", "page not found", login callback, API client | done |
 | Tenants | profile, join with an invite code, platform admin (tenants), tenant admin (members, invites) | placeholders |
 | Payments | wallet and the two return pages of the payment provider | placeholders |
 | Audit | audit log | placeholder |
@@ -54,6 +54,18 @@ the services' contracts, and an unexpected request fails the test.
 mocked request and answer in the tests is checked against them, so a page cannot call a route, send a field or read an
 answer the service does not have. When a service changes its contract, copy the new file here; a test compares each
 copy with the service's file when that repository sits next to this one.
+
+## API client
+
+`src/api/client.ts` is the one way the pages call the services (`useApi()` gives the signed-in user's client):
+
+- the access token as a Bearer header, a new `X-Correlation-Id` per request, no cookies and no cached answers;
+- a 401 renews the session once and sends the request again; a second 401 ends the session;
+- an answer that is no success becomes an `ApiError` with the RFC 9457 problem's title, detail, code, fields at fault,
+  `Retry-After` and correlation id; an answer without a problem (a gateway's error page) gets words by its status;
+  `ProblemDisplay` shows it, never raw JSON;
+- deposits and withdrawals send an `Idempotency-Key` from `newIdempotencyKey()` (`src/lib/ids.ts`);
+- `request()` also returns the status and the headers, e.g. the `Location` of a `202`.
 
 ## Runtime configuration
 
@@ -118,9 +130,10 @@ tenant). The API stays the real check.
 | `config/` | the `/config.json` loader and its checks, the configuration context |
 | `auth/` | OIDC client settings, auth context, reading the token, access rules |
 | `routes/` | route table, router, guard |
-| `components/` | the signed-in layout, the frame without a session, the status line |
+| `api/` | the API client, its typed errors, the context that hands it to the pages |
+| `components/` | the signed-in layout, the frame without a session, the status line, the problem display |
 | `pages/` | the shell's own pages and the placeholder |
-| `lib/` | the tab title hook |
+| `lib/` | the tab title hook, ids, the formatting of amounts, waits and moments |
 | `styles.css` | all styling, light and dark, phone width; no inline styles |
 
 Outside `src`: `nginx/` (server, headers, the start script that builds the policy), `helm/` (the chart) and
