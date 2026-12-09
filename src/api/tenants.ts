@@ -13,8 +13,19 @@ export interface Tenant {
   name: string;
   slug: string;
   status: "active" | "suspended";
+  /** The user who created it, its first tenant admin. */
   createdBy: string;
   createdAt: string;
+  statusVersion: number;
+  suspendedAt: string | null;
+  suspendedReason: string | null;
+}
+
+export type TenantStatus = Tenant["status"];
+
+/** A row of the platform admin's list. */
+export interface TenantListItem extends Tenant {
+  memberCount: number;
 }
 
 export interface Invite {
@@ -25,18 +36,32 @@ export interface Invite {
   expiresAt: string;
 }
 
+/** The creator is the new tenant's tenant admin from the start. */
 export interface CreateTenantResponse {
   tenant: Tenant;
-  adminInvite: Invite;
+  membership: Membership;
 }
 
 export interface Me {
   userId: string;
   tenantId: string | null;
   role: MemberRole | null;
+  /** A suspended tenant can be read, not changed. */
+  tenantStatus: TenantStatus | null;
   tokenTenantId: string | null;
   tokenNeedsRefresh: boolean;
   identityPending: boolean;
+}
+
+/** One of the caller's organizations (GET /v1/me/organizations). */
+export interface MyOrganization {
+  alias: string;
+  tenantId: string;
+  name: string;
+  slug: string;
+  role: MemberRole;
+  joinedAt: string;
+  status: TenantStatus;
 }
 
 export interface Member {
@@ -77,8 +102,15 @@ const segment = encodeURIComponent;
 
 export const getMe = (api: ApiClient, signal?: AbortSignal): Promise<Me> => api.get<Me>("/v1/me", undefined, signal);
 
-export const listTenants = (api: ApiClient, cursor: string | null, signal?: AbortSignal): Promise<Page<Tenant>> =>
-  api.get<Page<Tenant>>("/v1/tenants", cursorQuery(cursor), signal);
+export const SUSPEND_REASON_MAX = 500;
+
+export const listTenants = (api: ApiClient, cursor: string | null, signal?: AbortSignal, status?: TenantStatus): Promise<Page<TenantListItem>> =>
+  api.get<Page<TenantListItem>>("/v1/tenants", { ...cursorQuery(cursor), ...(status ? { status } : {}) }, signal);
+
+export const suspendTenant = (api: ApiClient, tenantId: string, reason: string): Promise<Tenant> =>
+  api.post<Tenant>(`/v1/tenants/${segment(tenantId)}/suspend`, { reason });
+
+export const reactivateTenant = (api: ApiClient, tenantId: string): Promise<Tenant> => api.post<Tenant>(`/v1/tenants/${segment(tenantId)}/reactivate`);
 
 export const createTenant = (api: ApiClient, body: { name: string; slug: string }): Promise<CreateTenantResponse> =>
   api.post<CreateTenantResponse>("/v1/tenants", body);
@@ -89,8 +121,16 @@ export const acceptInvite = (api: ApiClient, code: string): Promise<AcceptInvite
 export const createInvite = (api: ApiClient, tenantId: string, body: CreateInviteRequest): Promise<Invite> =>
   api.post<Invite>(`/v1/tenants/${segment(tenantId)}/invites`, body);
 
-export const listMembers = (api: ApiClient, tenantId: string, cursor: string | null, signal?: AbortSignal): Promise<Page<Member>> =>
-  api.get<Page<Member>>(`/v1/tenants/${segment(tenantId)}/members`, cursorQuery(cursor), signal);
+export const listMembers = (
+  api: ApiClient,
+  tenantId: string,
+  cursor: string | null,
+  signal?: AbortSignal,
+  filter: { role?: MemberRole; limit?: number } = {},
+): Promise<Page<Member>> => api.get<Page<Member>>(`/v1/tenants/${segment(tenantId)}/members`, { ...cursorQuery(cursor), ...filter }, signal);
+
+export const listMyOrganizations = (api: ApiClient, signal?: AbortSignal): Promise<Page<MyOrganization>> =>
+  api.get<Page<MyOrganization>>("/v1/me/organizations", { limit: 100 }, signal);
 
 export const changeMemberRole = (api: ApiClient, tenantId: string, userId: string, role: MemberRole): Promise<Membership> =>
   api.put<Membership>(`/v1/tenants/${segment(tenantId)}/members/${segment(userId)}/role`, { role });

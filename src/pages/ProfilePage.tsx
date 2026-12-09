@@ -48,14 +48,14 @@ export function ProfilePage() {
   const { user } = useAuth();
   const location = useLocation();
   const { me, error, loading, phase, recheck, refreshNow } = useMe();
-  const joined = (location.state as { joined?: { role?: string } } | null)?.joined;
+  const joined = (location.state as { joined?: { role?: string; created?: string } } | null)?.joined;
 
   return (
     <section aria-busy={loading}>
       <h1>Profile</h1>
       {joined ? (
         <p className="success" role="status">
-          You joined the organization{joined.role ? ` as ${joined.role}` : ""}.
+          {joined.created ? `You created ${joined.created} and are its tenant admin.` : `You joined the organization${joined.role ? ` as ${joined.role}` : ""}.`}
         </p>
       ) : null}
       {error ? (
@@ -87,7 +87,8 @@ export function ProfilePage() {
               <code>{me.tenantId}</code>
             ) : (
               <>
-                None yet. With an invite code you can <Link to="/join">join an organization</Link>.
+                None yet. With an invite code you can <Link to="/join">join an organization</Link>, or{" "}
+                <Link to="/organizations/new">create your own</Link>.
               </>
             )}
           </dd>

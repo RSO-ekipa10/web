@@ -135,7 +135,7 @@ describe("ApiProvider", () => {
     return oidc;
   }
 
-  const me = { userId: "u-1", tenantId: null, role: null, tokenTenantId: null, tokenNeedsRefresh: false, identityPending: false };
+  const me = { userId: "u-1", tenantId: null, role: null, tenantStatus: null, tokenTenantId: null, tokenNeedsRefresh: false, identityPending: false };
 
   it("calls the gateway with the session's access token", async () => {
     const oidc = createFakeOidc(oidcUser({ sub: "u-1" }));

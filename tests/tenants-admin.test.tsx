@@ -1,9 +1,9 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Invite } from "../src/api/tenants";
 import { contractHandler, problem, reply, unavailable } from "./support/contract";
-import { INVITE_CODE, member, OTHER_TENANT_ID, platformAdminOidc, quietHandlers, tenant, tenantAdminOidc, TENANT_ID, traderOidc, USER_ID } from "./support/fixtures";
+import { INVITE_CODE, member, OTHER_TENANT_ID, platformAdminOidc, quietHandlers, tenant, tenantAdminOidc, TENANT_ID, tenantRow, traderOidc, USER_ID } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
@@ -14,114 +14,108 @@ const page = <T,>(items: T[], nextCursor: string | null = null) => reply(200, { 
 beforeEach(() => server.use(...quietHandlers()));
 
 describe("tenants, for a platform admin", () => {
-  async function createTenant(name: string, slug: string) {
-    const user = typing();
-    const nameField = await screen.findByLabelText("Name");
-    if (name) await user.type(nameField, name);
-    if (slug) await user.type(screen.getByLabelText("Slug"), slug);
-    await user.click(screen.getByRole("button", { name: "Create tenant" }));
-    return user;
-  }
-
   it("is the start page and reads the list page by page with the service's cursor", async () => {
     const cursors: (string | null)[] = [];
     server.use(
       contractHandler("listTenants", ({ query }) => {
         cursors.push(query.get("cursor"));
-        return query.get("cursor") === "c-2" ? page([tenant({ id: OTHER_TENANT_ID, name: "Globex", slug: "globex", status: "suspended" })]) : page([tenant()], "c-2");
+        return query.get("cursor") === "c-2" ? page([tenantRow({ id: OTHER_TENANT_ID, name: "Globex", slug: "globex", status: "suspended", statusVersion: 1, suspendedAt: "2026-11-02T10:00:00Z", suspendedReason: "Spam" })]) : page([tenantRow()], "c-2");
       }),
     );
     renderApp({ user: platformAdminOidc() });
 
-    const table = await screen.findByRole("table", { name: "All tenants, oldest first" });
+    const table = await screen.findByRole("table", { name: "Tenants, oldest first" });
     expect(within(table).getByRole("rowheader", { name: "Acme Traders" })).toBeInTheDocument();
     expect(within(table).getByText("Active")).toBeInTheDocument();
+    expect(within(table).getByText("3")).toBeInTheDocument();
+    expect(within(table).getByText(USER_ID)).toBeInTheDocument();
     await typing().click(screen.getByRole("button", { name: "Load more tenants" }));
 
     expect(await within(table).findByRole("rowheader", { name: "Globex" })).toBeInTheDocument();
-    expect(within(table).getByText("Suspended")).toBeInTheDocument();
+    expect(within(table).getByText("Suspended (Spam)")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Load more tenants" })).not.toBeInTheDocument();
     expect(cursors).toEqual([null, "c-2"]);
   });
 
-  it("says when no tenant exists", async () => {
+  it("says when no tenant is there", async () => {
     renderApp({ user: platformAdminOidc(), path: "/platform/tenants" });
-    expect(await screen.findByText("No tenant exists yet.")).toBeInTheDocument();
+    expect(await screen.findByText("No tenant here.")).toBeInTheDocument();
   });
 
-  it("creates a tenant, shows the first admin's code once and reads the list again", async () => {
-    let sent: unknown;
+  it("shows only the tenants of the status picked, reading the list again", async () => {
+    const statuses: (string | null)[] = [];
     server.use(
-      contractHandler("listTenants", () => page(sent ? [tenant({ id: OTHER_TENANT_ID, name: "Globex", slug: "globex" })] : [])),
-      contractHandler("createTenant", ({ body }) => {
-        sent = body;
-        return reply(201, { tenant: tenant({ id: OTHER_TENANT_ID, name: "Globex", slug: "globex" }), adminInvite: invite() });
+      contractHandler("listTenants", ({ query }) => {
+        statuses.push(query.get("status"));
+        return page(query.get("status") === "suspended" ? [tenantRow({ name: "Globex", status: "suspended", suspendedAt: "2026-11-02T10:00:00Z", suspendedReason: "Spam" })] : [tenantRow()]);
       }),
     );
-    renderApp({ user: platformAdminOidc() });
+    renderApp({ user: platformAdminOidc(), path: "/platform/tenants" });
+    await screen.findByRole("rowheader", { name: "Acme Traders" });
 
-    const user = await createTenant("  Globex ", "globex");
+    await typing().selectOptions(screen.getByLabelText("Show"), "Suspended");
 
-    const heading = await screen.findByRole("heading", { name: "Invite for the first admin of Globex" });
-    expect(heading).toHaveFocus();
-    expect(sent).toEqual({ name: "Globex", slug: "globex" });
-    expect(screen.getByTestId("one-time-code")).toHaveTextContent(INVITE_CODE);
-    expect(screen.getByText("Tenant admin", { selector: "dd" })).toBeInTheDocument();
-    expect(screen.getByText("1 person")).toBeInTheDocument();
     expect(await screen.findByRole("rowheader", { name: "Globex" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Name")).toHaveValue("");
-    expect(screen.getByLabelText("Slug")).toHaveValue("");
-
-    await user.click(screen.getByRole("button", { name: "Copy the code" }));
-    expect(await screen.findByText("Copied.")).toBeInTheDocument();
-    await expect(navigator.clipboard.readText()).resolves.toBe(INVITE_CODE);
-
-    await user.click(screen.getByRole("button", { name: "I have saved it" }));
-    expect(screen.queryByTestId("one-time-code")).not.toBeInTheDocument();
+    expect(screen.queryByRole("rowheader", { name: "Acme Traders" })).not.toBeInTheDocument();
+    expect(statuses).toEqual([null, "suspended"]);
   });
 
-  it("asks for a manual copy when the browser refuses the clipboard", async () => {
-    server.use(contractHandler("createTenant", () => reply(201, { tenant: tenant(), adminInvite: invite() })));
-    renderApp({ user: platformAdminOidc() });
-    const user = await createTenant("Acme", "acme");
-    await screen.findByTestId("one-time-code");
+  it("suspends a tenant only with a reason, and shows it suspended", async () => {
+    let sent: unknown;
+    server.use(
+      contractHandler("listTenants", () => page([tenantRow()])),
+      contractHandler("suspendTenant", ({ params, body }) => {
+        sent = { id: params["id"], body };
+        return reply(200, tenant({ status: "suspended", statusVersion: 1, suspendedAt: "2026-11-02T10:00:00Z", suspendedReason: "Spam wave" }));
+      }),
+    );
+    renderApp({ user: platformAdminOidc(), path: "/platform/tenants" });
+    const user = typing();
+    await user.click(await screen.findByRole("button", { name: "Suspend Acme Traders" }));
 
-    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("not allowed"));
-    await user.click(screen.getByRole("button", { name: "Copy the code" }));
-    expect(await screen.findByText(/copy it yourself/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Confirm the suspension" }));
+    expect(screen.getByLabelText("Reason")).toHaveAttribute("aria-invalid", "true");
+    expect(sent).toBeUndefined();
+
+    await user.type(screen.getByLabelText("Reason"), "  Spam wave ");
+    await user.click(screen.getByRole("button", { name: "Confirm the suspension" }));
+
+    expect(await screen.findByText("Suspended (Spam wave)")).toBeInTheDocument();
+    expect(sent).toEqual({ id: TENANT_ID, body: { reason: "Spam wave" } });
+    expect(screen.getByRole("button", { name: "Reactivate Acme Traders" })).toBeInTheDocument();
+    expect(within(screen.getByRole("table")).getByText("3")).toBeInTheDocument();
   });
 
-  it("checks the name and the slug before sending anything", async () => {
-    const create = vi.fn(() => reply(201, { tenant: tenant(), adminInvite: invite() }));
-    server.use(contractHandler("createTenant", create));
-    renderApp({ user: platformAdminOidc() });
+  it("reactivates a suspended tenant, and shows a refusal in the service's words", async () => {
+    let fail = true;
+    server.use(
+      contractHandler("listTenants", () => page([tenantRow({ status: "suspended", statusVersion: 1, suspendedAt: "2026-11-02T10:00:00Z", suspendedReason: "Spam" })])),
+      contractHandler("reactivateTenant", () => (fail ? reply(404, problem(404, "Not Found", { code: "tenant_not_found", detail: "Tenant not found" })) : reply(200, tenant({ statusVersion: 2 })))),
+    );
+    renderApp({ user: platformAdminOidc(), path: "/platform/tenants" });
+    const user = typing();
 
-    await createTenant("", "Not A Slug");
+    await user.click(await screen.findByRole("button", { name: "Reactivate Acme Traders" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Tenant not found");
 
-    expect(screen.getByLabelText("Name")).toHaveAccessibleDescription("Enter a name of 1 to 100 characters.");
-    expect(screen.getByLabelText("Slug")).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByText(/Use 3 to 40 lowercase letters/)).toBeInTheDocument();
-    expect(create).not.toHaveBeenCalled();
+    fail = false;
+    await user.click(screen.getByRole("button", { name: "Reactivate Acme Traders" }));
+    expect(await within(screen.getByRole("table")).findByText("Active")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it.each([
-    [409, "Slug taken", { code: "slug_taken", detail: "Another tenant already uses acme." }, "Another tenant already uses acme."],
-    [400, "Validation failed", { code: "validation_failed", errors: [{ field: "slug", message: "is reserved" }] }, "slug: is reserved"],
-    [403, "Forbidden", { code: "forbidden" }, "Forbidden"],
-  ])("shows a %i in the service's words and no code", async (status, title, extra, words) => {
-    server.use(contractHandler("createTenant", () => reply(status, problem(status, title, extra))));
-    renderApp({ user: platformAdminOidc() });
-    await createTenant("Acme", "acme");
-
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("The tenant was not created");
-    expect(alert).toHaveTextContent(words);
-    expect(screen.queryByTestId("one-time-code")).not.toBeInTheDocument();
+  it("lets the platform admin cancel a suspension before it is sent", async () => {
+    server.use(contractHandler("listTenants", () => page([tenantRow()])));
+    renderApp({ user: platformAdminOidc(), path: "/platform/tenants" });
+    const user = typing();
+    await user.click(await screen.findByRole("button", { name: "Suspend Acme Traders" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByLabelText("Reason")).not.toBeInTheDocument();
   });
 
   it("shows a 503 with its wait when the list does not load, and loads it on request", async () => {
     let down = true;
-    server.use(contractHandler("listTenants", () => (down ? unavailable("identity_provider_unavailable", 11) : page([tenant()]))));
+    server.use(contractHandler("listTenants", () => (down ? unavailable("identity_provider_unavailable", 11) : page([tenantRow()]))));
     renderApp({ user: platformAdminOidc() });
 
     const alert = await screen.findByRole("alert");
@@ -134,7 +128,7 @@ describe("tenants, for a platform admin", () => {
 
   it("keeps the rows when a later page fails, and lets the user ask again", async () => {
     let reads = 0;
-    server.use(contractHandler("listTenants", () => (reads++ === 0 ? page([tenant()], "c-2") : unavailable("database_unavailable", 2))));
+    server.use(contractHandler("listTenants", () => (reads++ === 0 ? page([tenantRow()], "c-2") : unavailable("database_unavailable", 2))));
     renderApp({ user: platformAdminOidc() });
 
     await typing().click(await screen.findByRole("button", { name: "Load more tenants" }));
@@ -168,6 +162,22 @@ describe("invites, for a tenant admin", () => {
 
     await typing().click(screen.getByRole("button", { name: "I have saved it" }));
     expect(screen.queryByTestId("one-time-code")).not.toBeInTheDocument();
+  });
+
+  it("copies the code, and asks for a manual copy when the browser refuses the clipboard", async () => {
+    server.use(contractHandler("createInvite", () => reply(201, invite({ role: "trader" }))));
+    renderApp({ user: tenantAdminOidc(), path: "/admin/invites" });
+    await screen.findByRole("heading", { name: "Invites" });
+    await create();
+    await screen.findByTestId("one-time-code");
+
+    await typing().click(screen.getByRole("button", { name: "Copy the code" }));
+    expect(await screen.findByText("Copied.")).toBeInTheDocument();
+    await expect(navigator.clipboard.readText()).resolves.toBe(INVITE_CODE);
+
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("not allowed"));
+    await typing().click(screen.getByRole("button", { name: "Copy the code" }));
+    expect(await screen.findByText(/copy it yourself/)).toBeInTheDocument();
   });
 
   it("sends the role, the number of people and the hours chosen", async () => {
@@ -244,7 +254,7 @@ describe("members, for a tenant admin", () => {
     const tenants: (string | undefined)[] = [];
     server.use(
       contractHandler("listMembers", ({ params, query }) => {
-        tenants.push(params["id"]);
+        if (query.get("role") === null) tenants.push(params["id"]);
         return query.get("cursor") === "m-2" ? page([member({ userId: "member-2" })]) : page([member({ userId: USER_ID, role: "tenant-admin" }), member()], "m-2");
       }),
     );
@@ -282,8 +292,11 @@ describe("members, for a tenant admin", () => {
   });
 
   it("explains in the service's words why the last tenant admin stays, and resets the picker", async () => {
+    // A race: when the page asked, there was a second admin, who has been demoted since.
     server.use(
-      contractHandler("listMembers", () => page([member({ userId: USER_ID, role: "tenant-admin" })])),
+      contractHandler("listMembers", ({ query }) =>
+        page(query.get("role") === "tenant-admin" ? [member({ userId: USER_ID, role: "tenant-admin" }), member({ role: "tenant-admin" })] : [member({ userId: USER_ID, role: "tenant-admin" })]),
+      ),
       contractHandler("changeMemberRole", () => reply(409, problem(409, "Last tenant admin", { code: "last_tenant_admin", detail: "A tenant keeps at least one tenant admin." }))),
     );
     renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
@@ -294,6 +307,33 @@ describe("members, for a tenant admin", () => {
     expect(alert).toHaveTextContent("The role was not changed");
     expect(alert).toHaveTextContent("A tenant keeps at least one tenant admin.");
     expect(screen.getByLabelText(`Role for ${USER_ID}`)).toHaveValue("tenant-admin");
+  });
+
+  it("keeps the only tenant admin's own role and says how to change it, until another member is tenant admin", async () => {
+    let admins = [member({ userId: USER_ID, role: "tenant-admin" })];
+    const roleQueries: (string | null)[] = [];
+    server.use(
+      contractHandler("listMembers", ({ query }) => {
+        if (query.get("role") !== null) roleQueries.push(`${query.get("role")}:${query.get("limit")}`);
+        return page(query.get("role") === "tenant-admin" ? admins : [member({ userId: USER_ID, role: "tenant-admin" }), member()]);
+      }),
+      contractHandler("changeMemberRole", () => {
+        admins = [...admins, member({ role: "tenant-admin" })];
+        return reply(200, { tenantId: TENANT_ID, userId: "member-1", role: "tenant-admin", joinedAt: "2026-11-11T10:00:00Z", updatedAt: "2026-11-11T11:00:00Z" });
+      }),
+    );
+    renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
+
+    const own = await screen.findByLabelText(`Role for ${USER_ID}`);
+    await waitFor(() => expect(own).toBeDisabled());
+    expect(own).toHaveAccessibleDescription("You are the only tenant admin. Make another member tenant admin first, then you can change your own role.");
+    expect(screen.getByLabelText("Role for member-1")).toBeEnabled();
+
+    await pickRole("member-1", "tenant-admin");
+
+    await waitFor(() => expect(screen.getByLabelText(`Role for ${USER_ID}`)).toBeEnabled());
+    expect(screen.queryByText(/You are the only tenant admin/)).not.toBeInTheDocument();
+    expect(roleQueries).toEqual(["tenant-admin:2", "tenant-admin:2"]);
   });
 
   it.each([
@@ -331,5 +371,29 @@ describe("members, for a tenant admin", () => {
   ])("stays closed to %s", async (_who, session) => {
     renderApp({ user: session(), path: "/admin/members" });
     expect(await screen.findByRole("heading", { name: "Not allowed" })).toBeInTheDocument();
+  });
+});
+
+describe("a suspended organization", () => {
+  const organizations = (status: "active" | "suspended", tenantId = TENANT_ID) =>
+    contractHandler("listMyOrganizations", () =>
+      reply(200, { items: [{ alias: tenantId, tenantId, name: "Acme Traders", slug: "acme-traders", role: "tenant-admin", joinedAt: "2026-11-01T10:00:00Z", status }], nextCursor: null, identityPending: false }),
+    );
+
+  it("shows a banner on every page while the session's organization is suspended", async () => {
+    server.use(organizations("suspended"));
+    renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
+    expect(await screen.findByText("This organization is suspended")).toBeInTheDocument();
+    expect(screen.getByText(/withdraw your credits/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["the session's organization is active", "active", TENANT_ID],
+    ["only another organization of the user is suspended", "suspended", OTHER_TENANT_ID],
+  ] as const)("shows none when %s", async (_case, status, tenantId) => {
+    server.use(organizations(status, tenantId));
+    renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
+    expect(await screen.findByText("Nobody belongs to the tenant yet.")).toBeInTheDocument();
+    expect(screen.queryByText("This organization is suspended")).not.toBeInTheDocument();
   });
 });

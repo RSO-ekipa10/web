@@ -10,13 +10,15 @@ interface MemberRowProps {
   tenantId: string;
   member: Member;
   isSelf: boolean;
+  /** The caller is the tenant's only tenant admin: their own role cannot change until another member is one. */
+  onlyAdmin?: boolean;
   onChanged: (membership: Membership) => void;
 }
 
 type Outcome = { kind: "none" } | { kind: "saving" } | { kind: "saved"; role: MemberRole } | { kind: "failed"; error: unknown };
 
 /** A member and the role picker; the outcome of a change shows in a row of its own under it. */
-export function MemberRow({ tenantId, member, isSelf, onChanged }: MemberRowProps) {
+export function MemberRow({ tenantId, member, isSelf, onlyAdmin = false, onChanged }: MemberRowProps) {
   const api = useApi();
   const [picked, setPicked] = useState<MemberRole>(member.role);
   const [outcome, setOutcome] = useState<Outcome>({ kind: "none" });
@@ -48,7 +50,13 @@ export function MemberRow({ tenantId, member, isSelf, onChanged }: MemberRowProp
         </td>
         <td>
           <div className="inline-form">
-            <select aria-label={`Role for ${member.userId}`} value={picked} disabled={saving} onChange={(event) => setPicked(event.target.value as MemberRole)}>
+            <select
+              aria-label={`Role for ${member.userId}`}
+              aria-describedby={onlyAdmin ? `only-admin-${member.userId}` : undefined}
+              value={picked}
+              disabled={saving || onlyAdmin}
+              onChange={(event) => setPicked(event.target.value as MemberRole)}
+            >
               {MEMBER_ROLES.map((value) => (
                 <option key={value} value={value}>
                   {MEMBER_ROLE_LABELS[value]}
@@ -59,7 +67,7 @@ export function MemberRow({ tenantId, member, isSelf, onChanged }: MemberRowProp
               type="button"
               className="button button-quiet"
               aria-label={`Save the role of ${member.userId}`}
-              disabled={saving || picked === member.role}
+              disabled={saving || onlyAdmin || picked === member.role}
               onClick={() => void save()}
             >
               Save
@@ -67,6 +75,13 @@ export function MemberRow({ tenantId, member, isSelf, onChanged }: MemberRowProp
           </div>
         </td>
       </tr>
+      {onlyAdmin ? (
+        <tr>
+          <td colSpan={4}>
+            <p id={`only-admin-${member.userId}`}>You are the only tenant admin. Make another member tenant admin first, then you can change your own role.</p>
+          </td>
+        </tr>
+      ) : null}
       {outcome.kind === "none" ? null : (
         <tr>
           <td colSpan={4}>
