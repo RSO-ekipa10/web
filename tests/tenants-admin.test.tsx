@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Invite } from "../src/api/tenants";
 import { contractHandler, problem, reply, unavailable } from "./support/contract";
-import { INVITE_CODE, member, OTHER_TENANT_ID, platformAdminOidc, quietHandlers, tenantAdminOidc, TENANT_ID, tenantRow, traderOidc, USER_ID } from "./support/fixtures";
+import { INVITE_CODE, member, OTHER_TENANT_ID, platformAdminOidc, quietHandlers, tenant, tenantAdminOidc, TENANT_ID, tenantRow, traderOidc, USER_ID } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
@@ -24,20 +24,93 @@ describe("tenants, for a platform admin", () => {
     );
     renderApp({ user: platformAdminOidc() });
 
-    const table = await screen.findByRole("table", { name: "All tenants, oldest first" });
+    const table = await screen.findByRole("table", { name: "Tenants, oldest first" });
     expect(within(table).getByRole("rowheader", { name: "Acme Traders" })).toBeInTheDocument();
     expect(within(table).getByText("Active")).toBeInTheDocument();
+    expect(within(table).getByText("3")).toBeInTheDocument();
+    expect(within(table).getByText(USER_ID)).toBeInTheDocument();
     await typing().click(screen.getByRole("button", { name: "Load more tenants" }));
 
     expect(await within(table).findByRole("rowheader", { name: "Globex" })).toBeInTheDocument();
-    expect(within(table).getByText("Suspended")).toBeInTheDocument();
+    expect(within(table).getByText("Suspended (Spam)")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Load more tenants" })).not.toBeInTheDocument();
     expect(cursors).toEqual([null, "c-2"]);
   });
 
-  it("says when no tenant exists", async () => {
+  it("says when no tenant is there", async () => {
     renderApp({ user: platformAdminOidc(), path: "/platform/tenants" });
-    expect(await screen.findByText("No tenant exists yet.")).toBeInTheDocument();
+    expect(await screen.findByText("No tenant here.")).toBeInTheDocument();
+  });
+
+  it("shows only the tenants of the status picked, reading the list again", async () => {
+    const statuses: (string | null)[] = [];
+    server.use(
+      contractHandler("listTenants", ({ query }) => {
+        statuses.push(query.get("status"));
+        return page(query.get("status") === "suspended" ? [tenantRow({ name: "Globex", status: "suspended", suspendedAt: "2026-11-02T10:00:00Z", suspendedReason: "Spam" })] : [tenantRow()]);
+      }),
+    );
+    renderApp({ user: platformAdminOidc(), path: "/platform/tenants" });
+    await screen.findByRole("rowheader", { name: "Acme Traders" });
+
+    await typing().selectOptions(screen.getByLabelText("Show"), "Suspended");
+
+    expect(await screen.findByRole("rowheader", { name: "Globex" })).toBeInTheDocument();
+    expect(screen.queryByRole("rowheader", { name: "Acme Traders" })).not.toBeInTheDocument();
+    expect(statuses).toEqual([null, "suspended"]);
+  });
+
+  it("suspends a tenant only with a reason, and shows it suspended", async () => {
+    let sent: unknown;
+    server.use(
+      contractHandler("listTenants", () => page([tenantRow()])),
+      contractHandler("suspendTenant", ({ params, body }) => {
+        sent = { id: params["id"], body };
+        return reply(200, tenant({ status: "suspended", statusVersion: 1, suspendedAt: "2026-11-02T10:00:00Z", suspendedReason: "Spam wave" }));
+      }),
+    );
+    renderApp({ user: platformAdminOidc(), path: "/platform/tenants" });
+    const user = typing();
+    await user.click(await screen.findByRole("button", { name: "Suspend Acme Traders" }));
+
+    await user.click(screen.getByRole("button", { name: "Confirm the suspension" }));
+    expect(screen.getByLabelText("Reason")).toHaveAttribute("aria-invalid", "true");
+    expect(sent).toBeUndefined();
+
+    await user.type(screen.getByLabelText("Reason"), "  Spam wave ");
+    await user.click(screen.getByRole("button", { name: "Confirm the suspension" }));
+
+    expect(await screen.findByText("Suspended (Spam wave)")).toBeInTheDocument();
+    expect(sent).toEqual({ id: TENANT_ID, body: { reason: "Spam wave" } });
+    expect(screen.getByRole("button", { name: "Reactivate Acme Traders" })).toBeInTheDocument();
+    expect(within(screen.getByRole("table")).getByText("3")).toBeInTheDocument();
+  });
+
+  it("reactivates a suspended tenant, and shows a refusal in the service's words", async () => {
+    let fail = true;
+    server.use(
+      contractHandler("listTenants", () => page([tenantRow({ status: "suspended", statusVersion: 1, suspendedAt: "2026-11-02T10:00:00Z", suspendedReason: "Spam" })])),
+      contractHandler("reactivateTenant", () => (fail ? reply(404, problem(404, "Not Found", { code: "tenant_not_found", detail: "Tenant not found" })) : reply(200, tenant({ statusVersion: 2 })))),
+    );
+    renderApp({ user: platformAdminOidc(), path: "/platform/tenants" });
+    const user = typing();
+
+    await user.click(await screen.findByRole("button", { name: "Reactivate Acme Traders" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Tenant not found");
+
+    fail = false;
+    await user.click(screen.getByRole("button", { name: "Reactivate Acme Traders" }));
+    expect(await within(screen.getByRole("table")).findByText("Active")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("lets the platform admin cancel a suspension before it is sent", async () => {
+    server.use(contractHandler("listTenants", () => page([tenantRow()])));
+    renderApp({ user: platformAdminOidc(), path: "/platform/tenants" });
+    const user = typing();
+    await user.click(await screen.findByRole("button", { name: "Suspend Acme Traders" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByLabelText("Reason")).not.toBeInTheDocument();
   });
 
   it("shows a 503 with its wait when the list does not load, and loads it on request", async () => {

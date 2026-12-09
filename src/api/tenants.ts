@@ -89,8 +89,17 @@ const segment = encodeURIComponent;
 
 export const getMe = (api: ApiClient, signal?: AbortSignal): Promise<Me> => api.get<Me>("/v1/me", undefined, signal);
 
-export const listTenants = (api: ApiClient, cursor: string | null, signal?: AbortSignal): Promise<Page<TenantListItem>> =>
-  api.get<Page<TenantListItem>>("/v1/tenants", cursorQuery(cursor), signal);
+export type TenantStatus = Tenant["status"];
+
+export const SUSPEND_REASON_MAX = 500;
+
+export const listTenants = (api: ApiClient, cursor: string | null, signal?: AbortSignal, status?: TenantStatus): Promise<Page<TenantListItem>> =>
+  api.get<Page<TenantListItem>>("/v1/tenants", { ...cursorQuery(cursor), ...(status ? { status } : {}) }, signal);
+
+export const suspendTenant = (api: ApiClient, tenantId: string, reason: string): Promise<Tenant> =>
+  api.post<Tenant>(`/v1/tenants/${segment(tenantId)}/suspend`, { reason });
+
+export const reactivateTenant = (api: ApiClient, tenantId: string): Promise<Tenant> => api.post<Tenant>(`/v1/tenants/${segment(tenantId)}/reactivate`);
 
 export const createTenant = (api: ApiClient, body: { name: string; slug: string }): Promise<CreateTenantResponse> =>
   api.post<CreateTenantResponse>("/v1/tenants", body);
