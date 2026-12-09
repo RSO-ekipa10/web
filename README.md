@@ -142,7 +142,7 @@ off while a request runs.
 | Invites | `/admin/invites` | Creates an invite for the own tenant (role, 1 to 100 people, 1 to 720 hours; a trader for a week by default) and shows its code once, with a copy button |
 | Wallet | `/wallet` | Deposit and withdraw, an amount in credits (1 to 1,000,000) with its value in euros under the field |
 | Deposit return | the two return paths of the configuration | Where the payment provider sends the buyer back; reads the deposit every 2 s until it succeeded or failed, and offers "Check again" after 2 minutes |
-| Members | `/admin/members` | The members of the own tenant page by page, the user marked; a role change per row, with the service's reason when it refuses (the last tenant admin stays) |
+| Members | `/admin/members` | The members of the own tenant page by page, the user marked; a role change per row, with the service's reason when it refuses; the only tenant admin's own picker is disabled with a note (asked with `role=tenant-admin&limit=2`, again after every change) |
 
 An invite code comes back from the service once and is stored only as a hash, so `OneTimeCode` shows it with a copy
 button until the user closes it. Lists follow the cursor the service hands out (`lib/use-paged-list.ts`): reloading
@@ -173,7 +173,7 @@ Polling is tested with fake `setTimeout` (`tests/support/clock.ts`), so no test 
 | `auth/` | OIDC client settings, auth context, reading the token, access rules |
 | `routes/` | route table, router, guard |
 | `api/` | the API client, its typed errors, the context that hands it to the pages; `tenants.ts`, `payments.ts` |
-| `components/` | the signed-in layout, the frame without a session, the status line, the problem display, form fields, the one-time code, times, the "load more" footer |
+| `components/` | the signed-in layout with the banner of a suspended organization, the frame without a session, the status line, the problem display, form fields, the one-time code, times, the "load more" footer |
 | `pages/` | the shell's own pages, the placeholder, the profile and join pages; `admin/` (invites, members), `platform/` (tenants), `wallet/` (deposit, withdrawal, return pages) |
 | `lib/` | the tab title hook, ids, the formatting of amounts, waits and moments, whole numbers of a form field, the paged list, `usePolling`, `useIdempotencyKey`, the payment page jump |
 | `styles.css` | all styling, light and dark, phone width; no inline styles |

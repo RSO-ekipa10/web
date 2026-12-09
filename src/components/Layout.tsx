@@ -5,6 +5,7 @@ import { useAuth } from "../auth/AuthContext";
 import { ROLE_LABELS } from "../auth/roles";
 import type { AuthUser } from "../auth/types";
 import type { AppRoute } from "../routes/route-table";
+import { SuspendedBanner } from "./SuspendedBanner";
 
 export interface NavItem {
   path: string;
@@ -77,6 +78,7 @@ export function Layout({ user, routes }: { user: AuthUser; routes: readonly AppR
         <Account user={user} />
       </header>
       <main id="main" ref={main} tabIndex={-1} className="content">
+        {user.tenantId ? <SuspendedBanner key={user.tenantId} tenantId={user.tenantId} /> : null}
         <Outlet />
       </main>
     </>

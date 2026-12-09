@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useApi } from "../../api/ApiContext";
 import { listMembers } from "../../api/tenants";
 import { useAuth } from "../../auth/AuthContext";
@@ -14,16 +14,38 @@ export function MembersPage() {
   return (
     <section>
       <h1>Members</h1>
-      <p>Pick a new role and save it. The service refuses to demote the last tenant admin.</p>
+      <p>Pick a new role and save it. An organization always keeps at least one tenant admin.</p>
       {user?.tenantId ? <MemberTable tenantId={user.tenantId} selfId={user.id} /> : null}
     </section>
   );
+}
+
+/**
+ * Whether the caller is the tenant's only tenant admin: two admins at most are asked for, which is enough to know.
+ * Read again after every role change. Unknown (false) until the answer is in; the service refuses anyway (409).
+ */
+function useOnlyAdmin(tenantId: string, selfId: string): [boolean, () => void] {
+  const api = useApi();
+  const [onlyAdmin, setOnlyAdmin] = useState(false);
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    listMembers(api, tenantId, null, controller.signal, { role: "tenant-admin", limit: 2 }).then(
+      (page) => {
+        if (!controller.signal.aborted) setOnlyAdmin(page.items.length === 1 && page.items[0]?.userId === selfId);
+      },
+      () => undefined,
+    );
+    return () => controller.abort();
+  }, [api, tenantId, selfId, round]);
+  return [onlyAdmin, useCallback(() => setRound((value) => value + 1), [])];
 }
 
 function MemberTable({ tenantId, selfId }: { tenantId: string; selfId: string }) {
   const api = useApi();
   const fetchPage = useCallback((cursor: string | null, signal: AbortSignal) => listMembers(api, tenantId, cursor, signal), [api, tenantId]);
   const list = usePagedList(fetchPage);
+  const [onlyAdmin, recheckAdmins] = useOnlyAdmin(tenantId, selfId);
 
   if (list.phase === "loading") return <StatusMessage>Loading the members...</StatusMessage>;
   if (list.phase === "error") {
@@ -57,7 +79,11 @@ function MemberTable({ tenantId, selfId }: { tenantId: string; selfId: string })
                 tenantId={tenantId}
                 member={member}
                 isSelf={member.userId === selfId}
-                onChanged={(changed) => list.replaceItem((item) => item.userId === changed.userId, { ...member, role: changed.role })}
+                onlyAdmin={onlyAdmin && member.userId === selfId}
+                onChanged={(changed) => {
+                  list.replaceItem((item) => item.userId === changed.userId, { ...member, role: changed.role });
+                  recheckAdmins();
+                }}
               />
             ))}
           </tbody>

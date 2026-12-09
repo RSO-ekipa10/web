@@ -82,4 +82,5 @@ export const quietHandlers = () => [
   contractHandler("getMe", () => reply(200, me())),
   contractHandler("listTenants", emptyPage),
   contractHandler("listMembers", emptyPage),
+  contractHandler("listMyOrganizations", () => reply(200, { items: [], nextCursor: null, identityPending: false })),
 ];

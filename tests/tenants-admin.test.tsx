@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Invite } from "../src/api/tenants";
@@ -254,7 +254,7 @@ describe("members, for a tenant admin", () => {
     const tenants: (string | undefined)[] = [];
     server.use(
       contractHandler("listMembers", ({ params, query }) => {
-        tenants.push(params["id"]);
+        if (query.get("role") === null) tenants.push(params["id"]);
         return query.get("cursor") === "m-2" ? page([member({ userId: "member-2" })]) : page([member({ userId: USER_ID, role: "tenant-admin" }), member()], "m-2");
       }),
     );
@@ -292,8 +292,11 @@ describe("members, for a tenant admin", () => {
   });
 
   it("explains in the service's words why the last tenant admin stays, and resets the picker", async () => {
+    // A race: when the page asked, there was a second admin, who has been demoted since.
     server.use(
-      contractHandler("listMembers", () => page([member({ userId: USER_ID, role: "tenant-admin" })])),
+      contractHandler("listMembers", ({ query }) =>
+        page(query.get("role") === "tenant-admin" ? [member({ userId: USER_ID, role: "tenant-admin" }), member({ role: "tenant-admin" })] : [member({ userId: USER_ID, role: "tenant-admin" })]),
+      ),
       contractHandler("changeMemberRole", () => reply(409, problem(409, "Last tenant admin", { code: "last_tenant_admin", detail: "A tenant keeps at least one tenant admin." }))),
     );
     renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
@@ -304,6 +307,33 @@ describe("members, for a tenant admin", () => {
     expect(alert).toHaveTextContent("The role was not changed");
     expect(alert).toHaveTextContent("A tenant keeps at least one tenant admin.");
     expect(screen.getByLabelText(`Role for ${USER_ID}`)).toHaveValue("tenant-admin");
+  });
+
+  it("keeps the only tenant admin's own role and says how to change it, until another member is tenant admin", async () => {
+    let admins = [member({ userId: USER_ID, role: "tenant-admin" })];
+    const roleQueries: (string | null)[] = [];
+    server.use(
+      contractHandler("listMembers", ({ query }) => {
+        if (query.get("role") !== null) roleQueries.push(`${query.get("role")}:${query.get("limit")}`);
+        return page(query.get("role") === "tenant-admin" ? admins : [member({ userId: USER_ID, role: "tenant-admin" }), member()]);
+      }),
+      contractHandler("changeMemberRole", () => {
+        admins = [...admins, member({ role: "tenant-admin" })];
+        return reply(200, { tenantId: TENANT_ID, userId: "member-1", role: "tenant-admin", joinedAt: "2026-11-11T10:00:00Z", updatedAt: "2026-11-11T11:00:00Z" });
+      }),
+    );
+    renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
+
+    const own = await screen.findByLabelText(`Role for ${USER_ID}`);
+    await waitFor(() => expect(own).toBeDisabled());
+    expect(own).toHaveAccessibleDescription("You are the only tenant admin. Make another member tenant admin first, then you can change your own role.");
+    expect(screen.getByLabelText("Role for member-1")).toBeEnabled();
+
+    await pickRole("member-1", "tenant-admin");
+
+    await waitFor(() => expect(screen.getByLabelText(`Role for ${USER_ID}`)).toBeEnabled());
+    expect(screen.queryByText(/You are the only tenant admin/)).not.toBeInTheDocument();
+    expect(roleQueries).toEqual(["tenant-admin:2", "tenant-admin:2"]);
   });
 
   it.each([
@@ -341,5 +371,29 @@ describe("members, for a tenant admin", () => {
   ])("stays closed to %s", async (_who, session) => {
     renderApp({ user: session(), path: "/admin/members" });
     expect(await screen.findByRole("heading", { name: "Not allowed" })).toBeInTheDocument();
+  });
+});
+
+describe("a suspended organization", () => {
+  const organizations = (status: "active" | "suspended", tenantId = TENANT_ID) =>
+    contractHandler("listMyOrganizations", () =>
+      reply(200, { items: [{ alias: tenantId, tenantId, name: "Acme Traders", slug: "acme-traders", role: "tenant-admin", joinedAt: "2026-11-01T10:00:00Z", status }], nextCursor: null, identityPending: false }),
+    );
+
+  it("shows a banner on every page while the session's organization is suspended", async () => {
+    server.use(organizations("suspended"));
+    renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
+    expect(await screen.findByText("This organization is suspended")).toBeInTheDocument();
+    expect(screen.getByText(/withdraw your credits/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["the session's organization is active", "active", TENANT_ID],
+    ["only another organization of the user is suspended", "suspended", OTHER_TENANT_ID],
+  ] as const)("shows none when %s", async (_case, status, tenantId) => {
+    server.use(organizations(status, tenantId));
+    renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
+    expect(await screen.findByText("Nobody belongs to the tenant yet.")).toBeInTheDocument();
+    expect(screen.queryByText("This organization is suspended")).not.toBeInTheDocument();
   });
 });
