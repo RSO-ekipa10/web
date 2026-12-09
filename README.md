@@ -119,6 +119,7 @@ tenant). The API stays the real check.
 |---|---|---|
 | `/profile` | any signed-in user | Profile |
 | `/join` | any signed-in user except a platform admin | Join an organization |
+| `/organizations/new` | any signed-in user except a platform admin | New organization |
 | `/markets`, `/markets/:marketId`, `/portfolio`, `/market-data` | trader or tenant admin, in a tenant | Markets, Portfolio, Market data |
 | `/wallet`, the two deposit return paths of the configuration | trader or tenant admin, in a tenant | Wallet (return pages: none) |
 | `/admin/members`, `/admin/invites`, `/audit` | tenant admin, in a tenant | Members, Invites, Audit log |
@@ -136,7 +137,8 @@ off while a request runs.
 |---|---|---|
 | Profile | `/profile` | Name, user id, tenant and role from `GET /v1/me`; waits while the identity provider catches up (every 5 s, about 2 minutes), then renews the session once; offers "Check again" and "Refresh your session" when the wait runs out or the token still differs |
 | Join | `/join` | `POST /v1/invites/{code}/accept` with the code a tenant admin handed over (16 to 128 characters, checked first); says what to do after a 404 or 410, then opens the profile |
-| Tenants | `/platform/tenants` | All tenants, oldest first, 20 per page with "Load more tenants"; a form that creates one (name 1 to 100 characters, slug as in the contract) and shows the first admin's invite code once |
+| New organization | `/organizations/new` | `POST /v1/tenants`: name (1 to 100 characters) and a slug proposed from it (editable, checked first); the creator is its tenant admin, so the profile then waits for the identity provider as after a join; refusals in the service's words with what to do (verify the address, the limit of organizations, a taken slug, the wait of a 429 or 503) |
+| Tenants | `/platform/tenants` | All tenants, oldest first, 20 per page with "Load more tenants"; users create them, the platform admin watches |
 | Invites | `/admin/invites` | Creates an invite for the own tenant (role, 1 to 100 people, 1 to 720 hours; a trader for a week by default) and shows its code once, with a copy button |
 | Wallet | `/wallet` | Deposit and withdraw, an amount in credits (1 to 1,000,000) with its value in euros under the field |
 | Deposit return | the two return paths of the configuration | Where the payment provider sends the buyer back; reads the deposit every 2 s until it succeeded or failed, and offers "Check again" after 2 minutes |

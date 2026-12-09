@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Invite } from "../src/api/tenants";
 import { contractHandler, problem, reply, unavailable } from "./support/contract";
-import { INVITE_CODE, member, OTHER_TENANT_ID, platformAdminOidc, quietHandlers, tenant, tenantAdminOidc, TENANT_ID, traderOidc, USER_ID } from "./support/fixtures";
+import { INVITE_CODE, member, OTHER_TENANT_ID, platformAdminOidc, quietHandlers, tenantAdminOidc, TENANT_ID, tenantRow, traderOidc, USER_ID } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
@@ -14,21 +14,12 @@ const page = <T,>(items: T[], nextCursor: string | null = null) => reply(200, { 
 beforeEach(() => server.use(...quietHandlers()));
 
 describe("tenants, for a platform admin", () => {
-  async function createTenant(name: string, slug: string) {
-    const user = typing();
-    const nameField = await screen.findByLabelText("Name");
-    if (name) await user.type(nameField, name);
-    if (slug) await user.type(screen.getByLabelText("Slug"), slug);
-    await user.click(screen.getByRole("button", { name: "Create tenant" }));
-    return user;
-  }
-
   it("is the start page and reads the list page by page with the service's cursor", async () => {
     const cursors: (string | null)[] = [];
     server.use(
       contractHandler("listTenants", ({ query }) => {
         cursors.push(query.get("cursor"));
-        return query.get("cursor") === "c-2" ? page([tenant({ id: OTHER_TENANT_ID, name: "Globex", slug: "globex", status: "suspended" })]) : page([tenant()], "c-2");
+        return query.get("cursor") === "c-2" ? page([tenantRow({ id: OTHER_TENANT_ID, name: "Globex", slug: "globex", status: "suspended", statusVersion: 1, suspendedAt: "2026-11-02T10:00:00Z", suspendedReason: "Spam" })]) : page([tenantRow()], "c-2");
       }),
     );
     renderApp({ user: platformAdminOidc() });
@@ -49,79 +40,9 @@ describe("tenants, for a platform admin", () => {
     expect(await screen.findByText("No tenant exists yet.")).toBeInTheDocument();
   });
 
-  it("creates a tenant, shows the first admin's code once and reads the list again", async () => {
-    let sent: unknown;
-    server.use(
-      contractHandler("listTenants", () => page(sent ? [tenant({ id: OTHER_TENANT_ID, name: "Globex", slug: "globex" })] : [])),
-      contractHandler("createTenant", ({ body }) => {
-        sent = body;
-        return reply(201, { tenant: tenant({ id: OTHER_TENANT_ID, name: "Globex", slug: "globex" }), adminInvite: invite() });
-      }),
-    );
-    renderApp({ user: platformAdminOidc() });
-
-    const user = await createTenant("  Globex ", "globex");
-
-    const heading = await screen.findByRole("heading", { name: "Invite for the first admin of Globex" });
-    expect(heading).toHaveFocus();
-    expect(sent).toEqual({ name: "Globex", slug: "globex" });
-    expect(screen.getByTestId("one-time-code")).toHaveTextContent(INVITE_CODE);
-    expect(screen.getByText("Tenant admin", { selector: "dd" })).toBeInTheDocument();
-    expect(screen.getByText("1 person")).toBeInTheDocument();
-    expect(await screen.findByRole("rowheader", { name: "Globex" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Name")).toHaveValue("");
-    expect(screen.getByLabelText("Slug")).toHaveValue("");
-
-    await user.click(screen.getByRole("button", { name: "Copy the code" }));
-    expect(await screen.findByText("Copied.")).toBeInTheDocument();
-    await expect(navigator.clipboard.readText()).resolves.toBe(INVITE_CODE);
-
-    await user.click(screen.getByRole("button", { name: "I have saved it" }));
-    expect(screen.queryByTestId("one-time-code")).not.toBeInTheDocument();
-  });
-
-  it("asks for a manual copy when the browser refuses the clipboard", async () => {
-    server.use(contractHandler("createTenant", () => reply(201, { tenant: tenant(), adminInvite: invite() })));
-    renderApp({ user: platformAdminOidc() });
-    const user = await createTenant("Acme", "acme");
-    await screen.findByTestId("one-time-code");
-
-    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("not allowed"));
-    await user.click(screen.getByRole("button", { name: "Copy the code" }));
-    expect(await screen.findByText(/copy it yourself/)).toBeInTheDocument();
-  });
-
-  it("checks the name and the slug before sending anything", async () => {
-    const create = vi.fn(() => reply(201, { tenant: tenant(), adminInvite: invite() }));
-    server.use(contractHandler("createTenant", create));
-    renderApp({ user: platformAdminOidc() });
-
-    await createTenant("", "Not A Slug");
-
-    expect(screen.getByLabelText("Name")).toHaveAccessibleDescription("Enter a name of 1 to 100 characters.");
-    expect(screen.getByLabelText("Slug")).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByText(/Use 3 to 40 lowercase letters/)).toBeInTheDocument();
-    expect(create).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    [409, "Slug taken", { code: "slug_taken", detail: "Another tenant already uses acme." }, "Another tenant already uses acme."],
-    [400, "Validation failed", { code: "validation_failed", errors: [{ field: "slug", message: "is reserved" }] }, "slug: is reserved"],
-    [403, "Forbidden", { code: "forbidden" }, "Forbidden"],
-  ])("shows a %i in the service's words and no code", async (status, title, extra, words) => {
-    server.use(contractHandler("createTenant", () => reply(status, problem(status, title, extra))));
-    renderApp({ user: platformAdminOidc() });
-    await createTenant("Acme", "acme");
-
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("The tenant was not created");
-    expect(alert).toHaveTextContent(words);
-    expect(screen.queryByTestId("one-time-code")).not.toBeInTheDocument();
-  });
-
   it("shows a 503 with its wait when the list does not load, and loads it on request", async () => {
     let down = true;
-    server.use(contractHandler("listTenants", () => (down ? unavailable("identity_provider_unavailable", 11) : page([tenant()]))));
+    server.use(contractHandler("listTenants", () => (down ? unavailable("identity_provider_unavailable", 11) : page([tenantRow()]))));
     renderApp({ user: platformAdminOidc() });
 
     const alert = await screen.findByRole("alert");
@@ -134,7 +55,7 @@ describe("tenants, for a platform admin", () => {
 
   it("keeps the rows when a later page fails, and lets the user ask again", async () => {
     let reads = 0;
-    server.use(contractHandler("listTenants", () => (reads++ === 0 ? page([tenant()], "c-2") : unavailable("database_unavailable", 2))));
+    server.use(contractHandler("listTenants", () => (reads++ === 0 ? page([tenantRow()], "c-2") : unavailable("database_unavailable", 2))));
     renderApp({ user: platformAdminOidc() });
 
     await typing().click(await screen.findByRole("button", { name: "Load more tenants" }));
@@ -168,6 +89,22 @@ describe("invites, for a tenant admin", () => {
 
     await typing().click(screen.getByRole("button", { name: "I have saved it" }));
     expect(screen.queryByTestId("one-time-code")).not.toBeInTheDocument();
+  });
+
+  it("copies the code, and asks for a manual copy when the browser refuses the clipboard", async () => {
+    server.use(contractHandler("createInvite", () => reply(201, invite({ role: "trader" }))));
+    renderApp({ user: tenantAdminOidc(), path: "/admin/invites" });
+    await screen.findByRole("heading", { name: "Invites" });
+    await create();
+    await screen.findByTestId("one-time-code");
+
+    await typing().click(screen.getByRole("button", { name: "Copy the code" }));
+    expect(await screen.findByText("Copied.")).toBeInTheDocument();
+    await expect(navigator.clipboard.readText()).resolves.toBe(INVITE_CODE);
+
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("not allowed"));
+    await typing().click(screen.getByRole("button", { name: "Copy the code" }));
+    expect(await screen.findByText(/copy it yourself/)).toBeInTheDocument();
   });
 
   it("sends the role, the number of people and the hours chosen", async () => {

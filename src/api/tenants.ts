@@ -13,8 +13,17 @@ export interface Tenant {
   name: string;
   slug: string;
   status: "active" | "suspended";
+  /** The user who created it, its first tenant admin. */
   createdBy: string;
   createdAt: string;
+  statusVersion: number;
+  suspendedAt: string | null;
+  suspendedReason: string | null;
+}
+
+/** A row of the platform admin's list. */
+export interface TenantListItem extends Tenant {
+  memberCount: number;
 }
 
 export interface Invite {
@@ -25,15 +34,18 @@ export interface Invite {
   expiresAt: string;
 }
 
+/** The creator is the new tenant's tenant admin from the start. */
 export interface CreateTenantResponse {
   tenant: Tenant;
-  adminInvite: Invite;
+  membership: Membership;
 }
 
 export interface Me {
   userId: string;
   tenantId: string | null;
   role: MemberRole | null;
+  /** A suspended tenant can be read, not changed. */
+  tenantStatus: Tenant["status"] | null;
   tokenTenantId: string | null;
   tokenNeedsRefresh: boolean;
   identityPending: boolean;
@@ -77,8 +89,8 @@ const segment = encodeURIComponent;
 
 export const getMe = (api: ApiClient, signal?: AbortSignal): Promise<Me> => api.get<Me>("/v1/me", undefined, signal);
 
-export const listTenants = (api: ApiClient, cursor: string | null, signal?: AbortSignal): Promise<Page<Tenant>> =>
-  api.get<Page<Tenant>>("/v1/tenants", cursorQuery(cursor), signal);
+export const listTenants = (api: ApiClient, cursor: string | null, signal?: AbortSignal): Promise<Page<TenantListItem>> =>
+  api.get<Page<TenantListItem>>("/v1/tenants", cursorQuery(cursor), signal);
 
 export const createTenant = (api: ApiClient, body: { name: string; slug: string }): Promise<CreateTenantResponse> =>
   api.post<CreateTenantResponse>("/v1/tenants", body);

@@ -1,48 +1,31 @@
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { useApi } from "../../api/ApiContext";
 import { listTenants } from "../../api/tenants";
-import type { CreateTenantResponse, Tenant } from "../../api/tenants";
+import type { TenantListItem } from "../../api/tenants";
 import { ListFooter } from "../../components/ListFooter";
-import { OneTimeCode } from "../../components/OneTimeCode";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
 import { Time } from "../../components/Time";
 import { usePagedList } from "../../lib/use-paged-list";
 import type { PagedList } from "../../lib/use-paged-list";
-import { InviteDetails } from "../InviteDetails";
-import { CreateTenantForm } from "./CreateTenantForm";
 
-/** A platform admin creates tenants and sees all of them, oldest first. */
+/** A platform admin sees every tenant, oldest first. Users create tenants themselves; the platform admin watches them. */
 export function PlatformTenantsPage() {
   const api = useApi();
   const fetchPage = useCallback((cursor: string | null, signal: AbortSignal) => listTenants(api, cursor, signal), [api]);
   const list = usePagedList(fetchPage);
-  const [created, setCreated] = useState<CreateTenantResponse | null>(null);
 
   return (
     <section>
       <h1>Tenants</h1>
-      <CreateTenantForm
-        onCreated={(answer) => {
-          setCreated(answer);
-          list.reload();
-        }}
-      />
-      {created ? (
-        <OneTimeCode title={`Invite for the first admin of ${created.tenant.name}`} code={created.adminInvite.code} onDismiss={() => setCreated(null)}>
-          <p>
-            <strong>{created.tenant.name}</strong> (<code>{created.tenant.slug}</code>) exists now. Whoever enters this code becomes its tenant admin.
-          </p>
-          <InviteDetails invite={created.adminInvite} />
-        </OneTimeCode>
-      ) : null}
+      <p>Users create their own organizations. Here you see all of them.</p>
       <h2>All tenants</h2>
       <TenantTable list={list} />
     </section>
   );
 }
 
-function TenantTable({ list }: { list: PagedList<Tenant> }) {
+function TenantTable({ list }: { list: PagedList<TenantListItem> }) {
   if (list.phase === "loading") return <StatusMessage>Loading the tenants...</StatusMessage>;
   if (list.phase === "error") {
     return (

@@ -14,7 +14,7 @@ import { renderApp, TEST_CONFIG } from "./support/render";
 // The pages these tests open read the API on their own; these answers keep them quiet.
 beforeEach(() => server.use(...quietHandlers()));
 
-const TRADER_MENU = ["Profile", "Join an organization", "Markets", "Portfolio", "Market data", "Wallet"];
+const TRADER_MENU = ["Profile", "Join an organization", "New organization", "Markets", "Portfolio", "Market data", "Wallet"];
 const ADMIN_MENU = [...TRADER_MENU, "Members", "Invites", "Audit log"];
 
 async function menu(): Promise<string[]> {
@@ -79,7 +79,7 @@ describe("the menu and the start page by role", () => {
     ["a trader", traderOidc, TRADER_MENU, "Markets"],
     ["a tenant admin", tenantAdminOidc, ADMIN_MENU, "Markets"],
     ["a platform admin", platformAdminOidc, ["Profile", "Tenants"], "Tenants"],
-    ["a user without a tenant", newcomerOidc, ["Profile", "Join an organization"], "Join an organization"],
+    ["a user without a tenant", newcomerOidc, ["Profile", "Join an organization", "New organization"], "Join an organization"],
   ])("%s", async (_who, session, entries, start) => {
     renderApp({ user: session() });
     expect(await menu()).toEqual(entries);
@@ -254,7 +254,7 @@ describe("the rules behind it", () => {
   it("builds the menu from the same table as the guard, in order and without duplicates", () => {
     const routes = buildRoutes(TEST_CONFIG);
     expect(navigationFor(user({ roles: ["tenant-admin"], tenantId: "t" }), routes).map((item) => item.label)).toEqual(ADMIN_MENU);
-    expect(navigationFor(user({}), [...routes].reverse()).map((item) => item.path)).toEqual(["/profile", "/join"]);
+    expect(navigationFor(user({}), [...routes].reverse()).map((item) => item.path)).toEqual(["/profile", "/join", "/organizations/new"]);
     expect(new Set(routes.map((route) => route.path)).size).toBe(routes.length);
   });
 });

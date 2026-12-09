@@ -3,6 +3,7 @@ import type { RouteAccess } from "../auth/access";
 import type { AppConfig } from "../config/types";
 import { InvitesPage } from "../pages/admin/InvitesPage";
 import { MembersPage } from "../pages/admin/MembersPage";
+import { CreateOrganizationPage } from "../pages/CreateOrganizationPage";
 import { JoinPage } from "../pages/JoinPage";
 import { OwnedElsewherePage } from "../pages/OwnedElsewherePage";
 import { PlatformTenantsPage } from "../pages/platform/PlatformTenantsPage";
@@ -33,7 +34,8 @@ const placeholder = (title: string, services: string) => <OwnedElsewherePage tit
  */
 export function buildRoutes(config: AppConfig): AppRoute[] {
   return [
-    // Every signed-in user. An invite adds a further organization, so members may join again; a platform admin may not.
+    // Every signed-in user. An invite or a new organization adds a further one, so members may join or create again; a
+    // platform admin, who runs the platform, does neither.
     { path: "/profile", title: "Profile", access: {}, nav: { label: "Profile", order: 10 }, element: <ProfilePage /> },
     {
       path: "/join",
@@ -41,6 +43,13 @@ export function buildRoutes(config: AppConfig): AppRoute[] {
       access: { notRoles: ["platform-admin"] },
       nav: { label: "Join an organization", order: 20 },
       element: <JoinPage />,
+    },
+    {
+      path: "/organizations/new",
+      title: "New organization",
+      access: { notRoles: ["platform-admin"] },
+      nav: { label: "New organization", order: 25 },
+      element: <CreateOrganizationPage />,
     },
 
     // Trading, inside a tenant.

@@ -1,5 +1,5 @@
 import type { Deposit, Withdrawal } from "../../src/api/payments";
-import type { Me, Member, Tenant } from "../../src/api/tenants";
+import type { Me, Member, Tenant, TenantListItem } from "../../src/api/tenants";
 import { contractHandler, reply } from "./contract";
 import { oidcUser } from "./fake-oidc";
 
@@ -20,6 +20,7 @@ export const me = (overrides: Partial<Me> = {}): Me => ({
   userId: USER_ID,
   tenantId: TENANT_ID,
   role: "trader",
+  tenantStatus: "active",
   tokenTenantId: TENANT_ID,
   tokenNeedsRefresh: false,
   identityPending: false,
@@ -33,8 +34,14 @@ export const tenant = (overrides: Partial<Tenant> = {}): Tenant => ({
   status: "active",
   createdBy: USER_ID,
   createdAt: CREATED_AT,
+  statusVersion: 0,
+  suspendedAt: null,
+  suspendedReason: null,
   ...overrides,
 });
+
+/** A row of the platform admin's list. */
+export const tenantRow = (overrides: Partial<TenantListItem> = {}): TenantListItem => ({ ...tenant(), memberCount: 3, ...overrides });
 
 export const member = (overrides: Partial<Member> = {}): Member => ({ userId: "member-1", role: "trader", joinedAt: CREATED_AT, ...overrides });
 
