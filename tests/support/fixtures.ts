@@ -1,5 +1,6 @@
 import type { Deposit, Withdrawal } from "../../src/api/payments";
 import type { Me, Member, Tenant, TenantListItem } from "../../src/api/tenants";
+import type { Portfolio } from "../../src/api/trading";
 import { contractHandler, reply } from "./contract";
 import { oidcUser } from "./fake-oidc";
 
@@ -77,10 +78,22 @@ export const withdrawal = (overrides: Partial<Withdrawal> = {}): Withdrawal => (
 
 const emptyPage = () => reply(200, { items: [], nextCursor: null });
 
+/** A portfolio as trading answers it; amounts in micro-units (1 credit or 1 share is 1,000,000). */
+export const portfolio = (overrides: Partial<Portfolio> = {}): Portfolio => ({
+  balanceMicro: 0,
+  withdrawableCredits: 0,
+  positions: [],
+  recentTrades: [],
+  payouts: [],
+  fundedMarkets: null,
+  ...overrides,
+});
+
 /** Calm answers to what the pages read on their own, for tests about something else. */
 export const quietHandlers = () => [
   contractHandler("getMe", () => reply(200, me())),
   contractHandler("listTenants", emptyPage),
   contractHandler("listMembers", emptyPage),
   contractHandler("listMyOrganizations", () => reply(200, { items: [], nextCursor: null, identityPending: false })),
+  contractHandler("getPortfolio", () => reply(200, portfolio())),
 ];

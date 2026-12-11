@@ -1,15 +1,17 @@
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PENDING_MAX_WAITS, PENDING_WAIT_MS } from "../src/pages/use-me";
 import { useFakeClock } from "./support/clock";
 import { contractHandler, problem, reply, unauthorized, unavailable } from "./support/contract";
 import { createFakeOidc } from "./support/fake-oidc";
-import { INVITE_CODE, me, newcomerOidc, platformAdminOidc, TENANT_ID, traderOidc, USER_ID } from "./support/fixtures";
+import { INVITE_CODE, me, newcomerOidc, platformAdminOidc, quietHandlers, TENANT_ID, traderOidc, USER_ID } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
 const typing = () => userEvent.setup({ delay: null });
+
+beforeEach(() => server.use(...quietHandlers()));
 
 /** The value next to a term of the details list. */
 const definition = (term: string): string => screen.getByText(term, { selector: "dt" }).nextElementSibling?.textContent ?? "";

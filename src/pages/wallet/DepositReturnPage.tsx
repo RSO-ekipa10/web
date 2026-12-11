@@ -1,7 +1,8 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { useApi } from "../../api/ApiContext";
 import { getDeposit, isFinalDeposit, recallDeposit } from "../../api/payments";
+import { useBalanceSignal } from "../../components/BalanceContext";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
 import { formatAmount } from "../../lib/format";
@@ -40,11 +41,18 @@ function DepositOutcome({ heading, variant, depositId }: { heading: string; vari
   const deposit = poll.data;
   // Busy only while the page still waits with nothing but "processing" to show.
   const waiting = !poll.done && !poll.timedOut && !poll.error;
+  const succeeded = deposit?.status === "succeeded";
+  const { refresh } = useBalanceSignal();
+
+  // Trading credits the deposit from the payments event, a moment after this; the next page reads it again anyway.
+  useEffect(() => {
+    if (succeeded) refresh();
+  }, [succeeded, refresh]);
 
   return (
     <section aria-busy={waiting}>
       <h1>{heading}</h1>
-      {deposit?.status === "succeeded" ? (
+      {succeeded ? (
         <p role="status" className="success">
           Deposit complete: {formatAmount(deposit.amount)} added to your balance.
         </p>

@@ -70,7 +70,7 @@ describe("answers", () => {
   });
 
   it("know only the operations of the contracts", () => {
-    expect(() => operation("placeOrder")).toThrow("No operation placeOrder in the contracts");
+    expect(() => operation("launchRocket")).toThrow("No operation launchRocket in the contracts");
   });
 });
 

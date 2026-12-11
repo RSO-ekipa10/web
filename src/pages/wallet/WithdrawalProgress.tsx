@@ -1,7 +1,8 @@
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { useApi } from "../../api/ApiContext";
 import { getWithdrawal, isFinalWithdrawal } from "../../api/payments";
 import type { Withdrawal } from "../../api/payments";
+import { useBalanceSignal } from "../../components/BalanceContext";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { usePolling } from "../../lib/use-polling";
 import { withdrawalStatusText } from "./wording";
@@ -15,6 +16,10 @@ export function WithdrawalProgress({ initial }: { initial: Withdrawal }) {
   const load = useCallback((signal: AbortSignal) => getWithdrawal(api, initial.id, signal), [api, initial.id]);
   const poll = usePolling({ load, isDone: isFinalWithdrawal, intervalMs: WITHDRAWAL_POLL_MS, maxAttempts: WITHDRAWAL_POLL_MAX, enabled: !isFinalWithdrawal(initial) });
   const withdrawal = poll.data ?? initial;
+  const { refresh } = useBalanceSignal();
+
+  // Every status may move credits: taken when debited, back when refunded.
+  useEffect(() => refresh(), [withdrawal.status, refresh]);
 
   return (
     <div className="withdrawal-progress">
