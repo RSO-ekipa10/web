@@ -25,3 +25,24 @@ export function formatDateTime(value: string): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
+
+const MICRO = 1_000_000;
+
+/**
+ * Micro-units (trading counts 1 credit or 1 share as 1,000,000) as a decimal, exactly: integer arithmetic only, since
+ * a float would print 0.30000000000000004. Up to 6 decimals, trailing zeros dropped: 12,500,000 -> "12.5".
+ */
+export function formatMicro(micro: number): string {
+  const sign = micro < 0 ? "-" : "";
+  const value = Math.abs(micro);
+  const fraction = value % MICRO;
+  const whole = (value - fraction) / MICRO;
+  const decimals = fraction === 0 ? "" : `.${String(fraction).padStart(6, "0").replace(/0+$/, "")}`;
+  return `${sign}${whole.toLocaleString("en-US")}${decimals}`;
+}
+
+/** A balance in micro-credits: "1,250.5 credits (EUR 12.50)"; the euros of the whole credits, rounded down. */
+export function formatMicroCredits(micro: number): string {
+  const wholeCredits = (micro - (micro % MICRO)) / MICRO;
+  return `${formatMicro(micro)} ${micro === MICRO ? "credit" : "credits"} (${formatEuro(wholeCredits)})`;
+}

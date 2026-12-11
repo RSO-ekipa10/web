@@ -5,6 +5,8 @@ import { useAuth } from "../auth/AuthContext";
 import { ROLE_LABELS } from "../auth/roles";
 import type { AuthUser } from "../auth/types";
 import type { AppRoute } from "../routes/route-table";
+import { BalanceBadge } from "./BalanceBadge";
+import { BalanceProvider } from "./BalanceContext";
 import { SuspendedBanner } from "./SuspendedBanner";
 
 export interface NavItem {
@@ -25,12 +27,16 @@ function roleLine(user: AuthUser): string {
   return user.roles.map((role) => ROLE_LABELS[role]).join(", ");
 }
 
+/** Traders and tenant admins have credits in the organization of the session; a platform admin has none. */
+const holdsCredits = (user: AuthUser): boolean => user.tenantId !== null && (user.roles.includes("trader") || user.roles.includes("tenant-admin"));
+
 function Account({ user }: { user: AuthUser }) {
   const { logout } = useAuth();
   return (
     <div className="account">
       <span className="account-name">{user.name}</span>
       <span className="account-role">{roleLine(user)}</span>
+      {holdsCredits(user) ? <BalanceBadge /> : null}
       <button type="button" className="button button-quiet" onClick={() => void logout()}>
         Sign out
       </button>
@@ -53,7 +59,7 @@ export function Layout({ user, routes }: { user: AuthUser; routes: readonly AppR
   }, [pathname]);
 
   return (
-    <>
+    <BalanceProvider>
       <a className="skip-link" href="#main">
         Skip to the content
       </a>
@@ -81,6 +87,6 @@ export function Layout({ user, routes }: { user: AuthUser; routes: readonly AppR
         {user.tenantId ? <SuspendedBanner key={user.tenantId} tenantId={user.tenantId} /> : null}
         <Outlet />
       </main>
-    </>
+    </BalanceProvider>
   );
 }

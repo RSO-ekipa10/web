@@ -2,20 +2,25 @@ import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { PENDING_DEPOSIT_KEY, recallDeposit } from "../src/api/payments";
+import { AMOUNT_MAX, PENDING_DEPOSIT_KEY, recallDeposit } from "../src/api/payments";
 import { goToExternal } from "../src/lib/navigation";
 import { DEPOSIT_POLL_MAX, DEPOSIT_POLL_MS } from "../src/pages/wallet/DepositReturnPage";
 import { WITHDRAWAL_POLL_MAX, WITHDRAWAL_POLL_MS } from "../src/pages/wallet/WithdrawalProgress";
 import { useFakeClock } from "./support/clock";
 import { API_BASE, contractHandler, problem, reply, unauthorized, unavailable } from "./support/contract";
-import { CHECKOUT_URL, deposit, platformAdminOidc, tenantAdminOidc, traderOidc, withdrawal } from "./support/fixtures";
+import { CHECKOUT_URL, deposit, platformAdminOidc, portfolio, quietHandlers, tenantAdminOidc, traderOidc, withdrawal } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
 // jsdom cannot leave the page, so the jump to the provider is a spy.
 vi.mock("../src/lib/navigation", async (importOriginal) => ({ ...(await importOriginal<Record<string, unknown>>()), goToExternal: vi.fn() }));
 
-beforeEach(() => vi.mocked(goToExternal).mockClear());
+beforeEach(() => {
+  vi.mocked(goToExternal).mockClear();
+  // Enough credits for any amount, so the withdrawals here reach the service and its refusals.
+  const rich = portfolio({ balanceMicro: AMOUNT_MAX * 1_000_000, withdrawableCredits: AMOUNT_MAX });
+  server.use(contractHandler("getPortfolio", () => reply(200, rich)), ...quietHandlers());
+});
 
 const typing = () => userEvent.setup({ delay: null });
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));

@@ -1,13 +1,15 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { slugFrom } from "../src/pages/CreateOrganizationPage";
 import { contractHandler, problem, reply } from "./support/contract";
-import { me, newcomerOidc, OTHER_TENANT_ID, platformAdminOidc, tenant, traderOidc, USER_ID } from "./support/fixtures";
+import { me, newcomerOidc, OTHER_TENANT_ID, platformAdminOidc, quietHandlers, tenant, traderOidc, USER_ID } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
 const typing = () => userEvent.setup({ delay: null });
+
+beforeEach(() => server.use(...quietHandlers()));
 
 const created = (name = "Globex", slug = "globex") =>
   reply(201, {

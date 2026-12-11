@@ -9,8 +9,9 @@ gateway serves it as the backend of `/` (Service `web`) and routes `/v1/...` to 
 | Area | Pages | Status |
 |---|---|---|
 | Shell | sign-in, menu by role, "not allowed", "page not found", login callback, API client | done |
-| Tenants | profile, join with an invite code; platform admin (tenants), tenant admin (invites, members and roles) | done |
-| Payments | wallet (deposit, withdraw) and the two return pages of the payment provider | done |
+| Tenants | profile, join with an invite code, a new organization; platform admin (tenants, suspend and reactivate), tenant admin (invites, members and roles); the banner of a suspended organization | done |
+| Payments | wallet (balance, deposit, withdraw) and the two return pages of the payment provider | done |
+| Trading | the balance in the header and on the wallet | started |
 | Audit | audit log | placeholder |
 | Markets, trading, market-data | market list, one market, portfolio, market overview | placeholders |
 
@@ -50,10 +51,10 @@ the services' contracts, and an unexpected request fails the test.
 
 ## Contracts
 
-`contracts/` holds copies of the OpenAPI files of `tenants`, `payments` and `audit`, taken from those repositories. Every
-mocked request and answer in the tests is checked against them, so a page cannot call a route, send a field or read an
-answer the service does not have. When a service changes its contract, copy the new file here; a test compares each
-copy with the service's file when that repository sits next to this one.
+`contracts/` holds copies of the OpenAPI files of `tenants`, `payments`, `audit` and `trading`, taken from those
+repositories. Every mocked request and answer in the tests is checked against them, so a page cannot call a route, send
+a field or read an answer the service does not have. When a service changes its contract, copy the new file here; a
+test compares each copy with the service's file when that repository sits next to this one.
 
 ## API client
 
@@ -140,7 +141,7 @@ off while a request runs.
 | New organization | `/organizations/new` | `POST /v1/tenants`: name (1 to 100 characters) and a slug proposed from it (editable, checked first); the creator is its tenant admin, so the profile then waits for the identity provider as after a join; refusals in the service's words with what to do (verify the address, the limit of organizations, a taken slug, the wait of a 429 or 503) |
 | Tenants | `/platform/tenants` | All tenants or those of one status, oldest first, 20 per page with "Load more tenants", each with its creator, member count and status; Suspend asks for a reason (1 to 500 characters) and `POST /v1/tenants/{id}/suspend`s it, Reactivate sends `POST /v1/tenants/{id}/reactivate`; the row shows the answer |
 | Invites | `/admin/invites` | Creates an invite for the own tenant (role, 1 to 100 people, 1 to 720 hours; a trader for a week by default) and shows its code once, with a copy button |
-| Wallet | `/wallet` | Deposit and withdraw, an amount in credits (1 to 1,000,000) with its value in euros under the field |
+| Wallet | `/wallet` | The balance and what may be withdrawn (read again as a withdrawal moves on); deposit and withdraw, an amount in credits (1 to 1,000,000) with its value in euros under the field; a withdrawal above the withdrawable credits is refused before it is sent |
 | Deposit return | the two return paths of the configuration | Where the payment provider sends the buyer back; reads the deposit every 2 s until it succeeded or failed, and offers "Check again" after 2 minutes |
 | Members | `/admin/members` | The members of the own tenant page by page, the user marked; a role change per row, with the service's reason when it refuses; the only tenant admin's own picker is disabled with a note (asked with `role=tenant-admin&limit=2`, again after every change) |
 
@@ -162,6 +163,13 @@ service finishes the first try instead of making a second deposit or withdrawal;
 gets a new key. A failed status read that may pass is tried again after the interval or the `Retry-After`, whichever is
 longer; any other failure (a `404`) stops the reading.
 
+**Balance.** A trader or tenant admin sees the balance of the session's organization in the header, from
+`GET /v1/trading/portfolio?limit=1` (the header shows no lists). It is read again on every move to another page and
+whenever a page reports that credits moved (`components/BalanceContext.tsx`): when the return page sees a deposit
+succeed and at every status of a withdrawal. Trading credits a deposit from the payments event a moment after the
+webhook, so the header may catch up only on the next page. Amounts arrive in micro-units (1 credit is 1,000,000) and
+are printed with integer arithmetic, never through a float.
+
 Polling is tested with fake `setTimeout` (`tests/support/clock.ts`), so no test waits for real seconds.
 
 ## Layout of `src`
@@ -172,10 +180,10 @@ Polling is tested with fake `setTimeout` (`tests/support/clock.ts`), so no test 
 | `config/` | the `/config.json` loader and its checks, the configuration context |
 | `auth/` | OIDC client settings, auth context, reading the token, access rules |
 | `routes/` | route table, router, guard |
-| `api/` | the API client, its typed errors, the context that hands it to the pages; `tenants.ts`, `payments.ts` |
-| `components/` | the signed-in layout with the banner of a suspended organization, the frame without a session, the status line, the problem display, form fields, the one-time code, times, the "load more" footer |
-| `pages/` | the shell's own pages, the placeholder, the profile and join pages; `admin/` (invites, members), `platform/` (tenants), `wallet/` (deposit, withdrawal, return pages) |
-| `lib/` | the tab title hook, ids, the formatting of amounts, waits and moments, whole numbers of a form field, the paged list, `usePolling`, `useIdempotencyKey`, the payment page jump |
+| `api/` | the API client, its typed errors, the context that hands it to the pages; `tenants.ts`, `payments.ts`, `trading.ts` |
+| `components/` | the signed-in layout with the balance in the header, its refresh signal and the banner of a suspended organization, the frame without a session, the status line, the problem display, form fields, the one-time code, times, the "load more" footer |
+| `pages/` | the shell's own pages, the placeholder, the profile, join and new-organization pages, the portfolio hook; `admin/` (invites, members), `platform/` (tenants), `wallet/` (balance, deposit, withdrawal, return pages) |
+| `lib/` | the tab title hook, ids, the formatting of amounts (micro-units exactly), waits and moments, whole numbers of a form field, the paged list, `usePolling`, `useIdempotencyKey`, the payment page jump |
 | `styles.css` | all styling, light and dark, phone width; no inline styles |
 
 Outside `src`: `nginx/` (server, headers, the start script that builds the policy), `helm/` (the chart) and

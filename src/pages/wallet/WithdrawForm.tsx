@@ -6,6 +6,7 @@ import { createWithdrawal } from "../../api/payments";
 import type { Withdrawal } from "../../api/payments";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
+import { formatCredits } from "../../lib/format";
 import { useIdempotencyKey } from "../../lib/use-idempotency-key";
 import { AMOUNT_RULE, AmountField, parseAmount } from "./AmountField";
 import { WithdrawalProgress } from "./WithdrawalProgress";
@@ -27,7 +28,7 @@ function adviceFor(error: unknown): string | null {
  * Pays credits out: POST /v1/withdrawals answers 202 while under way (the page follows it), 200 when the same key already
  * ended, 409 for too few credits and 503 when trading is away.
  */
-export function WithdrawForm() {
+export function WithdrawForm({ withdrawable = null }: { withdrawable?: number | null }) {
   const api = useApi();
   const keys = useIdempotencyKey("withdraw");
   const [amountText, setAmountText] = useState("");
@@ -40,8 +41,10 @@ export function WithdrawForm() {
     event.preventDefault();
     setFailure(null);
     const amount = parseAmount(amountText);
-    setFieldError(amount === null ? AMOUNT_RULE : null);
-    if (amount === null) return;
+    // Checked here only when the balance is known; trading decides anyway (409 insufficient_credits).
+    const tooMuch = amount !== null && withdrawable !== null && amount > withdrawable;
+    setFieldError(amount === null ? AMOUNT_RULE : tooMuch ? `You can withdraw at most ${formatCredits(withdrawable)} now.` : null);
+    if (amount === null || tooMuch) return;
 
     setWithdrawal(null);
     setSending(true);
