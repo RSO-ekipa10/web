@@ -9,7 +9,7 @@ gateway serves it as the backend of `/` (Service `web`) and routes `/v1/...` to 
 | Area | Pages | Status |
 |---|---|---|
 | Shell | sign-in, menu by role, "not allowed", "page not found", login callback, API client | done |
-| Tenants | profile, join with an invite code, a new organization; platform admin (tenants, suspend and reactivate), tenant admin (invites, members and roles); the banner of a suspended organization | done |
+| Tenants | profile with every membership, join with an invite code, a new organization, switching between organizations; platform admin (tenants, suspend and reactivate), tenant admin (invites, members and roles); the banner of a suspended organization | done |
 | Payments | wallet (balance, deposit, withdraw) and the two return pages of the payment provider | done |
 | Trading | the balance in the header and on the wallet; portfolio (balance, positions, funded markets; prices later) | started |
 | Audit | audit log | placeholder |
@@ -109,6 +109,14 @@ is secret. When one is missing or wrong, the app stops and names it.
 - **After joining.** The database knows the new membership at once, the identity provider a moment later (tenants
   writes it there in the background), and the token only after a renewal. The profile page therefore waits while
   `GET /v1/me` says `identityPending`, then renews the session once if `tokenNeedsRefresh`; it never renews in a loop.
+- **Organizations and the switcher.** A user can belong to several organizations, with a different role in each.
+  `OrganizationsProvider` in the signed-in layout reads every page of `GET /v1/me/organizations` once, again after a
+  join or a new organization, and every 5 s (about 2 minutes at most) while it says `identityPending`. The header names
+  the session's organization, or offers a select of every membership with its role; the profile lists them with role,
+  status and the date joined, and a Switch button for each other one. Switching signs in again with the scope
+  `chance-organization:<alias>`, so the token names that one; Keycloak's session answers without a form and the browser
+  comes back to the same page. The refresh token keeps the scope it was granted, so the choice survives the renewals.
+  While the identity provider lacks a membership, signing in to it would fail, so every switch waits.
 
 ## Routes and access
 
@@ -136,7 +144,7 @@ buttons off while a request runs.
 
 | Page | Address | What it does |
 |---|---|---|
-| Profile | `/profile` | Name, user id, tenant and role from `GET /v1/me`; waits while the identity provider catches up (every 5 s, about 2 minutes), then renews the session once; offers "Check again" and "Refresh your session" when the wait runs out or the token still differs |
+| Profile | `/profile` | Name, user id, the session's organization (name, slug, id) and role from `GET /v1/me`; "Your organizations": every membership with its role, status, date joined, "Current" or a Switch button; after a join or a new organization, a button that switches to it once the identity provider has it; waits while the identity provider catches up (every 5 s, about 2 minutes), then renews the session once; offers "Check again" and "Refresh your session" when the wait runs out or the token still differs |
 | Join | `/join` | `POST /v1/invites/{code}/accept` with the code a tenant admin handed over (16 to 128 characters, checked first); says what to do after a 404 or 410, then opens the profile |
 | New organization | `/organizations/new` | `POST /v1/tenants`: name (1 to 100 characters) and a slug proposed from it (editable, checked first); the creator is its tenant admin, so the profile then waits for the identity provider as after a join; refusals in the service's words with what to do (verify the address, the limit of organizations, a taken slug, the wait of a 429 or 503) |
 | Tenants | `/platform/tenants` | All tenants or those of one status, oldest first, 20 per page with "Load more tenants", each with its creator, member count and status; Suspend asks for a reason (1 to 500 characters) and `POST /v1/tenants/{id}/suspend`s it, Reactivate sends `POST /v1/tenants/{id}/reactivate`; the row shows the answer |
@@ -182,8 +190,9 @@ Polling is tested with fake `setTimeout` (`tests/support/clock.ts`), so no test 
 | `auth/` | OIDC client settings, auth context, reading the token, access rules |
 | `routes/` | route table, router, guard |
 | `api/` | the API client, its typed errors, the context that hands it to the pages; `tenants.ts`, `payments.ts`, `trading.ts` |
-| `components/` | the signed-in layout with the balance in the header, its refresh signal and the banner of a suspended organization, the frame without a session, the status line, the problem display, form fields, the one-time code, times, the "load more" footer |
-| `pages/` | the shell's own pages, the placeholder, the profile, join and new-organization pages, the portfolio hook; `admin/` (invites, members), `platform/` (tenants), `wallet/` (balance, deposit, withdrawal, return pages), `markets/` (portfolio) |
+| `organizations/` | the user's memberships for the signed-in frame (`OrganizationsProvider`, `useOrganizations`) |
+| `components/` | the signed-in layout with the organization switcher and the balance in the header, its refresh signal and the banner of a suspended organization, the frame without a session, the status line, the problem display, form fields, the one-time code, times, the "load more" footer |
+| `pages/` | the shell's own pages, the placeholder, the profile with its membership list, join and new-organization pages, the portfolio hook; `admin/` (invites, members), `platform/` (tenants), `wallet/` (balance, deposit, withdrawal, return pages), `markets/` (portfolio) |
 | `lib/` | the tab title hook, ids, the formatting of amounts (micro-units exactly), waits and moments, whole numbers of a form field, the paged list, `usePolling`, `useIdempotencyKey`, the payment page jump |
 | `styles.css` | all styling, light and dark, phone width; no inline styles |
 
