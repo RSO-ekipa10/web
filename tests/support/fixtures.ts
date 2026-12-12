@@ -1,3 +1,4 @@
+import type { Market } from "../../src/api/markets";
 import type { Deposit, Withdrawal } from "../../src/api/payments";
 import type { Me, Member, MyOrganization, Tenant, TenantListItem } from "../../src/api/tenants";
 import type { Portfolio } from "../../src/api/trading";
@@ -8,6 +9,7 @@ export const TENANT_ID = "3f2c1d3e-8a7b-4c1d-9e2f-5a6b7c8d9e0f";
 export const USER_ID = "b1c2d3e4-0000-4000-8000-000000000001";
 export const OTHER_TENANT_ID = "7d6c5b4a-1f2e-4d3c-8b9a-0e1f2a3b4c5d";
 export const INVITE_CODE = "inv-fedcba9876543210";
+export const MARKET_ID = "01a26b00-0000-7000-8000-00000000a001";
 const CREATED_AT = "2026-11-11T10:00:00Z";
 
 /** Sessions of the four kinds of user the shell tells apart. */
@@ -89,6 +91,29 @@ export const portfolio = (overrides: Partial<Portfolio> = {}): Portfolio => ({
   ...overrides,
 });
 
+/** A market as the markets service answers it: an open one made by the signed-in user unless a test says otherwise. */
+export const market = (overrides: Partial<Market> = {}): Market => ({
+  id: MARKET_ID,
+  tenantId: TENANT_ID,
+  question: "Will the ECB cut its interest rates by 31 March 2027?",
+  description: "",
+  closeTime: "2027-03-31T12:00:00Z",
+  startingPrice: 0.5,
+  fundingAmount: 1000,
+  status: "open",
+  outcome: null,
+  version: 2,
+  createdBy: USER_ID,
+  createdAt: CREATED_AT,
+  updatedAt: CREATED_AT,
+  openedAt: CREATED_AT,
+  closedAt: null,
+  closedBy: null,
+  resolvedAt: null,
+  resolvedBy: null,
+  ...overrides,
+});
+
 /** One membership of GET /v1/me/organizations: the session's organization unless a test says otherwise. */
 export const organization = (overrides: Partial<MyOrganization> = {}): MyOrganization => ({
   alias: TENANT_ID,
@@ -112,4 +137,5 @@ export const quietHandlers = () => [
   contractHandler("listMembers", emptyPage),
   contractHandler("listMyOrganizations", () => reply(200, { items: [], nextCursor: null, identityPending: false })),
   contractHandler("getPortfolio", () => reply(200, portfolio())),
+  contractHandler("listMarkets", emptyPage),
 ];

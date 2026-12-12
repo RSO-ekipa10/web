@@ -5,6 +5,7 @@ import { InvitesPage } from "../pages/admin/InvitesPage";
 import { MembersPage } from "../pages/admin/MembersPage";
 import { CreateOrganizationPage } from "../pages/CreateOrganizationPage";
 import { JoinPage } from "../pages/JoinPage";
+import { MarketsPage } from "../pages/markets/MarketsPage";
 import { PortfolioPage } from "../pages/markets/PortfolioPage";
 import { OwnedElsewherePage } from "../pages/OwnedElsewherePage";
 import { PlatformTenantsPage } from "../pages/platform/PlatformTenantsPage";
@@ -54,7 +55,7 @@ export function buildRoutes(config: AppConfig): AppRoute[] {
     },
 
     // Trading, inside a tenant.
-    { path: "/markets", title: "Markets", access: TRADING, nav: { label: "Markets", order: 30 }, element: placeholder("Markets", "markets and market-data") },
+    { path: "/markets", title: "Markets", access: TRADING, nav: { label: "Markets", order: 30 }, element: <MarketsPage /> },
     { path: "/markets/:marketId", title: "Market", access: TRADING, element: placeholder("Market", "markets, trading and market-data") },
     { path: "/portfolio", title: "Portfolio", access: TRADING, nav: { label: "Portfolio", order: 40 }, element: <PortfolioPage /> },
     { path: "/market-data", title: "Market data", access: TRADING, nav: { label: "Market data", order: 50 }, element: placeholder("Market data", "market-data") },

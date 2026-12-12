@@ -12,7 +12,7 @@ import { parse } from "yaml";
 
 export const API_BASE = "http://gateway.test";
 
-export type SpecName = "tenants" | "payments" | "audit" | "trading";
+export type SpecName = "tenants" | "payments" | "audit" | "trading" | "markets";
 
 // Parsed YAML, walked by key.
 type Json = any;
@@ -37,6 +37,7 @@ export const CONTRACT_FILES: Record<SpecName, string> = {
   payments: resolvePath(HERE, "../../contracts/payments.openapi.yaml"),
   audit: resolvePath(HERE, "../../contracts/audit.openapi.yaml"),
   trading: resolvePath(HERE, "../../contracts/trading.openapi.yaml"),
+  markets: resolvePath(HERE, "../../contracts/markets.openapi.yaml"),
 };
 
 const ajv = new Ajv2020({ strict: false, allErrors: true, validateSchema: false });
