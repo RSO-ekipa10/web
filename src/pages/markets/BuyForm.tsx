@@ -1,0 +1,168 @@
+import { useState } from "react";
+import type { FormEvent } from "react";
+import { Link } from "react-router";
+import { useApi } from "../../api/ApiContext";
+import { ApiError } from "../../api/errors";
+import { getQuote, placeOrder } from "../../api/trading";
+import type { Order, Quote, Side } from "../../api/trading";
+import { useBalanceSignal } from "../../components/BalanceContext";
+import { ProblemDisplay } from "../../components/ProblemDisplay";
+import { StatusMessage } from "../../components/StatusMessage";
+import { formatCredits, formatMicro, formatMicroCredits } from "../../lib/format";
+import { formatPrice, formatShares, maxAveragePriceFor } from "../../lib/units";
+import { useIdempotencyKey } from "../../lib/use-idempotency-key";
+import { AMOUNT_RULE, AmountField, parseAmount } from "../wallet/AmountField";
+
+const SIDES: readonly Side[] = ["YES", "NO"];
+
+const isMarketNotOpen = (error: unknown): boolean => error instanceof ApiError && error.code === "market_not_open";
+
+/** What the trader can do about a refusal; the problem display gives trading's own words. */
+function adviceFor(error: unknown) {
+  if (!(error instanceof ApiError)) return null;
+  switch (error.code) {
+    case "market_not_open":
+      return "The market does not take buys any more; the page now shows where it stands.";
+    case "insufficient_credits":
+      return (
+        <>
+          Your balance is too low for this amount. <Link to="/wallet">Deposit credits</Link> or spend less.
+        </>
+      );
+    case "insufficient_liquidity":
+      return "The offers cannot take this many credits right now. Try a smaller amount.";
+    case "tenant_suspended":
+      return "Your organization is suspended, so nothing can be bought until the platform operator reactivates it.";
+    default:
+      return null;
+  }
+}
+
+interface BuyFormProps {
+  marketId: string;
+  /** Trading says the market is not open (it closed meanwhile): the page reads the market again. */
+  onMarketChanged: () => void;
+}
+
+/**
+ * A trader buys YES or NO shares for whole credits in two steps: a quote (what the cheapest offers give for that amount),
+ * then the order. The order carries an Idempotency-Key, kept while the same order is sent again after a 503 or a lost
+ * answer, and a price limit of the quoted average plus 1 % (DM-18): when the offers moved in between, trading refuses
+ * instead of charging more, and the form shows the new quote.
+ */
+export function BuyForm({ marketId, onMarketChanged }: BuyFormProps) {
+  const api = useApi();
+  const { refresh } = useBalanceSignal();
+  const keys = useIdempotencyKey(`buy:${marketId}`);
+  const [side, setSide] = useState<Side>("YES");
+  const [amountText, setAmountText] = useState("");
+  const [fieldError, setFieldError] = useState<string | null>(null);
+  const [quote, setQuote] = useState<Quote | null>(null);
+  const [priceMoved, setPriceMoved] = useState(false);
+  const [busy, setBusy] = useState<"quote" | "buy" | null>(null);
+  const [failure, setFailure] = useState<{ step: "quote" | "buy"; error: unknown } | null>(null);
+  const [order, setOrder] = useState<Order | null>(null);
+
+  const amount = parseAmount(amountText);
+  // A quote is good only for the side and the amount it was made for.
+  const shownQuote = quote !== null && quote.side === side && quote.amount === amount ? quote : null;
+
+  async function requote(forSide: Side, forAmount: number) {
+    try {
+      setQuote(await getQuote(api, marketId, forSide, forAmount));
+    } catch (error) {
+      setQuote(null);
+      setFailure({ step: "quote", error });
+      if (isMarketNotOpen(error)) onMarketChanged();
+    }
+  }
+
+  async function askQuote(event: FormEvent) {
+    event.preventDefault();
+    setFailure(null);
+    setOrder(null);
+    setPriceMoved(false);
+    setFieldError(amount === null ? AMOUNT_RULE : null);
+    if (amount === null) return;
+    setBusy("quote");
+    await requote(side, amount);
+    setBusy(null);
+  }
+
+  async function buy(priced: Quote) {
+    const request = { marketId, side: priced.side, amount: priced.amount, maxAveragePriceMicro: maxAveragePriceFor(priced.averagePriceMicro) };
+    setFailure(null);
+    setBusy("buy");
+    try {
+      const { data } = await placeOrder(api, request, keys.keyFor(`${request.side}:${request.amount}:${request.maxAveragePriceMicro}`));
+      keys.done();
+      setOrder(data);
+      setQuote(null);
+      setPriceMoved(false);
+      setAmountText("");
+      refresh();
+    } catch (error) {
+      keys.done(error);
+      if (error instanceof ApiError && error.code === "price_limit_exceeded") {
+        setPriceMoved(true);
+        await requote(request.side, request.amount);
+      } else {
+        setFailure({ step: "buy", error });
+        if (isMarketNotOpen(error)) onMarketChanged();
+      }
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const advice = failure ? adviceFor(failure.error) : null;
+  return (
+    <section className="card" aria-labelledby="buy-heading" aria-busy={busy !== null}>
+      <h2 id="buy-heading">Buy shares</h2>
+      <form noValidate onSubmit={(event) => void askQuote(event)}>
+        <fieldset className="side-choice">
+          <legend>Side</legend>
+          {SIDES.map((value) => (
+            <label key={value}>
+              <input type="radio" name="buy-side" value={value} checked={side === value} disabled={busy !== null} onChange={() => setSide(value)} /> {value}
+            </label>
+          ))}
+        </fieldset>
+        <AmountField id="buy-amount" label="Credits to spend" value={amountText} error={fieldError} disabled={busy !== null} onChange={setAmountText} />
+        <button type="submit" className="button button-quiet" disabled={busy !== null}>
+          Get a quote
+        </button>
+      </form>
+      {shownQuote ? (
+        <div className="quote">
+          {priceMoved ? <p role="status">The price moved since the last quote. This is the new one.</p> : null}
+          <dl className="details">
+            <dt>Shares</dt>
+            <dd>
+              {formatShares(shownQuote.sharesMicro)} {shownQuote.side}
+            </dd>
+            <dt>Average price</dt>
+            <dd>{formatPrice(shownQuote.averagePriceMicro)}</dd>
+            <dt>Cost</dt>
+            <dd>{formatMicro(shownQuote.costMicro)} credits</dd>
+          </dl>
+          <p className="hint">The buy goes through only at an average price of at most {formatPrice(maxAveragePriceFor(shownQuote.averagePriceMicro))}.</p>
+          <button type="button" className="button" disabled={busy !== null} onClick={() => void buy(shownQuote)}>
+            Buy {shownQuote.side} for {formatCredits(shownQuote.amount)}
+          </button>
+        </div>
+      ) : null}
+      {busy === "quote" ? <StatusMessage>Getting a quote...</StatusMessage> : null}
+      {busy === "buy" ? <StatusMessage>Buying...</StatusMessage> : null}
+      {failure ? <ProblemDisplay error={failure.error} heading={failure.step === "quote" ? "No quote" : "Nothing was bought"} /> : null}
+      {advice ? <p>{advice}</p> : null}
+      {order ? (
+        <p className="success" role="status">
+          You bought {formatShares(order.sharesMicro)} {order.side} shares for {formatMicro(order.costMicro)} credits, {formatPrice(order.averagePriceMicro)} each on
+          average. You now hold {formatShares(order.position.yesMicro)} YES and {formatShares(order.position.noMicro)} NO; your balance is{" "}
+          {formatMicroCredits(order.balanceMicro)}.
+        </p>
+      ) : null}
+    </section>
+  );
+}

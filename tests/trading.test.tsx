@@ -1,0 +1,220 @@
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Market } from "../src/api/markets";
+import type { Order, OrderRequest, Quote } from "../src/api/trading";
+import { contractHandler, problem, reply, unavailable } from "./support/contract";
+import { market, MARKET_ID, portfolio, quietHandlers, tenantAdminOidc, traderOidc } from "./support/fixtures";
+import { renderApp } from "./support/render";
+import { server } from "./support/server";
+
+const typing = () => userEvent.setup({ delay: null });
+const PATH = `/markets/${MARKET_ID}`;
+const keyOf = (request: Request) => request.headers.get("Idempotency-Key") ?? "";
+
+beforeEach(() => server.use(...quietHandlers()));
+
+/** 30 credits of YES at the offers 0.61 and 0.62, as the demo's market maker quotes a fresh market. */
+const quote = (overrides: Partial<Quote> = {}): Quote => ({
+  marketId: MARKET_ID,
+  side: "YES",
+  amount: 30,
+  sharesMicro: 48_950_000,
+  costMicro: 30_000_000,
+  averagePriceMicro: 612_870,
+  worstPriceMicro: 620_000,
+  fills: [
+    { priceMicro: 610_000, sharesMicro: 24_590_000, costMicro: 15_000_000 },
+    { priceMicro: 620_000, sharesMicro: 24_360_000, costMicro: 15_000_000 },
+  ],
+  tradeSequence: 0,
+  quotedAt: "2026-12-12T10:00:00Z",
+  ...overrides,
+});
+
+const order = (overrides: Partial<Order> = {}): Order => {
+  const { quotedAt: _quotedAt, ...priced } = quote();
+  return {
+    ...priced,
+    tradeId: "01a26b00-0000-7000-8000-00000000b001",
+    tradeSequence: 1,
+    executedAt: "2026-12-12T10:00:01Z",
+    balanceMicro: 2_470_000_000,
+    position: { marketId: MARKET_ID, yesMicro: 48_950_000, noMicro: 0 },
+    ...overrides,
+  };
+};
+
+function showMarket(...reads: Market[]) {
+  let count = 0;
+  server.use(contractHandler("getMarket", () => reply(200, reads[Math.min(count++, reads.length - 1)])));
+  return () => count;
+}
+
+const form = () => screen.findByRole("region", { name: "Buy shares" });
+
+async function askQuote(side: "YES" | "NO", amount: string) {
+  const user = typing();
+  const region = await form();
+  await user.click(within(region).getByRole("radio", { name: side }));
+  await user.clear(within(region).getByLabelText("Credits to spend"));
+  await user.type(within(region).getByLabelText("Credits to spend"), amount);
+  await user.click(within(region).getByRole("button", { name: "Get a quote" }));
+  return user;
+}
+
+describe("buying shares", () => {
+  it("quotes, buys with a key and a price limit, and tells the header to read the balance again", async () => {
+    const orders: { body: OrderRequest; key: string }[] = [];
+    let portfolioReads = 0;
+    showMarket(market());
+    server.use(
+      contractHandler("getQuote", ({ query }) => {
+        expect(Object.fromEntries(query)).toEqual({ marketId: MARKET_ID, side: "YES", amount: "30" });
+        return reply(200, quote());
+      }),
+      contractHandler("placeOrder", ({ body, request }) => {
+        orders.push({ body: body as OrderRequest, key: keyOf(request) });
+        return reply(201, order());
+      }),
+      contractHandler("getPortfolio", () => (portfolioReads++, reply(200, portfolio()))),
+    );
+    renderApp({ user: traderOidc(), path: PATH });
+
+    const user = await askQuote("YES", "30");
+    expect(await screen.findByText("48.95 YES")).toBeInTheDocument();
+    expect(screen.getByText("0.61", { selector: "dd" })).toBeInTheDocument();
+    expect(screen.getByText("30 credits", { selector: "dd" })).toBeInTheDocument();
+    expect(screen.getByText("The buy goes through only at an average price of at most 0.62.")).toBeInTheDocument();
+
+    const before = portfolioReads;
+    await user.click(screen.getByRole("button", { name: "Buy YES for 30 credits" }));
+    expect(await screen.findByText(/You bought 48.95 YES shares for 30 credits, 0.61 each on average/)).toBeInTheDocument();
+    expect(screen.getByText(/You now hold 48.95 YES and 0.00 NO/)).toBeInTheDocument();
+    expect(orders).toEqual([{ body: { marketId: MARKET_ID, side: "YES", amount: 30, maxAveragePriceMicro: 618_999 }, key: expect.stringMatching(/.{8,}/) }]);
+    await vi.waitFor(() => expect(portfolioReads).toBeGreaterThan(before));
+  });
+
+  it("checks the amount before asking for a quote", async () => {
+    let quotes = 0;
+    showMarket(market());
+    server.use(contractHandler("getQuote", () => (quotes++, reply(200, quote()))));
+    renderApp({ user: traderOidc(), path: PATH });
+
+    await askQuote("YES", "2.5");
+    expect(screen.getByText("Enter a whole number of credits from 1 to 1,000,000.")).toBeInTheDocument();
+    expect(quotes).toBe(0);
+  });
+
+  it("hides a quote once the side or the amount changes", async () => {
+    showMarket(market());
+    server.use(contractHandler("getQuote", () => reply(200, quote())));
+    renderApp({ user: traderOidc(), path: PATH });
+
+    const user = await askQuote("YES", "30");
+    expect(await screen.findByRole("button", { name: "Buy YES for 30 credits" })).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "NO" }));
+    expect(screen.queryByRole("button", { name: /^Buy / })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "YES" }));
+    await user.type(screen.getByLabelText("Credits to spend"), "0");
+    expect(screen.queryByRole("button", { name: /^Buy / })).not.toBeInTheDocument();
+  });
+
+  it("sends the same order again under the same key after a 503, and a new buy under a new key", async () => {
+    const keys: string[] = [];
+    showMarket(market());
+    server.use(
+      contractHandler("getQuote", () => reply(200, quote())),
+      contractHandler("placeOrder", ({ request }) => {
+        keys.push(keyOf(request));
+        return keys.length === 1 ? unavailable("database_unavailable", 1) : reply(201, order());
+      }),
+    );
+    renderApp({ user: traderOidc(), path: PATH });
+
+    const user = await askQuote("YES", "30");
+    await user.click(await screen.findByRole("button", { name: "Buy YES for 30 credits" }));
+    expect(await screen.findByText("Nothing was bought")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Buy YES for 30 credits" }));
+    expect(await screen.findByText(/You bought/)).toBeInTheDocument();
+
+    await askQuote("YES", "30");
+    await user.click(await screen.findByRole("button", { name: "Buy YES for 30 credits" }));
+    await vi.waitFor(() => expect(keys).toHaveLength(3));
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it("shows the new quote when the price moved past the limit, and buys at the new limit", async () => {
+    const limits: (number | undefined)[] = [];
+    let quotes = 0;
+    showMarket(market());
+    server.use(
+      contractHandler("getQuote", () => (++quotes === 1 ? reply(200, quote()) : reply(200, quote({ averagePriceMicro: 640_000, sharesMicro: 46_870_000, tradeSequence: 3 })))),
+      contractHandler("placeOrder", ({ body }) => {
+        limits.push((body as OrderRequest).maxAveragePriceMicro);
+        return limits.length === 1
+          ? reply(409, { ...problem(409, "Conflict", { code: "price_limit_exceeded", detail: "The average price would exceed the limit" }), quote: quote({ averagePriceMicro: 640_000 }) })
+          : reply(201, order({ averagePriceMicro: 640_000, sharesMicro: 46_870_000 }));
+      }),
+    );
+    renderApp({ user: traderOidc(), path: PATH });
+
+    const user = await askQuote("YES", "30");
+    await user.click(await screen.findByRole("button", { name: "Buy YES for 30 credits" }));
+    expect(await screen.findByText("The price moved since the last quote. This is the new one.")).toBeInTheDocument();
+    expect(screen.getByText("46.87 YES")).toBeInTheDocument();
+    expect(screen.queryByText("Nothing was bought")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Buy YES for 30 credits" }));
+    expect(await screen.findByText(/You bought 46.87 YES shares/)).toBeInTheDocument();
+    expect(limits).toEqual([618_999, 646_400]);
+  });
+
+  it.each([
+    ["insufficient_credits", "Your balance is too low for this amount."],
+    ["insufficient_liquidity", "The offers cannot take this many credits right now. Try a smaller amount."],
+  ])("explains a refusal with %s", async (code, advice) => {
+    showMarket(market());
+    server.use(
+      contractHandler("getQuote", () => reply(200, quote())),
+      contractHandler("placeOrder", () => reply(409, problem(409, "Conflict", { code, detail: "Refused" }))),
+    );
+    renderApp({ user: traderOidc(), path: PATH });
+
+    const user = await askQuote("YES", "30");
+    await user.click(await screen.findByRole("button", { name: "Buy YES for 30 credits" }));
+    expect(await screen.findByText("Nothing was bought")).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(advice.replace(/\./g, "\\.")))).toBeInTheDocument();
+  });
+
+  it("explains a suspended organization", async () => {
+    showMarket(market());
+    server.use(
+      contractHandler("getQuote", () => reply(200, quote())),
+      contractHandler("placeOrder", () => reply(403, problem(403, "Forbidden", { code: "tenant_suspended", detail: "The organization is suspended" }))),
+    );
+    renderApp({ user: traderOidc(), path: PATH });
+    const user = await askQuote("YES", "30");
+    await user.click(await screen.findByRole("button", { name: "Buy YES for 30 credits" }));
+    expect(await screen.findByText(/Your organization is suspended, so nothing can be bought/)).toBeInTheDocument();
+  });
+
+  it("reads the market again when trading says it is no longer open", async () => {
+    const reads = showMarket(market(), market({ status: "closed", closedAt: "2026-12-12T10:05:00Z", version: 3 }));
+    server.use(contractHandler("getQuote", () => reply(409, { ...problem(409, "Conflict", { code: "market_not_open", detail: "The market is closed" }), marketStatus: "closed" })));
+    renderApp({ user: traderOidc(), path: PATH });
+
+    await askQuote("NO", "10");
+    expect(await screen.findByText(/Trading has ended/)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Buy shares" })).not.toBeInTheDocument();
+    expect(reads()).toBe(2);
+  });
+
+  it("offers no buying to a tenant admin, who runs the market instead", async () => {
+    showMarket(market());
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    expect(await screen.findByRole("region", { name: "Run the market" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Buy shares" })).not.toBeInTheDocument();
+  });
+});

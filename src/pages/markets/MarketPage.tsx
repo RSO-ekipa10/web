@@ -12,6 +12,7 @@ import { Time } from "../../components/Time";
 import { formatCredits } from "../../lib/format";
 import { formatStartingPrice, noStartingPrice } from "../../lib/units";
 import { AdminActions } from "./AdminActions";
+import { BuyForm } from "./BuyForm";
 import { marketStatusText } from "./wording";
 
 /** While trading funds a market (202, "opening") the page reads it again this often, at most this many times (a minute). */
@@ -24,7 +25,7 @@ interface Loaded {
   loading: boolean;
 }
 
-/** One market (GET /v1/markets/{id}); a tenant admin runs it from here. */
+/** One market (GET /v1/markets/{id}): a trader buys shares while it is open, a tenant admin runs it. */
 export function MarketPage() {
   const { marketId = "" } = useParams();
   const api = useApi();
@@ -99,6 +100,7 @@ export function MarketPage() {
   }
 
   const isAdmin = user?.roles.includes("tenant-admin") ?? false;
+  const isTrader = user?.roles.includes("trader") ?? false;
   return (
     <section aria-busy={loading}>
       <p>
@@ -150,6 +152,12 @@ export function MarketPage() {
         ) : null}
       </dl>
       {error ? <ProblemDisplay error={error} heading="Could not read the market again" /> : null}
+      {isTrader && market.status === "open" ? <BuyForm marketId={market.id} onMarketChanged={reload} /> : null}
+      {isTrader && (market.status === "closed" || market.status === "resolved") ? (
+        <p>
+          Trading has ended. What you hold and what it paid out are in <Link to="/portfolio">your portfolio</Link>.
+        </p>
+      ) : null}
       {isAdmin && user ? (
         <AdminActions market={market} userId={user.id} onChange={(next) => setLoaded({ market: next, error: null, loading: false })} onStale={reload} />
       ) : null}
