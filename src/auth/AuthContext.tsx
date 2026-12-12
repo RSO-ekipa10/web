@@ -2,7 +2,7 @@ import { createContext, use, useCallback, useEffect, useMemo, useRef, useState }
 import type { ReactNode } from "react";
 import type { User } from "oidc-client-ts";
 import { useLocation, useNavigate } from "react-router";
-import { CALLBACK_PATH } from "./oidc";
+import { CALLBACK_PATH, scopeFor } from "./oidc";
 import type { OidcClient } from "./oidc";
 import { safeReturnTo } from "./return-to";
 import { userFromTokens } from "./token";
@@ -16,8 +16,12 @@ export interface AuthContextValue {
   error: Error | null;
   /** A line for the sign-in page, such as why the session ended. */
   notice: string | null;
-  /** Off to the identity provider; back at returnTo afterwards (a path of this app, fragment included). */
-  login: (returnTo?: string) => Promise<void>;
+  /**
+   * Off to the identity provider; back at returnTo afterwards (a path of this app, fragment included). With an
+   * organization the token is for that one: a switch, which the identity provider's session answers without a form.
+   * Without it a member of several picks one there.
+   */
+  login: (returnTo?: string, options?: { organization?: string | null }) => Promise<void>;
   /** Ends the session at the identity provider, which sends the browser back to the start page. */
   logout: () => Promise<void>;
   /** An access token for the API, renewed first when it has run out; null without a session. */
@@ -114,9 +118,11 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
     return () => unsubscribe.forEach((stop) => stop());
   }, [manager, renew]);
 
+  // The refresh token keeps the scope it was granted, so a switch survives the silent renewals.
   const login = useCallback(
-    async (returnTo = "/") => {
-      await manager.signinRedirect({ state: { returnTo: safeReturnTo(returnTo) } });
+    async (returnTo = "/", { organization = null }: { organization?: string | null } = {}) => {
+      const state = { returnTo: safeReturnTo(returnTo) };
+      await manager.signinRedirect(organization ? { state, scope: scopeFor(organization) } : { state });
     },
     [manager],
   );

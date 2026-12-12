@@ -129,8 +129,13 @@ export const listMembers = (
   filter: { role?: MemberRole; limit?: number } = {},
 ): Promise<Page<Member>> => api.get<Page<Member>>(`/v1/tenants/${segment(tenantId)}/members`, { ...cursorQuery(cursor), ...filter }, signal);
 
-export const listMyOrganizations = (api: ApiClient, signal?: AbortSignal): Promise<Page<MyOrganization>> =>
-  api.get<Page<MyOrganization>>("/v1/me/organizations", { limit: 100 }, signal);
+/** identityPending: the identity provider may still lack one of the memberships, so signing in to it can fail. */
+export interface MyOrganizationPage extends Page<MyOrganization> {
+  identityPending: boolean;
+}
+
+export const listMyOrganizations = (api: ApiClient, cursor: string | null = null, signal?: AbortSignal): Promise<MyOrganizationPage> =>
+  api.get<MyOrganizationPage>("/v1/me/organizations", { limit: 100, ...cursorQuery(cursor) }, signal);
 
 export const changeMemberRole = (api: ApiClient, tenantId: string, userId: string, role: MemberRole): Promise<Membership> =>
   api.put<Membership>(`/v1/tenants/${segment(tenantId)}/members/${segment(userId)}/role`, { role });

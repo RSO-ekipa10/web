@@ -1,0 +1,89 @@
+import { createContext, use, useCallback, useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
+import { useApi } from "../api/ApiContext";
+import { listMyOrganizations } from "../api/tenants";
+import type { MyOrganization } from "../api/tenants";
+
+export interface OrganizationsValue {
+  /** Every membership of the user, oldest first (GET /v1/me/organizations, all pages). */
+  organizations: MyOrganization[];
+  /** The identity provider may lack one of the memberships yet: signing in to that one would fail until it is false. */
+  identityPending: boolean;
+  loading: boolean;
+  /** Why the list could not be read; every page works without it. */
+  error: unknown;
+  /** Reads the list again, after a join, a new organization or once the identity provider has caught up. */
+  reload: () => void;
+}
+
+interface Snapshot {
+  organizations: MyOrganization[];
+  identityPending: boolean;
+  loading: boolean;
+  error: unknown;
+}
+
+const NONE: OrganizationsValue = { organizations: [], identityPending: false, loading: false, error: null, reload: () => undefined };
+
+const OrganizationsContext = createContext<OrganizationsValue>(NONE);
+
+/** The user's memberships; a page rendered outside the provider sees none. */
+export const useOrganizations = (): OrganizationsValue => use(OrganizationsContext);
+
+/** The membership the session is in: the token names the organization by its alias. */
+export function currentOrganization(organizations: readonly MyOrganization[], tenantId: string | null | undefined): MyOrganization | null {
+  if (!tenantId) return null;
+  return organizations.find((organization) => organization.alias === tenantId || organization.tenantId === tenantId) ?? null;
+}
+
+// A page holds 100; ten pages are far more organizations than a person joins, and a runaway cursor stops here.
+const MAX_PAGES = 10;
+
+/** While identityPending the list is read again after this pause, at most this often (about 2 minutes, as the profile). */
+export const ORGANIZATIONS_PENDING_WAIT_MS = 5000;
+export const ORGANIZATIONS_PENDING_MAX_WAITS = 24;
+
+/** Reads every page once for the signed-in frame, again on reload(), and again while the identity provider catches up. */
+export function OrganizationsProvider({ children }: { children: ReactNode }) {
+  const api = useApi();
+  const [snapshot, setSnapshot] = useState<Snapshot>({ organizations: [], identityPending: false, loading: true, error: null });
+  const [round, setRound] = useState({ count: 0, waits: 0 });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function readAll(): Promise<Snapshot> {
+      const organizations: MyOrganization[] = [];
+      let identityPending = false;
+      let cursor: string | null = null;
+      for (let page = 0; page < MAX_PAGES; page += 1) {
+        const result = await listMyOrganizations(api, cursor, controller.signal);
+        organizations.push(...result.items);
+        identityPending = identityPending || result.identityPending;
+        cursor = result.nextCursor;
+        if (cursor === null) break;
+      }
+      return { organizations, identityPending, loading: false, error: null };
+    }
+    readAll().then(
+      (next) => {
+        if (controller.signal.aborted) return;
+        setSnapshot(next);
+        if (next.identityPending && round.waits < ORGANIZATIONS_PENDING_MAX_WAITS) {
+          timer = setTimeout(() => setRound(({ count, waits }) => ({ count: count + 1, waits: waits + 1 })), ORGANIZATIONS_PENDING_WAIT_MS);
+        }
+      },
+      (error: unknown) => {
+        if (!controller.signal.aborted) setSnapshot((previous) => ({ ...previous, loading: false, error }));
+      },
+    );
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [api, round]);
+
+  const reload = useCallback(() => setRound(({ count }) => ({ count: count + 1, waits: 0 })), []);
+  const value = useMemo<OrganizationsValue>(() => ({ ...snapshot, reload }), [snapshot, reload]);
+  return <OrganizationsContext value={value}>{children}</OrganizationsContext>;
+}

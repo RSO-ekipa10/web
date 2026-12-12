@@ -7,6 +7,7 @@ import { INVITE_CODE_MAX, INVITE_CODE_MIN, acceptInvite } from "../api/tenants";
 import { Field } from "../components/Field";
 import { ProblemDisplay } from "../components/ProblemDisplay";
 import { StatusMessage } from "../components/StatusMessage";
+import { useOrganizations } from "../organizations/OrganizationsContext";
 
 /** What the user can do about a refusal; the service's own words say what happened. */
 function adviceFor(error: unknown): string | null {
@@ -20,6 +21,7 @@ function adviceFor(error: unknown): string | null {
 export function JoinPage() {
   const api = useApi();
   const navigate = useNavigate();
+  const { reload } = useOrganizations();
   const [code, setCode] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
@@ -37,7 +39,9 @@ export function JoinPage() {
     setBusy(true);
     try {
       const joined = await acceptInvite(api, trimmed);
-      // The token carries the organization only once the identity provider has it; the profile page waits for that.
+      // The token carries the organization only once the identity provider has it; the profile page waits for that,
+      // and the list of memberships learns the new one now.
+      reload();
       void navigate("/profile", { state: { joined: { role: joined.role, tenantId: joined.tenantId } } });
     } catch (error) {
       setFailure(error);

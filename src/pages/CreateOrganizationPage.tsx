@@ -7,6 +7,7 @@ import { createTenant, SLUG_PATTERN, TENANT_NAME_MAX } from "../api/tenants";
 import { Field } from "../components/Field";
 import { ProblemDisplay } from "../components/ProblemDisplay";
 import { StatusMessage } from "../components/StatusMessage";
+import { useOrganizations } from "../organizations/OrganizationsContext";
 
 const NAME_ERROR = `Enter a name of 1 to ${TENANT_NAME_MAX} characters.`;
 const SLUG_ERROR = "Use 3 to 40 lowercase letters, digits and dashes; it cannot start or end with a dash.";
@@ -47,6 +48,7 @@ function adviceFor(error: unknown): string | null {
 export function CreateOrganizationPage() {
   const api = useApi();
   const navigate = useNavigate();
+  const { reload } = useOrganizations();
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [slugEdited, setSlugEdited] = useState(false);
@@ -71,6 +73,7 @@ export function CreateOrganizationPage() {
     setBusy(true);
     try {
       const { tenant, membership } = await createTenant(api, { name: trimmedName, slug });
+      reload();
       void navigate("/profile", { state: { joined: { role: membership.role, tenantId: tenant.id, created: tenant.name } } });
     } catch (error) {
       setFailure(error);
