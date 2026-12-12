@@ -1,0 +1,153 @@
+import { useState } from "react";
+import { Link } from "react-router";
+import { useApi } from "../../api/ApiContext";
+import { ApiError } from "../../api/errors";
+import { closeMarket, openMarket, resolveMarket } from "../../api/markets";
+import type { Market, Outcome } from "../../api/markets";
+import { useBalanceSignal } from "../../components/BalanceContext";
+import { ProblemDisplay } from "../../components/ProblemDisplay";
+import { StatusMessage } from "../../components/StatusMessage";
+import { formatCredits } from "../../lib/format";
+
+type Action = { kind: "open" } | { kind: "close" } | { kind: "resolve"; outcome: Outcome };
+
+const DONE_WORDS: Record<Action["kind"], string> = { open: "opened", close: "closed", resolve: "resolved" };
+
+function question(action: Action, market: Market): string {
+  switch (action.kind) {
+    case "open":
+      return `Opening takes ${formatCredits(market.fundingAmount)} from your balance to fund the market, and the members can trade at once.`;
+    case "close":
+      return "Nobody can buy after closing. Resolve the market once the answer is known.";
+    case "resolve":
+      return `Every ${action.outcome} share pays one credit, the other side gets nothing, and what is left of the funding comes back to the market's creator.`;
+  }
+}
+
+const confirmLabel = (action: Action): string => (action.kind === "open" ? "Open it" : action.kind === "close" ? "Close it" : `Resolve as ${action.outcome}`);
+
+/** What the admin can do about a refusal; the problem display gives the service's own words. */
+function adviceFor(error: unknown) {
+  if (!(error instanceof ApiError)) return null;
+  switch (error.code) {
+    case "insufficient_credits":
+      return (
+        <>
+          Your balance cannot fund this market, so it is a draft again. <Link to="/wallet">Deposit credits</Link>, then open it.
+        </>
+      );
+    case "funding_rejected":
+      return "Trading refused the funding and took nothing; the market is a draft again.";
+    case "invalid_state":
+      return "The market changed meanwhile; the page now shows where it stands.";
+    case "tenant_suspended":
+      return "Your organization is suspended: its markets can be read but not changed until the platform operator reactivates it.";
+    default:
+      return null;
+  }
+}
+
+interface AdminActionsProps {
+  market: Market;
+  /** The signed-in admin's subject: only the creator of a draft may open it. */
+  userId: string;
+  /** The market as the service answered an action. */
+  onChange: (market: Market) => void;
+  /** Read the market again: an answer said its state is not what the page shows. */
+  onStale: () => void;
+}
+
+/**
+ * A tenant admin takes a market through its life: open a draft (its creator's credits fund it; a 202 leaves it
+ * "opening", which the page follows), close it, resolve it as YES or NO. None of these can be taken back, so each asks
+ * first.
+ */
+export function AdminActions({ market, userId, onChange, onStale }: AdminActionsProps) {
+  const api = useApi();
+  const { refresh } = useBalanceSignal();
+  const [asking, setAsking] = useState<Action | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<{ action: Action; error: unknown } | null>(null);
+
+  async function run(action: Action) {
+    setBusy(true);
+    setFailure(null);
+    try {
+      const next =
+        action.kind === "open" ? await openMarket(api, market.id) : action.kind === "close" ? await closeMarket(api, market.id) : await resolveMarket(api, market.id, action.outcome);
+      setAsking(null);
+      onChange(next);
+      // Opening took the funding; a resolution sends the creator what is left once trading has settled.
+      if (action.kind !== "close") refresh();
+    } catch (error) {
+      setAsking(null);
+      setFailure({ action, error });
+      // A refusal for the state, or a funding that fell back to draft: show what the service has.
+      if (error instanceof ApiError && (error.status === 409 || error.status === 502)) onStale();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const ask = (action: Action) => {
+    setFailure(null);
+    setAsking(action);
+  };
+
+  let buttons = null;
+  if (market.status === "draft") {
+    buttons =
+      market.createdBy === userId ? (
+        <button type="button" className="button" onClick={() => ask({ kind: "open" })}>
+          Open the market
+        </button>
+      ) : (
+        <p className="hint">Only the tenant admin who made this draft can open it, because the funding comes from their credits.</p>
+      );
+  } else if (market.status === "opening") {
+    buttons = <StatusMessage>Trading is taking the funding from the creator's balance. This page checks again by itself.</StatusMessage>;
+  } else if (market.status === "open") {
+    buttons = (
+      <button type="button" className="button" onClick={() => ask({ kind: "close" })}>
+        Close trading
+      </button>
+    );
+  } else if (market.status === "closed") {
+    buttons = (
+      <>
+        <button type="button" className="button" onClick={() => ask({ kind: "resolve", outcome: "YES" })}>
+          Resolve as YES
+        </button>
+        <button type="button" className="button" onClick={() => ask({ kind: "resolve", outcome: "NO" })}>
+          Resolve as NO
+        </button>
+      </>
+    );
+  }
+  if (buttons === null && failure === null) return null;
+
+  const advice = failure ? adviceFor(failure.error) : null;
+  return (
+    <section className="card" aria-labelledby="admin-actions-heading" aria-busy={busy}>
+      <h2 id="admin-actions-heading">Run the market</h2>
+      {asking ? (
+        <div role="group" aria-label="Confirm">
+          <p>{question(asking, market)}</p>
+          <div className="actions">
+            <button type="button" className="button" disabled={busy} onClick={() => void run(asking)}>
+              {confirmLabel(asking)}
+            </button>
+            <button type="button" className="button button-quiet" disabled={busy} onClick={() => setAsking(null)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="actions">{buttons}</div>
+      )}
+      {busy ? <StatusMessage>Sending...</StatusMessage> : null}
+      {failure ? <ProblemDisplay error={failure.error} heading={`The market was not ${DONE_WORDS[failure.action.kind]}`} /> : null}
+      {advice ? <p>{advice}</p> : null}
+    </section>
+  );
+}

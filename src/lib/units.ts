@@ -1,0 +1,46 @@
+/**
+ * Prices and shares. Trading counts money and shares in micro-units (1 credit = 1 share = 1,000,000) and a price in
+ * microcredits per share (550000 is 0.55); markets keeps a market's starting price as a decimal with two places. A price
+ * is computed from whole cents or micro-units, never by floating point arithmetic.
+ */
+
+/** "0.35", ".35" or "0.5" as 0.35 or 0.5: a YES price between 0.01 and 0.99 with at most two decimals; null for anything else. */
+export function parseStartingPrice(text: string): number | null {
+  const match = /^0?\.(\d{1,2})$/.exec(text.trim());
+  if (!match?.[1]) return null;
+  const cents = Number(match[1].padEnd(2, "0"));
+  // cents / 100 is the very double markets checks the price against.
+  return cents >= 1 && cents <= 99 ? cents / 100 : null;
+}
+
+/** 0.35 as "0.35". */
+export function formatStartingPrice(price: number): string {
+  return (Math.round(price * 100) / 100).toFixed(2);
+}
+
+/** What NO starts at when YES starts at `price`, from whole cents. */
+export function noStartingPrice(price: number): number {
+  return (100 - Math.round(price * 100)) / 100;
+}
+
+/** How far above the quoted average price a buy may still fill (DM-18). */
+export const PRICE_TOLERANCE_PERCENT = 1;
+// The highest limit trading takes: a share never costs a whole credit.
+const HIGHEST_PRICE_MICRO = 999_999;
+
+/** The price limit of a buy quoted at `averageMicro`: one percent above, rounded up, within the market's grid. */
+export function maxAveragePriceFor(averageMicro: number): number {
+  return Math.min(HIGHEST_PRICE_MICRO, Math.ceil((averageMicro * (100 + PRICE_TOLERANCE_PERCENT)) / 100));
+}
+
+/** A price in microcredits per share as "0.61", half a cent rounding up. */
+export function formatPrice(micro: number): string {
+  const cents = Math.floor((micro + 5_000) / 10_000);
+  return `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
+}
+
+/** Shares in micro-units with two decimals, rounded down, so what is shown is never more than what is held: "48.95". */
+export function formatShares(micro: number): string {
+  const hundredths = Math.floor(micro / 10_000);
+  return `${Math.floor(hundredths / 100).toLocaleString("en-US")}.${String(hundredths % 100).padStart(2, "0")}`;
+}

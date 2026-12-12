@@ -1,6 +1,6 @@
-import type { ApiClient } from "./types";
+import type { ApiClient, ApiResponse } from "./types";
 
-// What the web app reads from trading so far: the caller's portfolio. contracts/trading.openapi.yaml is the truth.
+// What the web app asks trading: the caller's portfolio, quotes and buys. contracts/trading.openapi.yaml is the truth.
 
 export type MarketStatus = "funded" | "open" | "closed" | "resolved";
 
@@ -44,3 +44,51 @@ export interface PortfolioOptions {
 
 export const getPortfolio = (api: ApiClient, { limit, signal }: PortfolioOptions = {}): Promise<Portfolio> =>
   api.get<Portfolio>("/v1/trading/portfolio", { limit }, signal);
+
+export type Side = "YES" | "NO";
+
+/** One price level a buy takes shares from: microcredits per share on the 0.01 grid. */
+export interface Fill {
+  priceMicro: number;
+  sharesMicro: number;
+  costMicro: number;
+}
+
+/** What `amount` credits would buy now; the next trade moves the offers, so an order sets a price limit. */
+export interface Quote {
+  marketId: string;
+  side: Side;
+  amount: number;
+  sharesMicro: number;
+  costMicro: number;
+  /** Cost per share in microcredits, rounded up. */
+  averagePriceMicro: number;
+  worstPriceMicro: number;
+  fills: Fill[];
+  tradeSequence: number;
+  quotedAt: string;
+}
+
+export interface OrderRequest {
+  marketId: string;
+  side: Side;
+  /** Whole credits to spend. */
+  amount: number;
+  /** The order fills only if its average price is at most this (DM-18). */
+  maxAveragePriceMicro?: number;
+}
+
+export interface Order extends Omit<Quote, "quotedAt"> {
+  tradeId: string;
+  executedAt: string;
+  /** The buyer's balance after the trade. */
+  balanceMicro: number;
+  position: { marketId: string; yesMicro: number; noMicro: number };
+}
+
+export const getQuote = (api: ApiClient, marketId: string, side: Side, amount: number, signal?: AbortSignal): Promise<Quote> =>
+  api.get<Quote>("/v1/trading/quote", { marketId, side, amount }, signal);
+
+/** Traders only. 201 filled; 200 when the key and body were sent before (nothing bought again). Fill or kill. */
+export const placeOrder = (api: ApiClient, order: OrderRequest, idempotencyKey: string): Promise<ApiResponse<Order>> =>
+  api.request<Order>("/v1/trading/orders", { method: "POST", body: order, idempotencyKey });

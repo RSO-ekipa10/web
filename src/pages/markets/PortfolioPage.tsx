@@ -10,8 +10,8 @@ import { usePortfolio } from "../use-portfolio";
 const STATUS_LABELS: Record<MarketStatus, string> = { funded: "Opening", open: "Open", closed: "Closed", resolved: "Resolved" };
 const statusLabel = (status: MarketStatus | null): string => (status === null ? "Unknown yet" : STATUS_LABELS[status]);
 
-/** A market trading has not learnt yet has no question; its id stands in. */
-const questionOf = (market: { question: string | null; marketId: string }) => market.question ?? <code>{market.marketId}</code>;
+/** The market's page; a market trading has not learnt yet has no question, so its id stands in. */
+const questionOf = (market: { question: string | null; marketId: string }) => <Link to={`/markets/${market.marketId}`}>{market.question ?? <code>{market.marketId}</code>}</Link>;
 
 /**
  * What the user holds in the organization of the session (GET /v1/trading/portfolio): the balance, what may be
@@ -60,7 +60,7 @@ function Positions({ positions }: { positions: PortfolioPosition[] }) {
   if (positions.length === 0) {
     return (
       <p>
-        You hold no shares yet. <Link to="/wallet">Deposit credits</Link> and buy YES or NO in a market of your organization.
+        You hold no shares yet. <Link to="/wallet">Deposit credits</Link> and buy YES or NO in one of <Link to="/markets">your organization's markets</Link>.
       </p>
     );
   }

@@ -233,3 +233,21 @@ details summary {
 .status-suspended {
   color: var(--error-line);
 }
+
+/* YES or NO, side by side above the amount. */
+.side-choice {
+  display: flex;
+  gap: 1.5rem;
+  border: 0;
+  padding: 0;
+  margin: 0 0 1rem;
+}
+
+.side-choice legend {
+  font-weight: 600;
+  margin-bottom: 0.4rem;
+}
+
+.quote {
+  margin-top: 1rem;
+}

@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+import { formatPrice, formatShares, formatStartingPrice, maxAveragePriceFor, noStartingPrice, parseStartingPrice } from "../src/lib/units";
+
+describe("starting prices", () => {
+  it.each([
+    ["0.35", 0.35],
+    [".35", 0.35],
+    ["0.5", 0.5],
+    [" 0.01 ", 0.01],
+    ["0.99", 0.99],
+    ["0.29", 0.29],
+  ])("reads %j as %d", (text, price) => {
+    expect(parseStartingPrice(text)).toBe(price);
+  });
+
+  it.each(["", "0", "1", "0.00", "1.00", "0.999", "0,35", "35", "-0.35", "abc"])("refuses %j", (text) => {
+    expect(parseStartingPrice(text)).toBeNull();
+  });
+
+  it("prints two decimals and gives NO the rest of one credit", () => {
+    expect(formatStartingPrice(0.5)).toBe("0.50");
+    expect(formatStartingPrice(0.29)).toBe("0.29");
+    expect(noStartingPrice(0.29)).toBe(0.71);
+    expect(noStartingPrice(0.5)).toBe(0.5);
+  });
+});
+
+describe("prices and shares", () => {
+  it("prints a price with two decimals, half a cent rounding up", () => {
+    expect(formatPrice(612_870)).toBe("0.61");
+    expect(formatPrice(615_000)).toBe("0.62");
+    expect(formatPrice(10_000)).toBe("0.01");
+    expect(formatPrice(1_000_000)).toBe("1.00");
+  });
+
+  it("prints shares rounded down, so never more than is held", () => {
+    expect(formatShares(48_959_999)).toBe("48.95");
+    expect(formatShares(0)).toBe("0.00");
+    expect(formatShares(1_234_567_000_000)).toBe("1,234,567.00");
+  });
+
+  it("sets the price limit one percent above the quote, rounded up and below one credit", () => {
+    expect(maxAveragePriceFor(612_870)).toBe(618_999);
+    expect(maxAveragePriceFor(640_000)).toBe(646_400);
+    expect(maxAveragePriceFor(995_000)).toBe(999_999);
+  });
+});

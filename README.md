@@ -11,9 +11,10 @@ gateway serves it as the backend of `/` (Service `web`) and routes `/v1/...` to 
 | Shell | sign-in, menu by role, "not allowed", "page not found", login callback, API client | done |
 | Tenants | profile with every membership, join with an invite code, a new organization, switching between organizations; platform admin (tenants, suspend and reactivate), tenant admin (invites, members and roles); the banner of a suspended organization | done |
 | Payments | wallet (balance, deposit, withdraw) and the two return pages of the payment provider | done |
-| Trading | the balance in the header and on the wallet; portfolio (balance, positions, funded markets; prices later) | started |
+| Trading | the balance in the header and on the wallet; buying YES or NO on a market's page; portfolio (balance, positions, funded markets; prices later) | started |
+| Markets | market list, a tenant admin's draft form, one market with its open, close and resolve | started (no prices yet) |
 | Audit | audit log | placeholder |
-| Markets, trading, market-data | market list, one market, market overview | placeholders |
+| Market-data | market overview | placeholder |
 
 Every page that is not built yet is a placeholder (`src/pages/OwnedElsewherePage.tsx`) with its real address, menu entry
 and access rule. A page takes its place by changing the `element` of its route in `src/routes/route-table.tsx`; the
@@ -51,7 +52,7 @@ the services' contracts, and an unexpected request fails the test.
 
 ## Contracts
 
-`contracts/` holds copies of the OpenAPI files of `tenants`, `payments`, `audit` and `trading`, taken from those
+`contracts/` holds copies of the OpenAPI files of `tenants`, `payments`, `audit`, `trading` and `markets`, taken from those
 repositories. Every mocked request and answer in the tests is checked against them, so a page cannot call a route, send
 a field or read an answer the service does not have. When a service changes its contract, copy the new file here; a
 test compares each copy with the service's file when that repository sits next to this one.
@@ -138,7 +139,7 @@ tenant). The API stays the real check.
 
 ## Pages
 
-How the pages of the tenants, payments, trading and audit services work: each reads and writes through the API client,
+How the pages of the tenants, payments, trading, markets and audit services work: each reads and writes through the API client,
 shows a failure with `ProblemDisplay`, checks a form against the contract's limits before sending it, and keeps its
 buttons off while a request runs.
 
@@ -150,7 +151,9 @@ buttons off while a request runs.
 | Tenants | `/platform/tenants` | All tenants or those of one status, oldest first, 20 per page with "Load more tenants", each with its creator, member count and status; Suspend asks for a reason (1 to 500 characters) and `POST /v1/tenants/{id}/suspend`s it, Reactivate sends `POST /v1/tenants/{id}/reactivate`; the row shows the answer |
 | Invites | `/admin/invites` | Creates an invite for the own tenant (role, 1 to 100 people, 1 to 720 hours; a trader for a week by default) and shows its code once, with a copy button |
 | Wallet | `/wallet` | The balance and what may be withdrawn (read again as a withdrawal moves on); deposit and withdraw, an amount in credits (1 to 1,000,000) with its value in euros under the field; a withdrawal above the withdrawable credits is refused before it is sent |
-| Portfolio | `/portfolio` | The balance, what may be withdrawn, "Your markets" (question, YES and NO shares, status, close time; the market id while trading does not know the question) and, for a tenant admin, "Markets you funded" (funding, what came back), all from trading's portfolio; amounts in micro-units printed exactly; no prices yet |
+| Portfolio | `/portfolio` | The balance, what may be withdrawn, "Your markets" (question linked to its page, YES and NO shares, status, close time; the market id while trading does not know the question) and, for a tenant admin, "Markets you funded" (funding, what came back), all from trading's portfolio; amounts in micro-units printed exactly; no prices yet |
+| Markets | `/markets` | The organization's markets from `GET /v1/markets`, newest first, 20 per page with "Load more markets": question (linked to its page), status, close time, and for a tenant admin the funding and the drafts; a tenant admin's "Make a market" opens the draft form (question 10 to 200 characters, description up to 2,000, close time at least 5 minutes and at most 366 days ahead in the browser's own zone, starting price of YES 0.01 to 0.99, funding 100 to 100,000 credits), checked first; `POST /v1/markets` then opens the draft's page; the service's field errors show under their fields |
+| Market | `/markets/:marketId` | One market from `GET /v1/markets/{id}`: question, description, status (with the outcome once resolved), close time, starting prices of YES and NO, funding and the dates; a trader gets "Market not found" for a draft, buys shares while it is open and is sent to the portfolio once trading has ended. A tenant admin runs it, each step confirmed first: Open (only the draft's creator, whose credits fund it; a 202 "opening" is read again every 2 s, at most a minute), Close trading, Resolve as YES or NO; refusals with what to do (too few credits, with a link to the wallet; a funding trading refused; a changed state, after which the page reads the market again; a suspended organization) |
 | Deposit return | the two return paths of the configuration | Where the payment provider sends the buyer back; reads the deposit every 2 s until it succeeded or failed, and offers "Check again" after 2 minutes |
 | Members | `/admin/members` | The members of the own tenant page by page, the user marked; a role change per row, with the service's reason when it refuses; the only tenant admin's own picker is disabled with a note (asked with `role=tenant-admin&limit=2`, again after every change) |
 
@@ -179,6 +182,14 @@ succeed and at every status of a withdrawal. Trading credits a deposit from the 
 webhook, so the header may catch up only on the next page. Amounts arrive in micro-units (1 credit is 1,000,000) and
 are printed with integer arithmetic, never through a float.
 
+**Buying.** A trader picks YES or NO and whole credits (1 to 1,000,000) and asks for a quote (`GET /v1/trading/quote`:
+shares, average price, cost); the quote holds only for that side and amount. Buy sends `POST /v1/trading/orders` with
+an `Idempotency-Key` (kept while the same order is sent again after no answer, a `503` or a `429`) and
+`maxAveragePriceMicro`, the quoted average plus 1 % rounded up, so trading refuses instead of charging more when the
+offers moved; the form then shows the new quote to buy at. Too few credits, too little liquidity, a market that is no
+longer open (the page reads it again) and a suspended organization are explained. After a buy the new balance and
+position show and the header reads the balance again. Shares print rounded down to two decimals, prices to the cent.
+
 Polling is tested with fake `setTimeout` (`tests/support/clock.ts`), so no test waits for real seconds.
 
 ## Layout of `src`
@@ -189,11 +200,11 @@ Polling is tested with fake `setTimeout` (`tests/support/clock.ts`), so no test 
 | `config/` | the `/config.json` loader and its checks, the configuration context |
 | `auth/` | OIDC client settings, auth context, reading the token, access rules |
 | `routes/` | route table, router, guard |
-| `api/` | the API client, its typed errors, the context that hands it to the pages; `tenants.ts`, `payments.ts`, `trading.ts` |
+| `api/` | the API client, its typed errors, the context that hands it to the pages; `tenants.ts`, `payments.ts`, `trading.ts`, `markets.ts` |
 | `organizations/` | the user's memberships for the signed-in frame (`OrganizationsProvider`, `useOrganizations`) |
 | `components/` | the signed-in layout with the organization switcher and the balance in the header, its refresh signal and the banner of a suspended organization, the frame without a session, the status line, the problem display, form fields, the one-time code, times, the "load more" footer |
-| `pages/` | the shell's own pages, the placeholder, the profile with its membership list, join and new-organization pages, the portfolio hook; `admin/` (invites, members), `platform/` (tenants), `wallet/` (balance, deposit, withdrawal, return pages), `markets/` (portfolio) |
-| `lib/` | the tab title hook, ids, the formatting of amounts (micro-units exactly), waits and moments, whole numbers of a form field, the paged list, `usePolling`, `useIdempotencyKey`, the payment page jump |
+| `pages/` | the shell's own pages, the placeholder, the profile with its membership list, join and new-organization pages, the portfolio hook; `admin/` (invites, members), `platform/` (tenants), `wallet/` (balance, deposit, withdrawal, return pages), `markets/` (list, draft form, one market and its admin actions, portfolio) |
+| `lib/` | the tab title hook, ids, the formatting of amounts (micro-units exactly), prices (`units.ts`), waits and moments, whole numbers of a form field, the paged list, `usePolling`, `useIdempotencyKey`, the payment page jump |
 | `styles.css` | all styling, light and dark, phone width; no inline styles |
 
 Outside `src`: `nginx/` (server, headers, the start script that builds the policy), `helm/` (the chart) and
