@@ -4,6 +4,8 @@ import { useAuth } from "../auth/AuthContext";
 import { ROLE_LABELS } from "../auth/roles";
 import { ProblemDisplay } from "../components/ProblemDisplay";
 import { StatusMessage } from "../components/StatusMessage";
+import { currentOrganization, useOrganizations } from "../organizations/OrganizationsContext";
+import { MembershipList, SwitchToNew } from "./MembershipList";
 import { useMe } from "./use-me";
 import type { SyncPhase } from "./use-me";
 
@@ -43,12 +45,14 @@ function SyncNotice({ phase, onRecheck, onRefresh }: { phase: SyncPhase; onReche
   }
 }
 
-/** Who the user is, in which tenant with which role (GET /v1/me), and how far a change of either has got. */
+/** Who the user is, the organization of the session with the role in it (GET /v1/me), every membership, and how far a change has got. */
 export function ProfilePage() {
   const { user } = useAuth();
   const location = useLocation();
   const { me, error, loading, phase, recheck, refreshNow } = useMe();
-  const joined = (location.state as { joined?: { role?: string; created?: string } } | null)?.joined;
+  const { organizations } = useOrganizations();
+  const current = currentOrganization(organizations, user?.tenantId);
+  const joined = (location.state as { joined?: { role?: string; tenantId?: string; created?: string } } | null)?.joined;
 
   return (
     <section aria-busy={loading}>
@@ -58,6 +62,7 @@ export function ProfilePage() {
           {joined.created ? `You created ${joined.created} and are its tenant admin.` : `You joined the organization${joined.role ? ` as ${joined.role}` : ""}.`}
         </p>
       ) : null}
+      {joined?.tenantId ? <SwitchToNew tenantId={joined.tenantId} current={current} /> : null}
       {error ? (
         <>
           <ProblemDisplay error={error} heading="Your profile could not be loaded" />
@@ -81,10 +86,16 @@ export function ProfilePage() {
           <dd>
             <code>{me.userId}</code>
           </dd>
-          <dt>Tenant</dt>
+          <dt>Organization</dt>
           <dd>
-            {me.tenantId ? (
+            {current ? (
+              <>
+                {current.name} <span className="hint">{current.slug}</span> <code className="hint">{current.tenantId}</code>
+              </>
+            ) : me.tenantId ? (
               <code>{me.tenantId}</code>
+            ) : organizations.length > 0 ? (
+              "None in this session. Switch to one of your organizations below."
             ) : (
               <>
                 None yet. With an invite code you can <Link to="/join">join an organization</Link>, or{" "}
@@ -92,7 +103,7 @@ export function ProfilePage() {
               </>
             )}
           </dd>
-          <dt>Role in the tenant</dt>
+          <dt>Role in the organization</dt>
           <dd>{me.role ? MEMBER_ROLE_LABELS[me.role] : "None"}</dd>
           {user?.roles.includes("platform-admin") ? (
             <>
@@ -103,6 +114,7 @@ export function ProfilePage() {
         </dl>
       ) : null}
       {me ? <SyncNotice phase={phase} onRecheck={recheck} onRefresh={refreshNow} /> : null}
+      <MembershipList current={current} />
     </section>
   );
 }

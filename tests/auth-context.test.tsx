@@ -25,6 +25,7 @@ function Panel() {
       <button onClick={() => void auth.login("/wallet")}>log in to the wallet</button>
       <button onClick={() => void auth.login("https://elsewhere.test")}>log in elsewhere</button>
       <button onClick={() => void auth.login()}>log in</button>
+      <button onClick={() => void auth.login("/portfolio", { organization: "globex-id" })}>log in to Globex</button>
       <button onClick={() => void auth.logout()}>log out</button>
       <button onClick={() => void auth.getAccessToken().then(show)}>token</button>
       <button onClick={() => void auth.refreshSession().then(show)}>refresh</button>
@@ -171,6 +172,17 @@ describe("login and logout", () => {
     expect(oidc.signinRedirect).toHaveBeenLastCalledWith({ state: { returnTo: "/" } });
     await press("log in");
     expect(oidc.signinRedirect).toHaveBeenLastCalledWith({ state: { returnTo: "/" } });
+  });
+
+  it("asks for one organization's scope when the login is for that organization", async () => {
+    const oidc = createFakeOidc(oidcUser());
+    mount(oidc);
+    await settled("authenticated");
+    await press("log in to Globex");
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith({
+      state: { returnTo: "/portfolio" },
+      scope: "openid profile email chance-organization:globex-id",
+    });
   });
 
   it("ends the session at the identity provider", async () => {

@@ -34,8 +34,9 @@ describe("profile", () => {
     renderApp({ user: traderOidc(), path: "/profile" });
 
     expect(await screen.findByText(USER_ID)).toBeInTheDocument();
-    expect(definition("Tenant")).toBe(TENANT_ID);
-    expect(definition("Role in the tenant")).toBe("Trader");
+    // Without the membership list the id is all there is to show.
+    expect(definition("Organization")).toBe(TENANT_ID);
+    expect(definition("Role in the organization")).toBe("Trader");
     expect(screen.queryByText("Platform role")).not.toBeInTheDocument();
   });
 
@@ -43,7 +44,7 @@ describe("profile", () => {
     meAnswers(me({ tenantId: null, role: null, tokenTenantId: null }));
     renderApp({ user: newcomerOidc(), path: "/profile" });
     expect(await screen.findByRole("link", { name: "join an organization" })).toHaveAttribute("href", "/join");
-    expect(definition("Role in the tenant")).toBe("None");
+    expect(definition("Role in the organization")).toBe("None");
   });
 
   it("names the platform role of a platform admin", async () => {

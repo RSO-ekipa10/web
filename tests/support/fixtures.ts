@@ -1,5 +1,5 @@
 import type { Deposit, Withdrawal } from "../../src/api/payments";
-import type { Me, Member, Tenant, TenantListItem } from "../../src/api/tenants";
+import type { Me, Member, MyOrganization, Tenant, TenantListItem } from "../../src/api/tenants";
 import type { Portfolio } from "../../src/api/trading";
 import { contractHandler, reply } from "./contract";
 import { oidcUser } from "./fake-oidc";
@@ -88,6 +88,22 @@ export const portfolio = (overrides: Partial<Portfolio> = {}): Portfolio => ({
   fundedMarkets: null,
   ...overrides,
 });
+
+/** One membership of GET /v1/me/organizations: the session's organization unless a test says otherwise. */
+export const organization = (overrides: Partial<MyOrganization> = {}): MyOrganization => ({
+  alias: TENANT_ID,
+  tenantId: TENANT_ID,
+  name: "Acme Traders",
+  slug: "acme-traders",
+  role: "trader",
+  joinedAt: CREATED_AT,
+  status: "active",
+  ...overrides,
+});
+
+/** A second membership, in Globex, as tenant admin. */
+export const otherOrganization = (overrides: Partial<MyOrganization> = {}): MyOrganization =>
+  organization({ alias: OTHER_TENANT_ID, tenantId: OTHER_TENANT_ID, name: "Globex", slug: "globex", role: "tenant-admin", ...overrides });
 
 /** Calm answers to what the pages read on their own, for tests about something else. */
 export const quietHandlers = () => [

@@ -228,3 +228,8 @@ details summary {
     margin-bottom: 0.5rem;
   }
 }
+
+/* A membership in a suspended organization can be read, not traded in. */
+.status-suspended {
+  color: var(--error-line);
+}

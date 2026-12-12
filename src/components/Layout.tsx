@@ -4,9 +4,11 @@ import { evaluateAccess } from "../auth/access";
 import { useAuth } from "../auth/AuthContext";
 import { ROLE_LABELS } from "../auth/roles";
 import type { AuthUser } from "../auth/types";
+import { OrganizationsProvider } from "../organizations/OrganizationsContext";
 import type { AppRoute } from "../routes/route-table";
 import { BalanceBadge } from "./BalanceBadge";
 import { BalanceProvider } from "./BalanceContext";
+import { OrganizationSwitcher } from "./OrganizationSwitcher";
 import { SuspendedBanner } from "./SuspendedBanner";
 
 export interface NavItem {
@@ -34,6 +36,7 @@ function Account({ user }: { user: AuthUser }) {
   const { logout } = useAuth();
   return (
     <div className="account">
+      <OrganizationSwitcher />
       <span className="account-name">{user.name}</span>
       <span className="account-role">{roleLine(user)}</span>
       {holdsCredits(user) ? <BalanceBadge /> : null}
@@ -59,34 +62,36 @@ export function Layout({ user, routes }: { user: AuthUser; routes: readonly AppR
   }, [pathname]);
 
   return (
-    <BalanceProvider>
-      <a className="skip-link" href="#main">
-        Skip to the content
-      </a>
-      <header className="topbar">
-        <Link className="brand" to="/">
-          Chance
-        </Link>
-        <button type="button" className="nav-toggle" aria-controls="main-nav" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
-          Menu
-        </button>
-        <nav id="main-nav" aria-label="Main" className={menuOpen ? "nav nav-open" : "nav"}>
-          <ul>
-            {navigationFor(user, routes).map(({ path, label }) => (
-              <li key={path}>
-                <NavLink to={path} onClick={() => setMenuOpen(false)}>
-                  {label}
-                </NavLink>
-              </li>
-            ))}
-          </ul>
-        </nav>
-        <Account user={user} />
-      </header>
-      <main id="main" ref={main} tabIndex={-1} className="content">
-        {user.tenantId ? <SuspendedBanner key={user.tenantId} tenantId={user.tenantId} /> : null}
-        <Outlet />
-      </main>
-    </BalanceProvider>
+    <OrganizationsProvider>
+      <BalanceProvider>
+        <a className="skip-link" href="#main">
+          Skip to the content
+        </a>
+        <header className="topbar">
+          <Link className="brand" to="/">
+            Chance
+          </Link>
+          <button type="button" className="nav-toggle" aria-controls="main-nav" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
+            Menu
+          </button>
+          <nav id="main-nav" aria-label="Main" className={menuOpen ? "nav nav-open" : "nav"}>
+            <ul>
+              {navigationFor(user, routes).map(({ path, label }) => (
+                <li key={path}>
+                  <NavLink to={path} onClick={() => setMenuOpen(false)}>
+                    {label}
+                  </NavLink>
+                </li>
+              ))}
+            </ul>
+          </nav>
+          <Account user={user} />
+        </header>
+        <main id="main" ref={main} tabIndex={-1} className="content">
+          {user.tenantId ? <SuspendedBanner key={user.tenantId} tenantId={user.tenantId} /> : null}
+          <Outlet />
+        </main>
+      </BalanceProvider>
+    </OrganizationsProvider>
   );
 }
