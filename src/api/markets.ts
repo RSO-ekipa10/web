@@ -58,3 +58,21 @@ export const listMarkets = (api: ApiClient, cursor: string | null = null, signal
   api.get<Page<Market>>("/v1/markets", { limit: 20, ...cursorQuery(cursor) }, signal);
 
 export const createMarket = (api: ApiClient, body: CreateMarketRequest): Promise<Market> => api.post<Market>("/v1/markets", body);
+
+const segment = encodeURIComponent;
+
+/** A trader gets 404 for a draft or an opening market. */
+export const getMarket = (api: ApiClient, id: string, signal?: AbortSignal): Promise<Market> => api.get<Market>(`/v1/markets/${segment(id)}`, undefined, signal);
+
+/**
+ * Only the tenant admin who made the draft; trading takes the funding from that admin's credits. 200 when funded (open),
+ * 202 while the outcome of the funding call is not known yet (opening, settled by markets in the background).
+ */
+export const openMarket = (api: ApiClient, id: string): Promise<Market> => api.post<Market>(`/v1/markets/${segment(id)}/open`);
+
+/** Any tenant admin of the organization, while the market is open. */
+export const closeMarket = (api: ApiClient, id: string): Promise<Market> => api.post<Market>(`/v1/markets/${segment(id)}/close`);
+
+/** Any tenant admin of the organization, while the market is closed. */
+export const resolveMarket = (api: ApiClient, id: string, outcome: Outcome): Promise<Market> =>
+  api.post<Market>(`/v1/markets/${segment(id)}/resolve`, { outcome });

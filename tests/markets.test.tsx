@@ -125,6 +125,7 @@ describe("making a market", () => {
         bodies.push(body as CreateMarketRequest);
         return reply(201, market({ status: "draft", version: 1, openedAt: null }), { headers: { Location: `/v1/markets/${MARKET_ID}` } });
       }),
+      contractHandler("getMarket", () => reply(200, market({ status: "draft", version: 1, openedAt: null }))),
     );
     await openForm();
     const closes = localFieldValue(new Date(Date.now() + 30 * 24 * 3_600_000));
@@ -136,7 +137,8 @@ describe("making a market", () => {
     setValue("Funding in credits", "1500");
     await typing().click(screen.getByRole("button", { name: "Make the draft" }));
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Market" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: market().question })).toBeInTheDocument();
+    expect(screen.getByText("The market is a draft. Open it to fund it from your balance and let the members trade.")).toBeInTheDocument();
     expect(bodies).toEqual([
       {
         question: "Will the ECB cut its interest rates by 31 March 2027?",
