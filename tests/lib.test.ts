@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { isFinalDeposit, isFinalWithdrawal, PENDING_DEPOSIT_KEY, recallDeposit, rememberDeposit } from "../src/api/payments";
-import { formatAmount, formatCredits, formatDateTime, formatEuro } from "../src/lib/format";
+import { formatAmount, formatCredits, formatDateTime, formatEuro, initialsOf } from "../src/lib/format";
 import { isSafeCheckoutUrl } from "../src/lib/navigation";
 import { parseWholeNumber } from "../src/lib/numbers";
 import { depositFailureText } from "../src/pages/wallet/wording";
@@ -43,6 +43,14 @@ describe("amounts and moments", () => {
   it("show a moment, and leave one that cannot be read as it is", () => {
     expect(formatDateTime("2026-11-11T10:00:00Z")).toMatch(/2026/);
     expect(formatDateTime("not a date")).toBe("not a date");
+  });
+
+  it("make initials for an avatar", () => {
+    expect(initialsOf("Ana Novak")).toBe("AN");
+    expect(initialsOf("  ana  maria novak ")).toBe("AN");
+    expect(initialsOf("Platform")).toBe("P");
+    expect(initialsOf("Željko")).toBe("Ž");
+    expect(initialsOf("")).toBe("?");
   });
 });
 

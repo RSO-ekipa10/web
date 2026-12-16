@@ -14,8 +14,11 @@ import { renderApp, TEST_CONFIG } from "./support/render";
 // The pages these tests open read the API on their own; these answers keep them quiet.
 beforeEach(() => server.use(...quietHandlers()));
 
-const TRADER_MENU = ["Profile", "Join an organization", "New organization", "Markets", "Portfolio", "Market data", "Wallet"];
-const ADMIN_MENU = [...TRADER_MENU, "Members", "Invites", "Audit log"];
+// Section by section: trading, running the organization, the platform, then the user's own account.
+const ACCOUNT_MENU = ["Profile", "Join an organization", "New organization"];
+const TRADING_MENU = ["Markets", "Portfolio", "Market data", "Wallet"];
+const TRADER_MENU = [...TRADING_MENU, ...ACCOUNT_MENU];
+const ADMIN_MENU = [...TRADING_MENU, "Members", "Invites", "Audit log", ...ACCOUNT_MENU];
 
 async function menu(): Promise<string[]> {
   const nav = await screen.findByRole("navigation", { name: "Main" });
@@ -78,12 +81,26 @@ describe("the menu and the start page by role", () => {
   it.each([
     ["a trader", traderOidc, TRADER_MENU, "Markets"],
     ["a tenant admin", tenantAdminOidc, ADMIN_MENU, "Markets"],
-    ["a platform admin", platformAdminOidc, ["Profile", "Tenants"], "Tenants"],
-    ["a user without a tenant", newcomerOidc, ["Profile", "Join an organization", "New organization"], "Join an organization"],
+    ["a platform admin", platformAdminOidc, ["Tenants", "Profile"], "Tenants"],
+    ["a user without a tenant", newcomerOidc, ACCOUNT_MENU, "Join an organization"],
   ])("%s", async (_who, session, entries, start) => {
     renderApp({ user: session() });
     expect(await menu()).toEqual(entries);
     expect(await heading(start)).toBeInTheDocument();
+  });
+
+  it("groups the menu by what the entries are for", async () => {
+    renderApp({ user: tenantAdminOidc() });
+    await menu();
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    const group = (name: string) =>
+      within(within(nav).getByRole("list", { name }))
+        .getAllByRole("link")
+        .map((link) => link.textContent);
+    expect(group("Trading")).toEqual(TRADING_MENU);
+    expect(group("Organization")).toEqual(["Members", "Invites", "Audit log"]);
+    expect(group("Account")).toEqual(ACCOUNT_MENU);
+    expect(within(nav).queryByRole("list", { name: "Platform" })).not.toBeInTheDocument();
   });
 
   it("shows the user's name and roles and signs out", async () => {
@@ -124,7 +141,8 @@ describe("moving around", () => {
 
   it("folds the menu behind a button on narrow screens", async () => {
     renderApp({ user: traderOidc() });
-    await menu();
+    // Any navigation closes the menu, the move to the start page as well.
+    expect(await heading("Markets")).toBeInTheDocument();
     const user = userEvent.setup();
     const toggle = screen.getByRole("button", { name: "Menu" });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -136,6 +154,37 @@ describe("moving around", () => {
     await user.click(toggle);
     await user.click(screen.getByRole("link", { name: "Portfolio" }));
     expect(toggle).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("closes the menu on any navigation, also from the name of the app or the balance", async () => {
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await menu();
+    const user = userEvent.setup();
+    const toggle = screen.getByRole("button", { name: "Menu" });
+
+    await user.click(toggle);
+    await user.click(await screen.findByRole("link", { name: /^Balance:/ }));
+    expect(await heading("Portfolio")).toBeInTheDocument();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(toggle);
+    await user.click(screen.getByRole("link", { name: "Chance" }));
+    expect(await heading("Markets")).toBeInTheDocument();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("closes the menu on Escape and puts the focus back on its button", async () => {
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await menu();
+    const user = userEvent.setup();
+    const toggle = screen.getByRole("button", { name: "Menu" });
+    await user.click(toggle);
+    act(() => screen.getByRole("link", { name: "Wallet" }).focus());
+
+    await user.keyboard("{Escape}");
+
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveFocus();
   });
 
   it("has a skip link to the page", async () => {
@@ -180,7 +229,7 @@ describe("the guard", () => {
   it("opens a page the role allows", async () => {
     renderApp({ user: tenantAdminOidc(), path: "/audit" });
     expect(await heading("Audit log")).toBeInTheDocument();
-    expect(screen.getByText("Placeholder.")).toBeInTheDocument();
+    expect(screen.getByText("Coming soon.").closest("p")).toHaveTextContent("Coming soon. A record of who changed what in the organization will be here.");
     await titled("Audit log");
   });
 

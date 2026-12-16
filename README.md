@@ -137,6 +137,10 @@ tenant). The API stays the real check.
 
 `/` leads to the first page that fits: the tenants for a platform admin, `/join` before joining, `/markets` otherwise.
 
+The menu shows a user's entries in groups, in this order: Trading (markets, portfolio, market data, wallet), Organization
+(members, invites, audit log), Platform (tenants) and Account (profile, join, new organization). On a wide screen it is
+a sidebar; on a narrow one it folds behind a button, and closes on any move to another page or on Escape.
+
 ## Pages
 
 How the pages of the tenants, payments, trading, markets and audit services work: each reads and writes through the API client,
@@ -202,10 +206,10 @@ Polling is tested with fake `setTimeout` (`tests/support/clock.ts`), so no test 
 | `routes/` | route table, router, guard |
 | `api/` | the API client, its typed errors, the context that hands it to the pages; `tenants.ts`, `payments.ts`, `trading.ts`, `markets.ts` |
 | `organizations/` | the user's memberships for the signed-in frame (`OrganizationsProvider`, `useOrganizations`) |
-| `components/` | the signed-in layout with the organization switcher and the balance in the header, its refresh signal and the banner of a suspended organization, the frame without a session, the status line, the problem display, form fields, the one-time code, times, the "load more" footer |
-| `pages/` | the shell's own pages, the placeholder, the profile with its membership list, join and new-organization pages, the portfolio hook; `admin/` (invites, members), `platform/` (tenants), `wallet/` (balance, deposit, withdrawal, return pages), `markets/` (list, draft form, one market and its admin actions, portfolio) |
-| `lib/` | the tab title hook, ids, the formatting of amounts (micro-units exactly), prices (`units.ts`), waits and moments, whole numbers of a form field, the paged list, `usePolling`, `useIdempotencyKey`, the payment page jump |
-| `styles.css` | all styling, light and dark, phone width; no inline styles |
+| `components/` | the signed-in layout (a sidebar on wide screens, a top bar with a menu button on phones) with the organization switcher, the balance and the menu grouped by section, its refresh signal and the banner of a suspended organization, the frame without a session, the icons and the logo, the status line, the problem display, form fields, the one-time code, times, the "load more" footer |
+| `pages/` | the shell's own pages, the sign-in page, the placeholder, the profile with its membership list, join and new-organization pages, the portfolio hook; `admin/` (invites, members), `platform/` (tenants), `wallet/` (balance, deposit, withdrawal, return pages), `markets/` (list, draft form, one market and its admin actions, portfolio) |
+| `lib/` | the tab title hook, ids, the formatting of amounts (micro-units exactly), prices (`units.ts`), waits and moments, initials, whole numbers of a form field, the paged list, `usePolling`, `useIdempotencyKey`, the payment page jump |
+| `styles.css`, `pages.css` | all styling, light and dark, from phone width up: the colours, the frame and the shared parts, then the pages; no inline styles |
 
 Outside `src`: `nginx/` (server, headers, the start script that builds the policy), `helm/` (the chart) and
 `compose.yaml` (the image on its own).

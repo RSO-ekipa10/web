@@ -46,3 +46,10 @@ export function formatMicroCredits(micro: number): string {
   const wholeCredits = (micro - (micro % MICRO)) / MICRO;
   return `${formatMicro(micro)} ${micro === MICRO ? "credit" : "credits"} (${formatEuro(wholeCredits)})`;
 }
+
+/** "Ana Novak" as "AN", for an avatar; one letter for one word. */
+export function initialsOf(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const letters = words.length > 1 ? [words[0], words[words.length - 1]] : words;
+  return letters.map((word) => Array.from(word ?? "")[0]?.toUpperCase() ?? "").join("") || "?";
+}

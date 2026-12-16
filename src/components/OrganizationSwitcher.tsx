@@ -2,6 +2,7 @@ import { useLocation } from "react-router";
 import { MEMBER_ROLE_LABELS } from "../api/tenants";
 import type { MyOrganization } from "../api/tenants";
 import { useAuth } from "../auth/AuthContext";
+import { initialsOf } from "../lib/format";
 import { currentOrganization, useOrganizations } from "../organizations/OrganizationsContext";
 
 /** "Acme · Tenant admin": the role belongs to the membership, so it can differ from one organization to the next. */
@@ -20,9 +21,22 @@ export function OrganizationSwitcher() {
   const current = currentOrganization(organizations, user?.tenantId);
 
   if (organizations.length === 0) return null;
-  if (organizations.length === 1 && current) return <span className="organization-name">{current.name}</span>;
+  const mark = (
+    <span className="organization-mark" aria-hidden="true">
+      {initialsOf(current?.name ?? "?")}
+    </span>
+  );
+  if (organizations.length === 1 && current) {
+    return (
+      <div className="organization">
+        {mark}
+        <span className="organization-name">{current.name}</span>
+      </div>
+    );
+  }
   return (
-    <div className="organization-switcher">
+    <div className="organization organization-switcher">
+      {mark}
       <label htmlFor="organization-switcher" className="sr-only">
         Organization
       </label>

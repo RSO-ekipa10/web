@@ -8,15 +8,15 @@ export function SignInPage() {
   const { login, notice } = useAuth();
   const { pathname, search } = useLocation();
   return (
-    <section className="card">
-      <h1>Chance</h1>
-      <p>Trade credits on how questions will turn out. Sign in for your tenant's markets, your wallet and your portfolio.</p>
+    <section className="card sign-in">
+      <h1>Sign in to Chance</h1>
+      <p>Trade credits on how questions will turn out. Sign in for your tenant&apos;s markets, your wallet and your portfolio.</p>
       {notice && (
         <p role="status" className="notice">
           {notice}
         </p>
       )}
-      <button type="button" className="button" onClick={() => void login(pathname + search)}>
+      <button type="button" className="button button-block" onClick={() => void login(pathname + search)}>
         Sign in
       </button>
     </section>
