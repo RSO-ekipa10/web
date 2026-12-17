@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Market } from "../src/api/markets";
 import { BALANCE_RECHECK_PAUSES_MS } from "../src/components/BalanceContext";
-import { OPENING_POLL_MS } from "../src/pages/markets/MarketPage";
+import { OPENING_FAST_READS, OPENING_POLL_MS, OPENING_SLOW_POLL_MS } from "../src/pages/markets/MarketPage";
 import { useFakeClock } from "./support/clock";
 import { contractHandler, problem, reply, unavailable } from "./support/contract";
 import { market, MARKET_ID, organization, portfolio, quietHandlers, tenantAdminOidc, traderOidc } from "./support/fixtures";
@@ -210,6 +210,35 @@ describe("running a market", () => {
     await act(() => vi.advanceTimersByTimeAsync(OPENING_POLL_MS));
     expect(await screen.findByRole("button", { name: "Close trading" })).toBeInTheDocument();
     expect(reads()).toBe(3);
+  });
+
+  it("keeps checking an opening that takes long, more slowly after the first minute, also after a failed read", async () => {
+    useFakeClock();
+    let failNext = false;
+    const reads = marketReads(() => {
+      if (!failNext) return reply(200, market({ status: "opening" }));
+      failNext = false;
+      return unavailable("database_unavailable");
+    });
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    expect(await screen.findByText(/This page checks again by itself/)).toBeInTheDocument();
+
+    for (let read = 1; read <= OPENING_FAST_READS; read += 1) {
+      await act(() => vi.advanceTimersByTimeAsync(OPENING_POLL_MS));
+      await vi.waitFor(() => expect(reads()).toBe(read + 1));
+    }
+    // From now on a read every OPENING_SLOW_POLL_MS: none after the short pause, one after the long one.
+    await act(() => vi.advanceTimersByTimeAsync(OPENING_POLL_MS));
+    expect(reads()).toBe(OPENING_FAST_READS + 1);
+    failNext = true;
+    await act(() => vi.advanceTimersByTimeAsync(OPENING_SLOW_POLL_MS));
+    expect(await screen.findByText("Could not read the market again")).toBeInTheDocument();
+    expect(reads()).toBe(OPENING_FAST_READS + 2);
+
+    await act(() => vi.advanceTimersByTimeAsync(OPENING_SLOW_POLL_MS));
+    await vi.waitFor(() => expect(reads()).toBe(OPENING_FAST_READS + 3));
+    expect(screen.queryByText("Could not read the market again")).not.toBeInTheDocument();
+    expect(screen.getByText(/This page checks again by itself/)).toBeInTheDocument();
   });
 
   it("explains a draft its creator cannot fund, and shows it as a draft again", async () => {

@@ -20,9 +20,13 @@ import { BuyForm } from "./BuyForm";
 import { marketStatusClass, OddsBar } from "./MarketVisuals";
 import { marketStatusText, tradingEnded } from "./wording";
 
-/** While trading funds a market (202, "opening") the page reads it again this often, at most this many times (a minute). */
+/**
+ * While trading funds a market (202, "opening") the page reads it again this often for the first minute, then every
+ * 15 seconds until the funding is decided: the page tells the admin that it checks by itself.
+ */
 export const OPENING_POLL_MS = 2000;
-export const OPENING_POLL_MAX = 30;
+export const OPENING_FAST_READS = 30;
+export const OPENING_SLOW_POLL_MS = 15_000;
 
 /** Why a trader cannot buy any more; winnings go into the balance, which the portfolio shows. */
 function traderNotice(market: Market, ended: boolean): ReactNode {
@@ -91,18 +95,19 @@ export function MarketPage() {
     lastStatus.current = status;
   }, [status, refresh]);
 
+  // Keyed on the error as well: a failed read changes nothing else, and the next read must still come.
   useEffect(() => {
     if (status !== "opening") {
       openingReads.current = 0;
       return;
     }
-    if (openingReads.current >= OPENING_POLL_MAX) return;
+    const pause = openingReads.current < OPENING_FAST_READS ? OPENING_POLL_MS : OPENING_SLOW_POLL_MS;
     const timer = setTimeout(() => {
       openingReads.current += 1;
       reload();
-    }, OPENING_POLL_MS);
+    }, pause);
     return () => clearTimeout(timer);
-  }, [status, loaded.market, reload]);
+  }, [status, loaded.market, loaded.error, reload]);
 
   const { market, error, loading } = loaded;
   const isAdmin = user?.roles.includes("tenant-admin") ?? false;
