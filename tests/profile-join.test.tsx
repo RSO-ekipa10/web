@@ -47,10 +47,13 @@ describe("profile", () => {
     expect(definition("Role in the organization")).toBe("None");
   });
 
-  it("names the platform role of a platform admin", async () => {
+  it("names the platform role of a platform admin, and offers no join or new organization, which are closed to it", async () => {
     meAnswers(me({ tenantId: null, role: null, tokenTenantId: null }));
     renderApp({ user: platformAdminOidc(), path: "/profile" });
     expect(await screen.findByText("Platform role")).toBeInTheDocument();
+    expect(definition("Organization")).toBe("None. Platform admins run the platform and are not members of organizations.");
+    expect(screen.queryByRole("link", { name: "join an organization" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "create your own" })).not.toBeInTheDocument();
   });
 
   it("waits while the identity provider catches up, then renews the session once and reads again", async () => {
@@ -161,6 +164,9 @@ describe("join", () => {
     expect(await screen.findByText("You could not join")).toBeInTheDocument();
     expect(screen.getByText(new RegExp(advice))).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Join" })).toBeEnabled();
+    // The service's detail says it; the reason phrase of the status adds nothing.
+    expect(screen.getByRole("alert")).toHaveTextContent("The invite cannot be used");
+    expect(screen.getByRole("alert")).not.toHaveTextContent(status === 404 ? "Not Found" : "Gone");
   });
 
   it("says that the invites of a suspended organization work again once it is reactivated", async () => {
@@ -176,6 +182,7 @@ describe("join", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("You could not join");
     expect(alert).toHaveTextContent("The organization is suspended by the platform operator");
+    expect(alert).not.toHaveTextContent("Forbidden");
     expect(screen.getByText("Invites to a suspended organization work again once the platform operator reactivates it.")).toBeInTheDocument();
   });
 

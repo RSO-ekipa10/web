@@ -126,6 +126,9 @@ export function ProfilePage() {
                 <code>{me.tenantId}</code>
               ) : organizations.length > 0 ? (
                 "None in this session. Switch to one of your organizations below."
+              ) : user?.roles.includes("platform-admin") ? (
+                // Joining and creating are closed to this role.
+                "None. Platform admins run the platform and are not members of organizations."
               ) : (
                 <>
                   None yet. With an invite code you can <Link to="/join">join an organization</Link>, or{" "}

@@ -81,7 +81,7 @@ export function JoinPage() {
         </button>
       </form>
       {busy ? <StatusMessage>Joining...</StatusMessage> : null}
-      {failure ? <ProblemDisplay error={failure} heading="You could not join" /> : null}
+      {failure ? <ProblemDisplay error={failure} heading="You could not join" showTitle={false} /> : null}
       {advice ? <p>{advice}</p> : null}
     </section>
   );

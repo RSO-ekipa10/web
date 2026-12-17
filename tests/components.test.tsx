@@ -34,6 +34,17 @@ describe("ProblemDisplay", () => {
     expect(screen.getAllByText("The request was not accepted")).toHaveLength(1);
   });
 
+  it("can leave the title out under a heading, but only when a detail says what happened", () => {
+    const gone = problem({ status: 410, title: "Gone", detail: "The invite is used up." });
+    const { unmount } = render(<ProblemDisplay error={gone} heading="You could not join" showTitle={false} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("You could not joinThe invite is used up.");
+    expect(screen.queryByText("Gone")).not.toBeInTheDocument();
+    unmount();
+
+    render(<ProblemDisplay error={problem({ status: 410, title: "Gone", detail: null })} heading="You could not join" showTitle={false} />);
+    expect(screen.getByText("Gone")).toBeInTheDocument();
+  });
+
   it("shows a general message, or the heading, for an error that is no API problem", () => {
     const { unmount } = render(<ProblemDisplay error={new Error("TypeError: x is undefined")} />);
     expect(screen.getByRole("alert")).toHaveTextContent("Something went wrong");
