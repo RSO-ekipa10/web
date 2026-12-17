@@ -12,6 +12,7 @@ import { StatusMessage } from "../../components/StatusMessage";
 import { formatCredits, formatMicro, formatMicroCredits } from "../../lib/format";
 import { formatPrice, formatPriceLimit, formatShares, maxAveragePriceFor } from "../../lib/units";
 import { outcomeOpen, useIdempotencyKey } from "../../lib/use-idempotency-key";
+import { useCurrentSuspended } from "../../organizations/OrganizationsContext";
 import { AMOUNT_RULE, AmountField, parseAmount } from "../wallet/AmountField";
 
 const SIDES: readonly Side[] = ["YES", "NO"];
@@ -77,6 +78,8 @@ export function BuyForm({ marketId, onMarketChanged }: BuyFormProps) {
   // The side is kept for the amount the offers can take, which holds for that side only.
   const [failure, setFailure] = useState<{ step: "quote" | "buy"; error: unknown; side: Side } | null>(null);
   const [order, setOrder] = useState<Order | null>(null);
+  // Trading still quotes for a suspended organization, but refuses its orders.
+  const suspended = useCurrentSuspended();
 
   const amount = parseAmount(amountText);
   const changeAmount = (value: string) => {
@@ -157,6 +160,7 @@ export function BuyForm({ marketId, onMarketChanged }: BuyFormProps) {
   return (
     <section className="card ticket" aria-labelledby="buy-heading" aria-busy={busy !== null}>
       <h2 id="buy-heading">Buy shares</h2>
+      {suspended ? <p className="hint">No buying while the organization is suspended. Quotes still work.</p> : null}
       <form noValidate onSubmit={(event) => void askQuote(event)}>
         <fieldset className="side-choice">
           <legend>Side</legend>
@@ -193,7 +197,12 @@ export function BuyForm({ marketId, onMarketChanged }: BuyFormProps) {
             </Stat>
           </dl>
           <p className="hint">The buy goes through only at an average price of at most {formatPriceLimit(maxAveragePriceFor(shownQuote.averagePriceMicro))}.</p>
-          <button type="button" className={`button button-block button-${shownQuote.side.toLowerCase()}`} disabled={busy !== null} onClick={() => void buy(shownQuote)}>
+          <button
+            type="button"
+            className={`button button-block button-${shownQuote.side.toLowerCase()}`}
+            disabled={busy !== null || suspended}
+            onClick={() => void buy(shownQuote)}
+          >
             Buy {shownQuote.side} for {formatCredits(shownQuote.amount)}
           </button>
         </div>

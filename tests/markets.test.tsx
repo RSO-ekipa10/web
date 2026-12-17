@@ -205,6 +205,16 @@ describe("making a market", () => {
     await typing().click(screen.getByRole("button", { name: "Make the draft" }));
     expect(await screen.findByText(/Your organization is suspended/)).toBeInTheDocument();
   });
+
+  it("makes no market while the organization is suspended, and says why", async () => {
+    server.use(
+      contractHandler("listMyOrganizations", () => reply(200, { items: [organization({ role: "tenant-admin", status: "suspended" })], nextCursor: null, identityPending: false })),
+    );
+    renderApp({ user: tenantAdminOidc(), path: "/markets" });
+
+    expect(await screen.findByText("No new markets while the organization is suspended.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Make a market" })).toBeDisabled();
+  });
 });
 
 describe("the form's time and price helpers", () => {

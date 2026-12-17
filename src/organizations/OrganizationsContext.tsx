@@ -39,6 +39,16 @@ export function currentOrganization(organizations: readonly MyOrganization[], te
   return organizations.find((organization) => organization.alias === tenantId || organization.tenantId === tenantId) ?? null;
 }
 
+/**
+ * The session's organization is suspended: its services refuse every change but a withdrawal, so the pages disable the
+ * rest. False while the list is unread or cannot be read; the services refuse anyway (403 tenant_suspended).
+ */
+export function useCurrentSuspended(): boolean {
+  const { user } = useAuth();
+  const { organizations } = useOrganizations();
+  return currentOrganization(organizations, user?.tenantId)?.status === "suspended";
+}
+
 // A page holds 100; ten pages are far more organizations than a person joins, and a runaway cursor stops here.
 const MAX_PAGES = 10;
 

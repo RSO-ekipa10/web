@@ -8,6 +8,7 @@ import { useBalanceSignal } from "../../components/BalanceContext";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
 import { formatCredits } from "../../lib/format";
+import { useCurrentSuspended } from "../../organizations/OrganizationsContext";
 import { tradingEnded } from "./wording";
 
 type Action = { kind: "open" } | { kind: "close" } | { kind: "resolve"; outcome: Outcome };
@@ -69,6 +70,8 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
   const [asking, setAsking] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{ action: Action; error: unknown } | null>(null);
+  // markets refuses every change of a suspended organization's markets.
+  const suspended = useCurrentSuspended();
 
   async function run(action: Action) {
     setBusy(true);
@@ -100,7 +103,7 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
   if (market.status === "draft") {
     buttons =
       market.createdBy === userId ? (
-        <button type="button" className="button" onClick={() => ask({ kind: "open" })}>
+        <button type="button" className="button" disabled={suspended} onClick={() => ask({ kind: "open" })}>
           Open the market
         </button>
       ) : (
@@ -110,17 +113,17 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
     buttons = <StatusMessage>Trading is taking the funding from the creator's balance. This page checks again by itself.</StatusMessage>;
   } else if (market.status === "open") {
     buttons = (
-      <button type="button" className="button" onClick={() => ask({ kind: "close" })}>
+      <button type="button" className="button" disabled={suspended} onClick={() => ask({ kind: "close" })}>
         Close trading
       </button>
     );
   } else if (market.status === "closed") {
     buttons = (
       <>
-        <button type="button" className="button button-yes" onClick={() => ask({ kind: "resolve", outcome: "YES" })}>
+        <button type="button" className="button button-yes" disabled={suspended} onClick={() => ask({ kind: "resolve", outcome: "YES" })}>
           Resolve as YES
         </button>
-        <button type="button" className="button button-no" onClick={() => ask({ kind: "resolve", outcome: "NO" })}>
+        <button type="button" className="button button-no" disabled={suspended} onClick={() => ask({ kind: "resolve", outcome: "NO" })}>
           Resolve as NO
         </button>
       </>
@@ -129,6 +132,7 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
   if (buttons === null && failure === null) return null;
 
   const overdue = tradingEnded(market);
+  const acting = market.status === "open" || market.status === "closed" || (market.status === "draft" && market.createdBy === userId);
   const advice = failure ? adviceFor(failure.error) : null;
   return (
     <section className="card" aria-labelledby="admin-actions-heading" aria-busy={busy}>
@@ -137,7 +141,7 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
         <div role="group" aria-label="Confirm" className="confirm">
           <p>{question(asking, market)}</p>
           <div className="actions">
-            <button type="button" className={`button${asking.kind === "resolve" ? ` button-${asking.outcome.toLowerCase()}` : ""}`} disabled={busy} onClick={() => void run(asking)}>
+            <button type="button" className={`button${asking.kind === "resolve" ? ` button-${asking.outcome.toLowerCase()}` : ""}`} disabled={busy || suspended} onClick={() => void run(asking)}>
               {confirmLabel(asking)}
             </button>
             <button type="button" className="button button-quiet" disabled={busy} onClick={() => setAsking(null)}>
@@ -148,6 +152,7 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
       ) : (
         <>
           {overdue ? <p className="hint">The close time has passed, so nobody can buy any more. Close the market, then resolve it.</p> : null}
+          {suspended && acting ? <p className="hint">No changes to the market while the organization is suspended.</p> : null}
           <div className="actions">{buttons}</div>
         </>
       )}

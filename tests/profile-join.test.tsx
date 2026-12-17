@@ -163,6 +163,22 @@ describe("join", () => {
     expect(screen.getByRole("button", { name: "Join" })).toBeEnabled();
   });
 
+  it("says that the invites of a suspended organization work again once it is reactivated", async () => {
+    server.use(
+      contractHandler("acceptInvite", () =>
+        reply(403, problem(403, "Forbidden", { code: "tenant_suspended", detail: "The organization is suspended by the platform operator" })),
+      ),
+    );
+    renderApp({ user: newcomerOidc(), path: "/join" });
+
+    await submit(INVITE_CODE);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("You could not join");
+    expect(alert).toHaveTextContent("The organization is suspended by the platform operator");
+    expect(screen.getByText("Invites to a suspended organization work again once the platform operator reactivates it.")).toBeInTheDocument();
+  });
+
   it("shows a 503 with its wait", async () => {
     server.use(contractHandler("acceptInvite", () => unavailable("identity_provider_unavailable", 3)));
     renderApp({ user: newcomerOidc(), path: "/join" });

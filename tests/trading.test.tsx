@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Market } from "../src/api/markets";
 import type { Order, OrderRequest, Quote } from "../src/api/trading";
 import { contractHandler, problem, reply, unavailable } from "./support/contract";
-import { market, MARKET_ID, portfolio, quietHandlers, tenantAdminOidc, traderOidc } from "./support/fixtures";
+import { market, MARKET_ID, organization, portfolio, quietHandlers, tenantAdminOidc, traderOidc } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
@@ -312,6 +312,22 @@ describe("buying shares", () => {
     expect(screen.queryByRole("region", { name: "Buy shares" })).not.toBeInTheDocument();
     expect(screen.getByText("Trading ended", { selector: "dd" })).toBeInTheDocument();
     expect(reads()).toBe(2);
+  });
+
+  it("quotes but does not buy while the organization is suspended", async () => {
+    let orders = 0;
+    showMarket(market());
+    server.use(
+      contractHandler("listMyOrganizations", () => reply(200, { items: [organization({ status: "suspended" })], nextCursor: null, identityPending: false })),
+      contractHandler("getQuote", () => reply(200, quote())),
+      contractHandler("placeOrder", () => (orders++, reply(201, order()))),
+    );
+    renderApp({ user: traderOidc(), path: PATH });
+
+    expect(await screen.findByText("No buying while the organization is suspended. Quotes still work.")).toBeInTheDocument();
+    await askQuote("YES", "30");
+    expect(await screen.findByRole("button", { name: "Buy YES for 30 credits" })).toBeDisabled();
+    expect(orders).toBe(0);
   });
 
   it("offers no buying to a tenant admin, who runs the market instead", async () => {

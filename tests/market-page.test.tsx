@@ -6,7 +6,7 @@ import { BALANCE_RECHECK_PAUSES_MS } from "../src/components/BalanceContext";
 import { OPENING_POLL_MS } from "../src/pages/markets/MarketPage";
 import { useFakeClock } from "./support/clock";
 import { contractHandler, problem, reply, unavailable } from "./support/contract";
-import { market, MARKET_ID, portfolio, quietHandlers, tenantAdminOidc, traderOidc } from "./support/fixtures";
+import { market, MARKET_ID, organization, portfolio, quietHandlers, tenantAdminOidc, traderOidc } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
@@ -285,6 +285,43 @@ describe("running a market", () => {
     await user.click(screen.getByRole("button", { name: "Close it" }));
     expect(await screen.findByText("The market was not closed")).toBeInTheDocument();
     expect(screen.getByText(advice)).toBeInTheDocument();
+  });
+
+  it("offers no change while the organization is suspended, and says why", async () => {
+    let closed = 0;
+    marketReads(market());
+    server.use(
+      contractHandler("listMyOrganizations", () => reply(200, { items: [organization({ role: "tenant-admin", status: "suspended" })], nextCursor: null, identityPending: false })),
+      contractHandler("closeMarket", () => (closed++, reply(200, market({ status: "closed", closedAt: "2027-03-31T12:00:00Z", version: 3 })))),
+    );
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+
+    const region = await actions();
+    expect(await within(region).findByText("No changes to the market while the organization is suspended.")).toBeInTheDocument();
+    expect(within(region).getByRole("button", { name: "Close trading" })).toBeDisabled();
+    expect(closed).toBe(0);
+  });
+
+  it.each([
+    ["opening a draft", draft(), ["Open the market"]],
+    ["resolving a closed market", market({ status: "closed", closedAt: "2027-03-31T12:00:00Z", version: 3 }), ["Resolve as YES", "Resolve as NO"]],
+  ])("disables %s too while the organization is suspended", async (_case, shown, names) => {
+    server.use(contractHandler("listMyOrganizations", () => reply(200, { items: [organization({ role: "tenant-admin", status: "suspended" })], nextCursor: null, identityPending: false })));
+    marketReads(shown);
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    const region = await actions();
+    await within(region).findByText("No changes to the market while the organization is suspended.");
+    for (const name of names) expect(within(region).getByRole("button", { name })).toBeDisabled();
+  });
+
+  it("leaves the note out where a suspended organization's admin has nothing to press", async () => {
+    server.use(contractHandler("listMyOrganizations", () => reply(200, { items: [organization({ role: "tenant-admin", status: "suspended" })], nextCursor: null, identityPending: false })));
+    marketReads(draft({ createdBy: OTHER_ADMIN }));
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    const region = await actions();
+    expect(within(region).getByText(/Only the tenant admin who made this draft can open it/)).toBeInTheDocument();
+    await screen.findByText("This organization is suspended");
+    expect(within(region).queryByText(/No changes to the market/)).not.toBeInTheDocument();
   });
 
   it("explains a funding that trading refused", async () => {

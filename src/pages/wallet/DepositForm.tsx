@@ -9,6 +9,7 @@ import { StatusMessage } from "../../components/StatusMessage";
 import { useConfig } from "../../config/ConfigContext";
 import { goToExternal, isSafeCheckoutUrl } from "../../lib/navigation";
 import { useIdempotencyKey } from "../../lib/use-idempotency-key";
+import { useCurrentSuspended } from "../../organizations/OrganizationsContext";
 import { AMOUNT_RULE, AmountField, parseAmount } from "./AmountField";
 
 type Phase = "idle" | "sending" | "leaving";
@@ -22,6 +23,8 @@ export function DepositForm() {
   const config = useConfig();
   const navigate = useNavigate();
   const keys = useIdempotencyKey("deposit");
+  // Payments itself still takes a deposit then (ADR-066); a suspension leaves members reading and withdrawing only.
+  const suspended = useCurrentSuspended();
   const [amountText, setAmountText] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
@@ -88,10 +91,11 @@ export function DepositForm() {
     <form className="card" noValidate aria-labelledby="deposit-heading" aria-busy={busy} onSubmit={(event) => void submit(event)}>
       <h2 id="deposit-heading">Deposit</h2>
       <p>You pay on the payment provider&apos;s page and come back here afterwards.</p>
-      <AmountField id="deposit-amount" label="Credits to deposit" value={amountText} error={fieldError} disabled={busy} onChange={changeAmount} />
-      <button type="submit" className="button" disabled={busy}>
+      <AmountField id="deposit-amount" label="Credits to deposit" value={amountText} error={fieldError} disabled={busy || suspended} onChange={changeAmount} />
+      <button type="submit" className="button" disabled={busy || suspended}>
         Go to payment
       </button>
+      {suspended ? <p className="hint">No deposits while the organization is suspended.</p> : null}
       {phase === "sending" ? <StatusMessage>Preparing the payment...</StatusMessage> : null}
       {phase === "leaving" ? <StatusMessage>Opening the payment page...</StatusMessage> : null}
       {notice ? <p role="status">{notice}</p> : null}

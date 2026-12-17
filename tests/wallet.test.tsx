@@ -8,7 +8,7 @@ import { DEPOSIT_POLL_MAX, DEPOSIT_POLL_MS } from "../src/pages/wallet/DepositRe
 import { WITHDRAWAL_POLL_MAX, WITHDRAWAL_POLL_MS } from "../src/pages/wallet/WithdrawalProgress";
 import { useFakeClock } from "./support/clock";
 import { API_BASE, contractHandler, problem, reply, unauthorized, unavailable } from "./support/contract";
-import { CHECKOUT_URL, deposit, platformAdminOidc, portfolio, quietHandlers, tenantAdminOidc, traderOidc, withdrawal } from "./support/fixtures";
+import { CHECKOUT_URL, deposit, organization, platformAdminOidc, portfolio, quietHandlers, tenantAdminOidc, traderOidc, withdrawal } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
@@ -482,6 +482,29 @@ describe("withdrawal", () => {
 
     await typing().click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(reads).toBe(WITHDRAWAL_POLL_MAX + 1));
+  });
+});
+
+describe("a suspended organization", () => {
+  const suspended = () =>
+    contractHandler("listMyOrganizations", () => reply(200, { items: [organization({ status: "suspended" })], nextCursor: null, identityPending: false }));
+
+  it("takes no deposit, and says why", async () => {
+    server.use(suspended());
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    expect(await screen.findByText("No deposits while the organization is suspended.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Go to payment" })).toBeDisabled();
+    expect(screen.getByLabelText("Credits to deposit")).toBeDisabled();
+  });
+
+  it("still pays credits out", async () => {
+    server.use(suspended(), contractHandler("createWithdrawal", () => reply(200, withdrawal({ status: "paid_out", completedAt: PAID }))));
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await screen.findByText("No deposits while the organization is suspended.");
+
+    await submit("Credits to withdraw", "500", "Withdraw");
+    expect(await screen.findByText("Paid out: 500 credits (EUR 5.00).")).toBeInTheDocument();
   });
 });
 

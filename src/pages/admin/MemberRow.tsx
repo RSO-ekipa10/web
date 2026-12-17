@@ -12,13 +12,15 @@ interface MemberRowProps {
   isSelf: boolean;
   /** The caller is the tenant's only tenant admin: their own role cannot change until another member is one. */
   onlyAdmin?: boolean;
+  /** The organization is suspended: tenants refuses every role change (403 tenant_suspended). */
+  locked?: boolean;
   onChanged: (membership: Membership) => void;
 }
 
 type Outcome = { kind: "none" } | { kind: "saving" } | { kind: "saved"; role: MemberRole } | { kind: "failed"; error: unknown };
 
 /** A member and the role picker; the outcome of a change shows in a row of its own under it. */
-export function MemberRow({ tenantId, member, isSelf, onlyAdmin = false, onChanged }: MemberRowProps) {
+export function MemberRow({ tenantId, member, isSelf, onlyAdmin = false, locked = false, onChanged }: MemberRowProps) {
   const api = useApi();
   const [picked, setPicked] = useState<MemberRole>(member.role);
   const [outcome, setOutcome] = useState<Outcome>({ kind: "none" });
@@ -54,7 +56,7 @@ export function MemberRow({ tenantId, member, isSelf, onlyAdmin = false, onChang
               aria-label={`Role for ${member.userId}`}
               aria-describedby={onlyAdmin ? `only-admin-${member.userId}` : undefined}
               value={picked}
-              disabled={saving || onlyAdmin}
+              disabled={saving || onlyAdmin || locked}
               onChange={(event) => setPicked(event.target.value as MemberRole)}
             >
               {MEMBER_ROLES.map((value) => (
@@ -67,7 +69,7 @@ export function MemberRow({ tenantId, member, isSelf, onlyAdmin = false, onChang
               type="button"
               className="button button-quiet"
               aria-label={`Save the role of ${member.userId}`}
-              disabled={saving || onlyAdmin || picked === member.role}
+              disabled={saving || onlyAdmin || locked || picked === member.role}
               onClick={() => void save()}
             >
               Save

@@ -246,7 +246,6 @@ describe("invites, for a tenant admin", () => {
   });
 
   it.each([
-    [400, "Invalid invite"],
     [403, "Forbidden"],
     [404, "Tenant not found"],
   ])("shows a %i and how to recover from a stale session", async (status, title) => {
@@ -260,6 +259,27 @@ describe("invites, for a tenant admin", () => {
     expect(alert).toHaveTextContent(title);
     expect(screen.getByRole("link", { name: "profile" })).toHaveAttribute("href", "/profile");
     expect(screen.queryByTestId("one-time-code")).not.toBeInTheDocument();
+  });
+
+  it("shows a 400 in the service's words, without the advice about the session", async () => {
+    server.use(contractHandler("createInvite", () => reply(400, problem(400, "Invalid invite", { detail: "Said by the service." }))));
+    renderApp({ user: tenantAdminOidc(), path: "/admin/invites" });
+    await screen.findByRole("heading", { name: "Invites" });
+    await create();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Said by the service.");
+    expect(screen.queryByRole("link", { name: "profile" })).not.toBeInTheDocument();
+  });
+
+  it("explains a refusal for a suspended organization, without the advice about the session", async () => {
+    server.use(contractHandler("createInvite", () => reply(403, problem(403, "Forbidden", { code: "tenant_suspended", detail: "The organization is suspended" }))));
+    renderApp({ user: tenantAdminOidc(), path: "/admin/invites" });
+    await screen.findByRole("heading", { name: "Invites" });
+    await create();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The organization is suspended");
+    expect(screen.getByText("Your organization is suspended: no invites until the platform operator reactivates it.")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "profile" })).not.toBeInTheDocument();
   });
 
   it("shows a 503 with its wait", async () => {
@@ -414,7 +434,9 @@ describe("a suspended organization", () => {
     server.use(organizations("suspended"));
     renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
     expect(await screen.findByText("This organization is suspended")).toBeInTheDocument();
-    expect(screen.getByText(/withdraw your credits/)).toBeInTheDocument();
+    expect(screen.getByText("This organization is suspended").closest("p")?.textContent).toBe(
+      "This organization is suspended by the platform operator. Until it is reactivated you can only read everything and withdraw your credits; deposits, buying and every other change are paused.",
+    );
   });
 
   it.each([
@@ -425,5 +447,25 @@ describe("a suspended organization", () => {
     renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
     expect(await screen.findByText("Nobody belongs to the tenant yet.")).toBeInTheDocument();
     expect(screen.queryByText("This organization is suspended")).not.toBeInTheDocument();
+  });
+
+  it("creates no invite while it is suspended, and says why", async () => {
+    const created = vi.fn(() => reply(201, invite()));
+    server.use(organizations("suspended"), contractHandler("createInvite", created));
+    renderApp({ user: tenantAdminOidc(), path: "/admin/invites" });
+
+    expect(await screen.findByText("No new invites while the organization is suspended.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create invite" })).toBeDisabled();
+    await typing().type(screen.getByLabelText("Number of people"), "{Enter}");
+    expect(created).not.toHaveBeenCalled();
+  });
+
+  it("changes no role while it is suspended, and says why", async () => {
+    server.use(organizations("suspended"), contractHandler("listMembers", () => page([member({ userId: USER_ID, role: "tenant-admin" }), member()])));
+    renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
+
+    expect(await screen.findByText("No role changes while the organization is suspended.")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Role for member-1")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save the role of member-1" })).toBeDisabled();
   });
 });

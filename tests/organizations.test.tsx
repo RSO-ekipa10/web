@@ -29,6 +29,8 @@ import { server } from "./support/server";
 const typing = () => userEvent.setup({ delay: null });
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
+const THIRD_TENANT_ID = "9c8b7a6d-5e4f-4a3b-9c2d-1e0f2a3b4c5d";
+
 /** The sign-in for Globex that comes back to the profile. */
 const intoGlobex = { state: { returnTo: "/profile" }, scope: `openid profile email chance-organization:${OTHER_TENANT_ID}` };
 
@@ -71,6 +73,16 @@ describe("the organization in the header", () => {
     expect(options).toEqual(["Acme Traders · Trader", "Globex · Tenant admin (suspended)"]);
     expect(select).toHaveValue(organization().alias);
     expect(cursors).toEqual([null, "p-1"]);
+  });
+
+  it("lets the user pick a suspended organization, where its members still read and withdraw", async () => {
+    memberships([organization(), otherOrganization({ status: "suspended" })]);
+    const oidc = renderApp({ user: traderOidc(), path: "/wallet" });
+
+    const select = await switcher();
+    expect(within(select).getByRole("option", { name: "Globex · Tenant admin (suspended)" })).toBeEnabled();
+    await typing().selectOptions(select, "Globex · Tenant admin (suspended)");
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith({ state: { returnTo: "/wallet" }, scope: `openid profile email chance-organization:${OTHER_TENANT_ID}` });
   });
 
   it.each([
@@ -276,15 +288,18 @@ describe("the memberships on the profile", () => {
     expect(details).toHaveTextContent(`Acme Traders acme-traders ${organization().tenantId}`);
   });
 
-  it("gives every organization its own role, marks a suspended one and offers a switch to the others", async () => {
-    memberships([organization(), otherOrganization({ status: "suspended" })]);
+  it("gives every organization its own role, marks a suspended one and offers a switch to every other", async () => {
+    const initech = organization({ alias: THIRD_TENANT_ID, tenantId: THIRD_TENANT_ID, name: "Initech", slug: "initech" });
+    memberships([organization(), otherOrganization({ status: "suspended" }), initech]);
     renderApp({ user: traderOidc(), path: "/profile" });
 
     expect(await rows()).toEqual([
       ["Acme Traders acme-traders", "Trader", "Active", expect.any(String), "Current"],
       ["Globex globex", "Tenant admin", "Suspended", expect.any(String), "Switch"],
+      ["Initech initech", "Trader", "Active", expect.any(String), "Switch"],
     ]);
     expect(screen.queryByRole("button", { name: "Switch to Acme Traders" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Switch to Globex" })).toBeEnabled();
   });
 
   it("switches by signing in for the organization and coming back to the profile", async () => {
@@ -316,6 +331,19 @@ describe("the memberships on the profile", () => {
     expect(await screen.findByRole("button", { name: "Switch to Acme Traders" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Switch to Globex" })).toBeEnabled();
     expect(screen.getByText("Organization", { selector: "dt" }).nextElementSibling).toHaveTextContent("None in this session.");
+  });
+
+  it("lets a session without an organization switch into a suspended one, which members can still read", async () => {
+    memberships([otherOrganization({ status: "suspended" })]);
+    server.use(contractHandler("getMe", () => reply(200, me({ tenantId: null, role: null, tokenTenantId: null }))));
+    const oidc = renderApp({ user: newcomerOidc(), path: "/profile" });
+
+    const button = await screen.findByRole("button", { name: "Switch to Globex" });
+    expect(screen.getByText("Organization", { selector: "dt" }).nextElementSibling).toHaveTextContent(
+      "None in this session. Switch to one of your organizations below.",
+    );
+    await typing().click(button);
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith(intoGlobex);
   });
 
   it("holds the switches while the identity provider lacks a membership", async () => {

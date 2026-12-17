@@ -13,6 +13,7 @@ import type { JoinedState } from "./ProfilePage";
 /** What the user can do about a refusal; the service's own words say what happened. */
 function adviceFor(error: unknown): string | null {
   if (!(error instanceof ApiError)) return null;
+  if (error.code === "tenant_suspended") return "Invites to a suspended organization work again once the platform operator reactivates it.";
   if (error.status === 404) return "Check the code for typing mistakes, or ask the admin of the organization to send it again.";
   if (error.status === 410) return "Ask the admin of the organization for a new invite code.";
   return null;

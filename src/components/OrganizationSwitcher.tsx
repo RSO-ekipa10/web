@@ -14,8 +14,9 @@ export const membershipLabel = (organization: MyOrganization): string =>
 /**
  * The organization of the session, in the header. A token names one organization (token contract v2), so another one
  * means signing in again for it; the identity provider's session answers without a form and the browser comes back to
- * the same page, or to its list when the page belongs to the old organization. Nothing for a user without memberships,
- * the name alone for one.
+ * the same page, or to its list when the page belongs to the old organization. A suspended organization can be picked
+ * as well (ADR-066): its members still read and withdraw there, and its label says it is suspended. Nothing for a user
+ * without memberships, the name alone for one.
  */
 export function OrganizationSwitcher() {
   const { user, login } = useAuth();

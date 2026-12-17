@@ -11,7 +11,10 @@ import type { JoinedState } from "./ProfilePage";
 
 const PENDING_NOTE = "Your newest organization is still being set up at the identity provider. Switching works again in a moment; the list checks by itself.";
 
-/** Every membership with the role in it; the session's one is marked and any other is a sign-in away. */
+/**
+ * Every membership with the role in it; the session's one is marked and any other is a sign-in away, a suspended one
+ * too: its members can still read and withdraw there (ADR-066).
+ */
 export function MembershipList({ current }: { current: MyOrganization | null }) {
   const { login } = useAuth();
   const { organizations, identityPending, error, reload } = useOrganizations();

@@ -11,7 +11,7 @@ import { StatusMessage } from "../../components/StatusMessage";
 import { Time } from "../../components/Time";
 import { formatCredits, formatRelative } from "../../lib/format";
 import { usePagedList } from "../../lib/use-paged-list";
-import { currentOrganization, useOrganizations } from "../../organizations/OrganizationsContext";
+import { currentOrganization, useCurrentSuspended, useOrganizations } from "../../organizations/OrganizationsContext";
 import { CreateMarketForm } from "./CreateMarketForm";
 import { MarketStatusPill } from "./MarketVisuals";
 import { tradingEnded } from "./wording";
@@ -27,7 +27,8 @@ export function MarketsPage() {
   const [making, setMaking] = useState(false);
   // A new market goes into the session's organization; with several, the name says which one that is.
   const organization = currentOrganization(organizations, user?.tenantId);
-  const formOpen = isAdmin && making;
+  const suspended = useCurrentSuspended();
+  const formOpen = isAdmin && making && !suspended;
 
   return (
     <section>
@@ -35,7 +36,7 @@ export function MarketsPage() {
         <h1>Markets</h1>
         {isAdmin && !formOpen ? (
           <div className="page-actions">
-            <button type="button" className="button" onClick={() => setMaking(true)}>
+            <button type="button" className="button" disabled={suspended} onClick={() => setMaking(true)}>
               <Icon name="plus" />
               Make a market
             </button>
@@ -43,6 +44,7 @@ export function MarketsPage() {
         ) : null}
       </div>
       {organization ? <p className="page-lede">{`Markets of ${organization.name}`}</p> : null}
+      {isAdmin && suspended ? <p className="hint">No new markets while the organization is suspended.</p> : null}
       {formOpen ? <CreateMarketForm /> : null}
       <MarketList isAdmin={isAdmin} />
     </section>
