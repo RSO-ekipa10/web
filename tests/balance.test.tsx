@@ -2,6 +2,7 @@ import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PENDING_DEPOSIT_KEY } from "../src/api/payments";
+import { BALANCE_RECHECK_PAUSES_MS } from "../src/components/BalanceContext";
 import { formatCreditsLikeBalance, formatMicro, formatMicroCredits } from "../src/lib/format";
 import { DEPOSIT_POLL_MS } from "../src/pages/wallet/DepositReturnPage";
 import { useFakeClock } from "./support/clock";
@@ -67,6 +68,73 @@ describe("balance in the header", () => {
     await advance(DEPOSIT_POLL_MS);
     expect(await screen.findByText(/Deposit complete/)).toBeInTheDocument();
     expect(await screen.findByRole("link", { name: "Balance: 1,250.00 credits" })).toBeInTheDocument();
+  });
+
+  it("keeps reading after a confirmed deposit until trading has credited it, then stops", async () => {
+    useFakeClock();
+    sessionStorage.setItem(PENDING_DEPOSIT_KEY, deposit().id);
+    let depositReads = 0;
+    let readsSincePaid: number | null = null;
+    server.use(
+      contractHandler("getDeposit", () => {
+        if (++depositReads === 1) return reply(200, deposit());
+        readsSincePaid ??= 0;
+        return reply(200, deposit({ status: "succeeded", completedAt: "2026-12-09T10:05:00Z" }));
+      }),
+      contractHandler("getPortfolio", () => {
+        if (readsSincePaid !== null) readsSincePaid += 1;
+        // Trading applies the credit from the payments event, here only by the third read after payments said so.
+        return reply(200, credits(readsSincePaid !== null && readsSincePaid >= 3 ? 1250 : 0));
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/deposits/success" });
+
+    expect(await screen.findByRole("link", { name: "Balance: 0.00 credits" })).toBeInTheDocument();
+    await advance(DEPOSIT_POLL_MS);
+    expect(await screen.findByText(/Deposit complete/)).toBeInTheDocument();
+    await waitFor(() => expect(readsSincePaid).toBe(1));
+    await advance(BALANCE_RECHECK_PAUSES_MS[0] ?? 0);
+    await waitFor(() => expect(readsSincePaid).toBe(2));
+    expect(screen.getByRole("link", { name: "Balance: 0.00 credits" })).toBeInTheDocument();
+    await advance(BALANCE_RECHECK_PAUSES_MS[1] ?? 0);
+    expect(await screen.findByRole("link", { name: "Balance: 1,250.00 credits" })).toBeInTheDocument();
+
+    await advance(60_000);
+    expect(readsSincePaid).toBe(3);
+  });
+
+  it("stops reading after about 15 seconds when the balance does not move", async () => {
+    useFakeClock();
+    sessionStorage.setItem(PENDING_DEPOSIT_KEY, deposit().id);
+    let depositReads = 0;
+    let readsSincePaid: number | null = null;
+    server.use(
+      contractHandler("getDeposit", () => {
+        if (++depositReads === 1) return reply(200, deposit());
+        readsSincePaid ??= 0;
+        return reply(200, deposit({ status: "succeeded", completedAt: "2026-12-09T10:05:00Z" }));
+      }),
+      contractHandler("getPortfolio", () => {
+        if (readsSincePaid !== null) readsSincePaid += 1;
+        return reply(200, credits(1250));
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/deposits/success" });
+    await screen.findByRole("link", { name: "Balance: 1,250.00 credits" });
+    await advance(DEPOSIT_POLL_MS);
+    expect(await screen.findByText(/Deposit complete/)).toBeInTheDocument();
+
+    // One pause at a time: each read must reach the service before the next one replaces it.
+    let expected = 1;
+    await waitFor(() => expect(readsSincePaid).toBe(expected));
+    for (const pause of BALANCE_RECHECK_PAUSES_MS) {
+      await advance(pause);
+      expected += 1;
+      await waitFor(() => expect(readsSincePaid).toBe(expected));
+    }
+    await advance(60_000);
+    expect(readsSincePaid).toBe(BALANCE_RECHECK_PAUSES_MS.length + 1);
+    expect(BALANCE_RECHECK_PAUSES_MS.reduce((sum, pause) => sum + pause, 0)).toBeLessThanOrEqual(15_000);
   });
 
   it("follows a withdrawal: the header reads again when trading takes the credits", async () => {

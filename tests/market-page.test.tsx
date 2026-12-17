@@ -2,6 +2,7 @@ import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Market } from "../src/api/markets";
+import { BALANCE_RECHECK_PAUSES_MS } from "../src/components/BalanceContext";
 import { OPENING_POLL_MS } from "../src/pages/markets/MarketPage";
 import { useFakeClock } from "./support/clock";
 import { contractHandler, problem, reply, unavailable } from "./support/contract";
@@ -237,6 +238,38 @@ describe("running a market", () => {
     expect(await screen.findByText("Resolved: NO")).toBeInTheDocument();
     expect(outcomes).toEqual([{ outcome: "NO" }]);
     expect(screen.queryByRole("region", { name: "Run the market" })).not.toBeInTheDocument();
+  });
+
+  it("reads the balance after a resolution until trading has paid out, then stops", async () => {
+    useFakeClock();
+    const closed = market({ status: "closed", closedAt: "2027-03-31T12:00:00Z", version: 3 });
+    let readsSinceResolved: number | null = null;
+    marketReads(closed);
+    server.use(
+      contractHandler("resolveMarket", () => {
+        readsSinceResolved = 0;
+        return reply(200, market({ status: "resolved", outcome: "YES", closedAt: "2027-03-31T12:00:00Z", resolvedAt: "2027-04-01T09:00:00Z", version: 4 }));
+      }),
+      contractHandler("getPortfolio", () => {
+        if (readsSinceResolved !== null) readsSinceResolved += 1;
+        // Trading settles from the MarketResolved event, after markets has answered.
+        return reply(200, portfolio({ balanceMicro: readsSinceResolved !== null && readsSinceResolved >= 2 ? 918_225_347 : 900_000_000 }));
+      }),
+    );
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    expect(await screen.findByRole("link", { name: "Balance: 900.00 credits" })).toBeInTheDocument();
+    const user = typing();
+
+    await user.click(within(await actions()).getByRole("button", { name: "Resolve as YES" }));
+    await user.click(within(screen.getByRole("group", { name: "Confirm" })).getByRole("button", { name: "Resolve as YES" }));
+    expect(await screen.findByText("Resolved: YES")).toBeInTheDocument();
+    await vi.waitFor(() => expect(readsSinceResolved).toBe(1));
+    expect(screen.getByRole("link", { name: "Balance: 900.00 credits" })).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(BALANCE_RECHECK_PAUSES_MS[0] ?? 0));
+    expect(await screen.findByRole("link", { name: "Balance: 918.22 credits" })).toBeInTheDocument();
+
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(readsSinceResolved).toBe(2);
   });
 
   it.each([

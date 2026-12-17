@@ -65,7 +65,7 @@ interface AdminActionsProps {
  */
 export function AdminActions({ market, userId, onChange, onStale }: AdminActionsProps) {
   const api = useApi();
-  const { refresh } = useBalanceSignal();
+  const { refreshUntilChanged } = useBalanceSignal();
   const [asking, setAsking] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{ action: Action; error: unknown } | null>(null);
@@ -78,8 +78,9 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
         action.kind === "open" ? await openMarket(api, market.id) : action.kind === "close" ? await closeMarket(api, market.id) : await resolveMarket(api, market.id, action.outcome);
       setAsking(null);
       onChange(next);
-      // Opening took the funding; a resolution sends the creator what is left once trading has settled.
-      if (action.kind !== "close") refresh();
+      // Opening takes the funding; a resolution pays the winners and sends the creator what is left. Trading applies
+      // both from the markets events, so the balance may move only a moment after this answer.
+      if (action.kind !== "close") refreshUntilChanged();
     } catch (error) {
       setAsking(null);
       setFailure({ action, error });

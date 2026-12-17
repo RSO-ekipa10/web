@@ -32,7 +32,7 @@ export interface PortfolioReadOptions {
  */
 export function usePortfolio({ refreshKey = "", limit }: PortfolioReadOptions = {}): PortfolioState {
   const api = useApi();
-  const { version } = useBalanceSignal();
+  const { version, seen } = useBalanceSignal();
   const [round, setRound] = useState(0);
   const [answer, setAnswer] = useState<Answer>({ portfolio: null, error: null, read: null });
   const read = `${refreshKey}#${version}#${round}`;
@@ -41,14 +41,16 @@ export function usePortfolio({ refreshKey = "", limit }: PortfolioReadOptions = 
     const controller = new AbortController();
     getPortfolio(api, { limit, signal: controller.signal }).then(
       (portfolio) => {
-        if (!controller.signal.aborted) setAnswer({ portfolio, error: null, read });
+        if (controller.signal.aborted) return;
+        setAnswer({ portfolio, error: null, read });
+        seen(portfolio.balanceMicro);
       },
       (error: unknown) => {
         if (!controller.signal.aborted) setAnswer((previous) => ({ ...previous, error, read }));
       },
     );
     return () => controller.abort();
-  }, [api, read, limit]);
+  }, [api, read, limit, seen]);
 
   const reload = useCallback(() => setRound((value) => value + 1), []);
   return { portfolio: answer.portfolio, error: answer.error, loading: answer.read !== read, reload };

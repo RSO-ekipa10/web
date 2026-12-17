@@ -181,9 +181,10 @@ longer; any other failure (a `404`) stops the reading.
 
 **Balance.** A trader or tenant admin sees the balance of the session's organization in the header, from
 `GET /v1/trading/portfolio?limit=1` (the header shows no lists). It is read again on every move to another page and
-whenever a page reports that credits moved (`components/BalanceContext.tsx`): when the return page sees a deposit
-succeed and at every status of a withdrawal. Trading credits a deposit from the payments event a moment after the
-webhook, so the header may catch up only on the next page. Amounts arrive in micro-units (1 credit is 1,000,000) and
+whenever a page reports that credits moved (`components/BalanceContext.tsx`): at every status of a withdrawal. Trading
+credits a deposit from the payments event, and funds or settles a market from the markets events, a moment after those
+services answered; so after a deposit succeeded, a market was opened or resolved, the balance is read again at 0, 0.5,
+1.5, 3.5, 7.5 and 15 s until it differs from the one shown. Amounts arrive in micro-units (1 credit is 1,000,000) and
 are printed with two decimals, rounded down so nothing shows more than is held, with integer arithmetic, never through
 a float.
 
