@@ -115,10 +115,10 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
   } else if (market.status === "closed") {
     buttons = (
       <>
-        <button type="button" className="button" onClick={() => ask({ kind: "resolve", outcome: "YES" })}>
+        <button type="button" className="button button-yes" onClick={() => ask({ kind: "resolve", outcome: "YES" })}>
           Resolve as YES
         </button>
-        <button type="button" className="button" onClick={() => ask({ kind: "resolve", outcome: "NO" })}>
+        <button type="button" className="button button-no" onClick={() => ask({ kind: "resolve", outcome: "NO" })}>
           Resolve as NO
         </button>
       </>
@@ -131,10 +131,10 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
     <section className="card" aria-labelledby="admin-actions-heading" aria-busy={busy}>
       <h2 id="admin-actions-heading">Run the market</h2>
       {asking ? (
-        <div role="group" aria-label="Confirm">
+        <div role="group" aria-label="Confirm" className="confirm">
           <p>{question(asking, market)}</p>
           <div className="actions">
-            <button type="button" className="button" disabled={busy} onClick={() => void run(asking)}>
+            <button type="button" className={`button${asking.kind === "resolve" ? ` button-${asking.outcome.toLowerCase()}` : ""}`} disabled={busy} onClick={() => void run(asking)}>
               {confirmLabel(asking)}
             </button>
             <button type="button" className="button button-quiet" disabled={busy} onClick={() => setAsking(null)}>

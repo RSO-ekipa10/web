@@ -47,6 +47,42 @@ export function formatMicroCredits(micro: number): string {
   return `${formatMicro(micro)} ${micro === MICRO ? "credit" : "credits"} (${formatEuro(wholeCredits)})`;
 }
 
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+/** Midnight that starts a moment's day in the reader's zone. */
+const startOfDay = (time: number): number => new Date(time).setHours(0, 0, 0, 0);
+
+const relative = (amount: number, unit: Intl.RelativeTimeFormatUnit, numeric: "auto" | "always" = "auto"): string =>
+  new Intl.RelativeTimeFormat("en", { numeric }).format(amount, unit);
+
+/**
+ * How far a moment is from now, in the largest unit that fits: "in 3 days", "2 hours ago", "tomorrow". Each amount is
+ * rounded before the unit is chosen, so 59.7 minutes read "in 1 hour", never "in 60 minutes". From a day on it counts
+ * calendar days in the reader's zone: Wednesday 23:00 to Friday 08:00 is 33 hours but "in 2 days", not "tomorrow".
+ */
+export function formatRelative(value: string, now: number = Date.now()): string {
+  const time = Date.parse(value);
+  if (Number.isNaN(time)) return value;
+  const span = time - now;
+  const seconds = Math.round(span / SECOND);
+  if (Math.abs(seconds) < 60) return relative(seconds, "second");
+  const minutes = Math.round(span / MINUTE);
+  if (Math.abs(minutes) < 60) return relative(minutes, "minute");
+  const hours = Math.round(span / HOUR);
+  if (Math.abs(hours) < 24) return relative(hours, "hour");
+  // Rounded, since a day with a daylight saving change has 23 or 25 hours.
+  const days = Math.round((startOfDay(time) - startOfDay(now)) / DAY);
+  if (Math.abs(days) < 7) return relative(days, "day");
+  // "next week" or "last month" would name a calendar week or month that the count of days may not fall in.
+  if (Math.abs(days) < 30) return relative(Math.round(days / 7), "week", "always");
+  const months = Math.round(days / 30.44);
+  if (Math.abs(months) < 12) return relative(months, "month", "always");
+  return relative(Math.sign(days) * Math.max(1, Math.round(Math.abs(days) / 365.25)), "year", "always");
+}
+
 /** "Ana Novak" as "AN", for an avatar; one letter for one word. */
 export function initialsOf(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);

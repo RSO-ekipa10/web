@@ -6,13 +6,16 @@ import { getMarket } from "../../api/markets";
 import type { Market } from "../../api/markets";
 import { useAuth } from "../../auth/AuthContext";
 import { useBalanceSignal } from "../../components/BalanceContext";
+import { Icon } from "../../components/Icon";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
+import { Stat } from "../../components/Stat";
 import { StatusMessage } from "../../components/StatusMessage";
 import { Time } from "../../components/Time";
-import { formatCredits } from "../../lib/format";
+import { formatCredits, formatRelative } from "../../lib/format";
 import { formatStartingPrice, noStartingPrice } from "../../lib/units";
 import { AdminActions } from "./AdminActions";
 import { BuyForm } from "./BuyForm";
+import { marketStatusClass, OddsBar } from "./MarketVisuals";
 import { marketStatusText } from "./wording";
 
 /** While trading funds a market (202, "opening") the page reads it again this often, at most this many times (a minute). */
@@ -75,6 +78,10 @@ export function MarketPage() {
   }, [status, loaded.market, reload]);
 
   const { market, error, loading } = loaded;
+  const isAdmin = user?.roles.includes("tenant-admin") ?? false;
+  const isTrader = user?.roles.includes("trader") ?? false;
+  const buying = market !== null && isTrader && market.status === "open";
+
   if (!market) {
     if (loading) return <StatusMessage>Loading the market...</StatusMessage>;
     if (error instanceof ApiError && error.status === 404) {
@@ -83,7 +90,10 @@ export function MarketPage() {
           <h1>Market not found</h1>
           <p>There is no such market in your organization, or it is not open yet.</p>
           <p>
-            <Link to="/markets">All markets</Link>
+            <Link className="back-link" to="/markets">
+              <Icon name="back" />
+              All markets
+            </Link>
           </p>
         </section>
       );
@@ -99,68 +109,74 @@ export function MarketPage() {
     );
   }
 
-  const isAdmin = user?.roles.includes("tenant-admin") ?? false;
-  const isTrader = user?.roles.includes("trader") ?? false;
   return (
     <section aria-busy={loading}>
-      <p>
-        <Link to="/markets">All markets</Link>
-      </p>
-      <h1>{market.question}</h1>
+      <Link className="back-link" to="/markets">
+        <Icon name="back" />
+        All markets
+      </Link>
+      <div className="market-header">
+        <h1>{market.question}</h1>
+        {market.description ? <p className="market-description">{market.description}</p> : null}
+        {market.status === "open" || market.status === "draft" ? (
+          <p className="market-meta">
+            <Icon name="clock" />
+            Closes {formatRelative(market.closeTime)}
+          </p>
+        ) : null}
+        {/* Only the starting price is known; next to a closed or resolved market it would read as live odds. */}
+        {market.status === "draft" || market.status === "opening" || market.status === "open" ? <OddsBar startingPrice={market.startingPrice} /> : null}
+      </div>
       {created && market.status === "draft" ? (
         <p className="success" role="status">
           The market is a draft. Open it to fund it from your balance and let the members trade.
         </p>
       ) : null}
-      {market.description ? <p className="market-description">{market.description}</p> : null}
-      <dl className="details">
-        <dt>Status</dt>
-        <dd>{marketStatusText(market)}</dd>
-        <dt>Trading closes</dt>
-        <dd>
-          <Time value={market.closeTime} />
-        </dd>
-        <dt>Starting price</dt>
-        <dd>
-          YES {formatStartingPrice(market.startingPrice)}, NO {formatStartingPrice(noStartingPrice(market.startingPrice))}
-        </dd>
-        <dt>Funding</dt>
-        <dd>{formatCredits(market.fundingAmount)}</dd>
-        {market.openedAt ? (
-          <>
-            <dt>Opened</dt>
-            <dd>
-              <Time value={market.openedAt} />
-            </dd>
-          </>
-        ) : null}
-        {market.closedAt ? (
-          <>
-            <dt>Closed</dt>
-            <dd>
-              <Time value={market.closedAt} />
-            </dd>
-          </>
-        ) : null}
-        {market.resolvedAt ? (
-          <>
-            <dt>Resolved</dt>
-            <dd>
-              <Time value={market.resolvedAt} />
-            </dd>
-          </>
-        ) : null}
-      </dl>
       {error ? <ProblemDisplay error={error} heading="Could not read the market again" /> : null}
-      {isTrader && market.status === "open" ? <BuyForm marketId={market.id} onMarketChanged={reload} /> : null}
-      {isTrader && (market.status === "closed" || market.status === "resolved") ? (
-        <p>
-          Trading has ended. What you hold and what it paid out are in <Link to="/portfolio">your portfolio</Link>.
-        </p>
-      ) : null}
-      {isAdmin && user ? (
-        <AdminActions market={market} userId={user.id} onChange={(next) => setLoaded({ market: next, error: null, loading: false })} onStale={reload} />
-      ) : null}
+      <div className={buying ? "market-layout market-layout-buying" : "market-layout"}>
+        <div className="market-main">
+          <dl className="stats">
+            <Stat label="Status" valueClassName={marketStatusClass(market)}>
+              {marketStatusText(market)}
+            </Stat>
+            <Stat label="Trading closes">
+              <Time value={market.closeTime} />
+            </Stat>
+            <Stat label="Starting price">
+              YES {formatStartingPrice(market.startingPrice)}, NO {formatStartingPrice(noStartingPrice(market.startingPrice))}
+            </Stat>
+            <Stat label="Funding">{formatCredits(market.fundingAmount)}</Stat>
+            {market.openedAt ? (
+              <Stat label="Opened">
+                <Time value={market.openedAt} />
+              </Stat>
+            ) : null}
+            {market.closedAt ? (
+              <Stat label="Closed">
+                <Time value={market.closedAt} />
+              </Stat>
+            ) : null}
+            {market.resolvedAt ? (
+              <Stat label="Resolved">
+                <Time value={market.resolvedAt} />
+              </Stat>
+            ) : null}
+          </dl>
+          {isTrader && (market.status === "closed" || market.status === "resolved") ? (
+            <p>
+              Trading has ended. What you hold and what it paid out are in <Link to="/portfolio">your portfolio</Link>.
+            </p>
+          ) : null}
+          {isAdmin && user ? (
+            <AdminActions market={market} userId={user.id} onChange={(next) => setLoaded({ market: next, error: null, loading: false })} onStale={reload} />
+          ) : null}
+        </div>
+        {buying ? (
+          <div className="market-side">
+            <BuyForm marketId={market.id} onMarketChanged={reload} />
+          </div>
+        ) : null}
+      </div>
     </section>
   );
 }

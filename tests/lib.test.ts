@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { isFinalDeposit, isFinalWithdrawal, PENDING_DEPOSIT_KEY, recallDeposit, rememberDeposit } from "../src/api/payments";
-import { formatAmount, formatCredits, formatDateTime, formatEuro, initialsOf } from "../src/lib/format";
+import { formatAmount, formatCredits, formatDateTime, formatEuro, formatRelative, initialsOf } from "../src/lib/format";
 import { isSafeCheckoutUrl } from "../src/lib/navigation";
 import { parseWholeNumber } from "../src/lib/numbers";
 import { depositFailureText } from "../src/pages/wallet/wording";
@@ -43,6 +43,45 @@ describe("amounts and moments", () => {
   it("show a moment, and leave one that cannot be read as it is", () => {
     expect(formatDateTime("2026-11-11T10:00:00Z")).toMatch(/2026/);
     expect(formatDateTime("not a date")).toBe("not a date");
+  });
+
+  // Days count by the calendar in the reader's zone, so the moments are made in local time: the test holds in any zone.
+  const local = (month: number, day: number, hour: number, minute = 0, second = 0, year = 2026) => new Date(year, month - 1, day, hour, minute, second);
+  const iso = (...at: Parameters<typeof local>) => local(...at).toISOString();
+
+  it("say how far a moment is from now in the largest unit that fits", () => {
+    const now = local(12, 14, 12).getTime();
+    expect(formatRelative(iso(12, 14, 12), now)).toBe("now");
+    expect(formatRelative(iso(12, 14, 12, 0, 20), now)).toBe("in 20 seconds");
+    expect(formatRelative(iso(12, 14, 12, 12), now)).toBe("in 12 minutes");
+    expect(formatRelative(iso(12, 14, 9), now)).toBe("3 hours ago");
+    expect(formatRelative(iso(12, 15, 12), now)).toBe("tomorrow");
+    expect(formatRelative(iso(12, 12, 12), now)).toBe("2 days ago");
+    expect(formatRelative(iso(12, 17, 8), now)).toBe("in 3 days");
+    expect(formatRelative(iso(12, 23, 12), now)).toBe("in 1 week");
+    expect(formatRelative(iso(1, 11, 12, 0, 0, 2027), now)).toBe("in 4 weeks");
+    expect(formatRelative(iso(3, 14, 12, 0, 0, 2027), now)).toBe("in 3 months");
+    expect(formatRelative(iso(12, 14, 12, 0, 0, 2028), now)).toBe("in 2 years");
+    expect(formatRelative("not a date", now)).toBe("not a date");
+  });
+
+  it("name tomorrow and the days after by the calendar, not by blocks of 24 hours", () => {
+    // Wednesday 23:00 to Friday 08:00 is 33 hours, but two days on.
+    expect(formatRelative(iso(12, 18, 8), local(12, 16, 23).getTime())).toBe("in 2 days");
+    // Wednesday 00:30 to Thursday 23:30 is 47 hours, but tomorrow.
+    expect(formatRelative(iso(12, 17, 23, 30), local(12, 16, 0, 30).getTime())).toBe("tomorrow");
+    expect(formatRelative(iso(12, 15, 23, 30), local(12, 17, 0, 30).getTime())).toBe("2 days ago");
+    expect(formatRelative(iso(12, 16, 1), local(12, 15, 23).getTime())).toBe("in 2 hours");
+  });
+
+  it("round before choosing the unit, so an amount never reaches the next unit's size", () => {
+    const now = local(12, 16, 12).getTime();
+    expect(formatRelative(iso(12, 16, 12, 59, 40), now)).toBe("in 1 hour");
+    expect(formatRelative(new Date(now + 59_600).toISOString(), now)).toBe("in 1 minute");
+    expect(formatRelative(iso(12, 17, 11, 40), now)).toBe("tomorrow");
+    expect(formatRelative(iso(12, 16, 11, 0, 31), now)).toBe("59 minutes ago");
+    expect(formatRelative(iso(12, 30, 12), now)).toBe("in 2 weeks");
+    expect(formatRelative(iso(12, 10, 12, 0, 0, 2027), now)).toBe("in 1 year");
   });
 
   it("make initials for an avatar", () => {

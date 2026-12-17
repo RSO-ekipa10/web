@@ -18,6 +18,8 @@ beforeEach(() => server.use(...quietHandlers()));
 const draft = (overrides: Partial<Market> = {}) => market({ status: "draft", version: 1, openedAt: null, ...overrides });
 const details = (term: string) => screen.getByText(term, { selector: "dt" }).nextElementSibling?.textContent;
 const actions = () => screen.findByRole("region", { name: "Run the market" });
+// The bar over the details; aria-hidden, since the details say the same in words.
+const oddsBar = () => screen.queryByText("Starting price", { selector: ".odds-caption" });
 
 /** GET /v1/markets/{id} answering these, one per read, the last one again and again. */
 function marketReads(...answers: (Market | (() => Response))[]) {
@@ -43,6 +45,9 @@ describe("the market page", () => {
     expect(details("Funding")).toBe("1,000 credits");
     expect(screen.getByRole("link", { name: "All markets" })).toHaveAttribute("href", "/markets");
     expect(screen.queryByRole("region", { name: "Run the market" })).not.toBeInTheDocument();
+    expect(screen.getByText(/^Closes in /)).toBeInTheDocument();
+    expect(oddsBar()).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Buy shares" })).toBeInTheDocument();
   });
 
   it("names the outcome and the dates of a resolved market", async () => {
@@ -52,6 +57,16 @@ describe("the market page", () => {
     expect(screen.getByText("Closed", { selector: "dt" })).toBeInTheDocument();
     expect(screen.getByText("Resolved", { selector: "dt" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Run the market" })).not.toBeInTheDocument();
+    // The starting price bar would read as odds still in play.
+    expect(oddsBar()).not.toBeInTheDocument();
+    expect(details("Starting price")).toBe("YES 0.50, NO 0.50");
+  });
+
+  it("shows no starting price bar over a closed market either", async () => {
+    marketReads(market({ status: "closed", closedAt: "2027-03-31T12:00:00Z", version: 3 }));
+    renderApp({ user: traderOidc(), path: PATH });
+    expect(await screen.findByText("Closed", { selector: "dd" })).toBeInTheDocument();
+    expect(oddsBar()).not.toBeInTheDocument();
   });
 
   it("tells a trader that a draft is not there yet", async () => {

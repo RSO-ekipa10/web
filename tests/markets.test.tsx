@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { CreateMarketRequest } from "../src/api/markets";
 import { closeTimeFrom, localFieldValue } from "../src/pages/markets/CreateMarketForm";
 import { contractHandler, problem, reply, unavailable } from "./support/contract";
-import { market, MARKET_ID, quietHandlers, tenantAdminOidc, traderOidc } from "./support/fixtures";
+import { market, MARKET_ID, organization, otherOrganization, quietHandlers, tenantAdminOidc, traderOidc } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
@@ -39,6 +39,11 @@ describe("the market list", () => {
     ]);
     expect(screen.getByRole("link", { name: market().question })).toHaveAttribute("href", `/markets/${MARKET_ID}`);
     expect(screen.queryByRole("button", { name: "Make a market" })).not.toBeInTheDocument();
+    const table = screen.getByRole("table", { name: "Markets of the organization" });
+    expect(within(table).getByText("Open")).toHaveClass("pill", "pill-open");
+    expect(within(table).getByText("Resolved: NO")).toHaveClass("pill", "pill-resolved", "pill-no");
+    // Only an open market says how far away its close is.
+    expect(within(table).getAllByText(/^in /)).toHaveLength(1);
   });
 
   it("shows a tenant admin the drafts and the funding, and reads further pages on request", async () => {
@@ -57,6 +62,18 @@ describe("the market list", () => {
     await typing().click(screen.getByRole("button", { name: "Load more markets" }));
     expect(await screen.findByText("2,500 credits")).toBeInTheDocument();
     expect(cursors).toEqual([null, "next-1"]);
+  });
+
+  it("names the organization of the session, the one a new market goes into", async () => {
+    server.use(
+      contractHandler("listMyOrganizations", () =>
+        reply(200, { items: [organization({ role: "tenant-admin" }), otherOrganization()], nextCursor: null, identityPending: false }),
+      ),
+    );
+    renderApp({ user: tenantAdminOidc(), path: "/markets" });
+
+    expect(await screen.findByText("Markets of Acme Traders")).toBeInTheDocument();
+    expect(screen.queryByText("Markets of Globex")).not.toBeInTheDocument();
   });
 
   it.each([

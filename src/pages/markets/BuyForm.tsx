@@ -7,6 +7,7 @@ import { getQuote, placeOrder } from "../../api/trading";
 import type { Order, Quote, Side } from "../../api/trading";
 import { useBalanceSignal } from "../../components/BalanceContext";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
+import { Stat } from "../../components/Stat";
 import { StatusMessage } from "../../components/StatusMessage";
 import { formatCredits, formatMicro, formatMicroCredits } from "../../lib/format";
 import { formatPrice, formatShares, maxAveragePriceFor } from "../../lib/units";
@@ -14,6 +15,12 @@ import { useIdempotencyKey } from "../../lib/use-idempotency-key";
 import { AMOUNT_RULE, AmountField, parseAmount } from "../wallet/AmountField";
 
 const SIDES: readonly Side[] = ["YES", "NO"];
+
+/**
+ * Amounts one tap away; any other is typed. Small, because the market maker's offers on a market funded with 1,000
+ * credits take only about 60 credits a side.
+ */
+export const QUICK_AMOUNTS: readonly number[] = [10, 20, 30, 50];
 
 const isMarketNotOpen = (error: unknown): boolean => error instanceof ApiError && error.code === "market_not_open";
 
@@ -117,37 +124,45 @@ export function BuyForm({ marketId, onMarketChanged }: BuyFormProps) {
 
   const advice = failure ? adviceFor(failure.error) : null;
   return (
-    <section className="card" aria-labelledby="buy-heading" aria-busy={busy !== null}>
+    <section className="card ticket" aria-labelledby="buy-heading" aria-busy={busy !== null}>
       <h2 id="buy-heading">Buy shares</h2>
       <form noValidate onSubmit={(event) => void askQuote(event)}>
         <fieldset className="side-choice">
           <legend>Side</legend>
           {SIDES.map((value) => (
-            <label key={value}>
+            <label key={value} className={`side side-${value.toLowerCase()}`}>
               <input type="radio" name="buy-side" value={value} checked={side === value} disabled={busy !== null} onChange={() => setSide(value)} /> {value}
             </label>
           ))}
         </fieldset>
         <AmountField id="buy-amount" label="Credits to spend" value={amountText} error={fieldError} disabled={busy !== null} onChange={setAmountText} />
-        <button type="submit" className="button button-quiet" disabled={busy !== null}>
+        <div className="quick-amounts" role="group" aria-label="Quick amounts">
+          {QUICK_AMOUNTS.map((value) => (
+            <button key={value} type="button" className={amount === value ? "chip chip-active" : "chip"} disabled={busy !== null} onClick={() => setAmountText(String(value))}>
+              {value.toLocaleString("en-US")}
+            </button>
+          ))}
+        </div>
+        <button type="submit" className="button button-quiet button-block" disabled={busy !== null}>
           Get a quote
         </button>
       </form>
       {shownQuote ? (
-        <div className="quote">
+        <div className={`quote quote-${shownQuote.side.toLowerCase()}`}>
           {priceMoved ? <p role="status">The price moved since the last quote. This is the new one.</p> : null}
-          <dl className="details">
-            <dt>Shares</dt>
-            <dd>
+          <dl className="stats stats-compact">
+            <Stat label="Shares">
               {formatShares(shownQuote.sharesMicro)} {shownQuote.side}
-            </dd>
-            <dt>Average price</dt>
-            <dd>{formatPrice(shownQuote.averagePriceMicro)}</dd>
-            <dt>Cost</dt>
-            <dd>{formatMicro(shownQuote.costMicro)} credits</dd>
+            </Stat>
+            <Stat label="Average price">{formatPrice(shownQuote.averagePriceMicro)}</Stat>
+            <Stat label="Cost">{formatMicro(shownQuote.costMicro)} credits</Stat>
+            {/* A winning share pays one credit. */}
+            <Stat label={`If ${shownQuote.side} wins`} className="stat-payout">
+              {formatShares(shownQuote.sharesMicro)} credits
+            </Stat>
           </dl>
           <p className="hint">The buy goes through only at an average price of at most {formatPrice(maxAveragePriceFor(shownQuote.averagePriceMicro))}.</p>
-          <button type="button" className="button" disabled={busy !== null} onClick={() => void buy(shownQuote)}>
+          <button type="button" className={`button button-block button-${shownQuote.side.toLowerCase()}`} disabled={busy !== null} onClick={() => void buy(shownQuote)}>
             Buy {shownQuote.side} for {formatCredits(shownQuote.amount)}
           </button>
         </div>

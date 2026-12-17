@@ -95,6 +95,30 @@ describe("buying shares", () => {
     await vi.waitFor(() => expect(portfolioReads).toBeGreaterThan(before));
   });
 
+  it("takes a quick amount and says what the shares pay if the side wins", async () => {
+    showMarket(market());
+    server.use(
+      contractHandler("getQuote", ({ query }) => {
+        expect(Object.fromEntries(query)).toEqual({ marketId: MARKET_ID, side: "NO", amount: "50" });
+        return reply(200, quote({ side: "NO", amount: 50, sharesMicro: 131_578_947, costMicro: 50_000_000, averagePriceMicro: 380_000, worstPriceMicro: 390_000 }));
+      }),
+    );
+    renderApp({ user: traderOidc(), path: PATH });
+
+    const user = typing();
+    const region = await form();
+    await user.click(within(region).getByRole("radio", { name: "NO" }));
+    // A market funded with 1,000 credits takes about 60 a side, so every shortcut fits it.
+    expect(within(screen.getByRole("group", { name: "Quick amounts" })).getAllByRole("button").map((chip) => chip.textContent)).toEqual(["10", "20", "30", "50"]);
+    await user.click(within(region).getByRole("button", { name: "50" }));
+    expect(within(region).getByLabelText("Credits to spend")).toHaveValue("50");
+    await user.click(within(region).getByRole("button", { name: "Get a quote" }));
+    // A winning share pays one credit, so the payout is the shares, rounded down as they are.
+    expect(await screen.findByText("If NO wins", { selector: "dt" })).toBeInTheDocument();
+    expect(screen.getByText("131.57 credits", { selector: "dd" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Buy NO for 50 credits" })).toBeInTheDocument();
+  });
+
   it("checks the amount before asking for a quote", async () => {
     let quotes = 0;
     showMarket(market());
