@@ -68,3 +68,19 @@ export function auditQuery(filters: AuditFilters): Record<string, QueryValue> {
  */
 export const listAuditEntries = (api: ApiClient, filters: AuditFilters, cursor: string | null, signal?: AbortSignal): Promise<Page<AuditEntry>> =>
   api.get<Page<AuditEntry>>("/v1/audit", { ...auditQuery(filters), cursor }, signal);
+
+/** What recomputing the hash chain found. */
+export interface VerifyResult {
+  /** No entry is wrong; a log without entries holds too. */
+  valid: boolean;
+  /** How many entries were read: all of them, those after a wrong one too. */
+  entries: number;
+  /** The number of the first wrong entry; after a removed one, the entry that follows the gap. */
+  brokenAtSeq: number | null;
+}
+
+/**
+ * Audit reads every entry of the tenant again: the numbers without a gap, each entry naming the hash of the one before,
+ * each hash that of its entry. It runs only a few checks at once; one too many gets 503 verify_busy with the wait.
+ */
+export const verifyAuditChain = (api: ApiClient): Promise<VerifyResult> => api.get<VerifyResult>("/v1/audit/verify");

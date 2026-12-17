@@ -323,6 +323,132 @@ describe("the audit log, when the service refuses", () => {
   });
 });
 
+describe("the check of the audit log's chain", () => {
+  const check = () => screen.findByRole("button", { name: "Check the log" });
+
+  /** A check whose answer waits until the test lets it go. */
+  function slowCheck(result: { valid: boolean; entries: number; brokenAtSeq: number | null }) {
+    const queries: string[][] = [];
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      contractHandler("verifyAuditChain", async ({ query }) => {
+        queries.push(Array.from(query.keys()));
+        await gate;
+        return reply(200, result);
+      }),
+    );
+    return { queries, release: () => release() };
+  }
+
+  it("asks only on request, and says that the log is intact and how many entries were read", async () => {
+    const slow = slowCheck({ valid: true, entries: 1204, brokenAtSeq: null });
+    openLog();
+    const button = await check();
+    expect(slow.queries).toEqual([]);
+
+    await typing().click(button);
+
+    expect(await screen.findByText("Checking every entry...")).toBeInTheDocument();
+    expect(button).toBeDisabled();
+    // A browser takes the focus from a button that is switched off.
+    button.blur();
+    slow.release();
+    expect(await screen.findByText("The log is intact: 1,204 entries checked, each chained to the one before.")).toHaveAttribute("role", "status");
+    expect(button).toBeEnabled();
+    await waitFor(() => expect(button).toHaveFocus());
+    expect(screen.queryByText("Checking every entry...")).not.toBeInTheDocument();
+    expect(slow.queries).toEqual([[]]);
+  });
+
+  it("leaves the focus where the admin moved it while the check ran", async () => {
+    const slow = slowCheck({ valid: true, entries: 3, brokenAtSeq: null });
+    openLog();
+    const user = typing();
+    await user.click(await check());
+    await user.click(screen.getByLabelText("Actor"));
+
+    slow.release();
+
+    expect(await screen.findByText(/^The log is intact/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Actor")).toHaveFocus();
+  });
+
+  it.each([
+    [1, "The log is intact: 1 entry checked, each chained to the one before."],
+    [0, "Nothing to check yet: the log has no entries."],
+  ])("counts %i entries in words", async (entries, words) => {
+    server.use(contractHandler("verifyAuditChain", () => reply(200, { valid: true, entries, brokenAtSeq: null })));
+    openLog();
+    await typing().click(await check());
+    expect(await screen.findByText(words)).toBeInTheDocument();
+  });
+
+  it("names the first entry of a broken log", async () => {
+    server.use(contractHandler("verifyAuditChain", () => reply(200, { valid: false, entries: 12, brokenAtSeq: 9 })));
+    openLog();
+    await typing().click(await check());
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The log is broken");
+    expect(alert).toHaveTextContent("The first entry that does not fit is number 9: it was changed after it was written, or an entry before it was changed or removed.");
+    expect(alert).toHaveTextContent("12 entries read.");
+    expect(screen.queryByText(/^The log is intact/)).not.toBeInTheDocument();
+  });
+
+  it("says that the log is broken even when the service names no entry", async () => {
+    server.use(contractHandler("verifyAuditChain", () => reply(200, { valid: false, entries: 1, brokenAtSeq: null })));
+    openLog();
+    await typing().click(await check());
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("An entry was changed or removed after it was written.");
+    expect(alert).toHaveTextContent("1 entry read.");
+  });
+
+  it("gives the wait when audit runs as many checks as it allows, and checks on the next press", async () => {
+    let busy = true;
+    server.use(contractHandler("verifyAuditChain", () => (busy ? unavailable("verify_busy", 20) : reply(200, { valid: true, entries: 3, brokenAtSeq: null }))));
+    openLog();
+    const user = typing();
+    await user.click(await check());
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The log could not be checked");
+    expect(alert).toHaveTextContent("Try again in about 20 seconds.");
+    expect(screen.getByText("Audit runs only a few checks at a time, and yours did not start.")).toBeInTheDocument();
+
+    busy = false;
+    await user.click(await check());
+
+    expect(await screen.findByText(/^The log is intact: 3 entries checked/)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(/yours did not start/)).not.toBeInTheDocument();
+  });
+
+  it("shows any other refusal in the service's words, and drops the last result for a new check", async () => {
+    let allowed = true;
+    server.use(
+      contractHandler("verifyAuditChain", () =>
+        allowed ? reply(200, { valid: true, entries: 3, brokenAtSeq: null }) : reply(403, problem(403, "Forbidden", { code: "forbidden", detail: "The role tenant-admin is needed." })),
+      ),
+    );
+    openLog();
+    const user = typing();
+    await user.click(await check());
+    expect(await screen.findByText(/^The log is intact/)).toBeInTheDocument();
+
+    allowed = false;
+    await user.click(await check());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The role tenant-admin is needed.");
+    expect(screen.queryByText(/^The log is intact/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/yours did not start/)).not.toBeInTheDocument();
+  });
+});
+
 describe("the audit log's words and filters", () => {
   it.each([
     [OPENED, "Market opened"],
