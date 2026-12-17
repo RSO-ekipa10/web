@@ -71,6 +71,10 @@ export function BuyForm({ marketId, onMarketChanged }: BuyFormProps) {
   const [order, setOrder] = useState<Order | null>(null);
 
   const amount = parseAmount(amountText);
+  const changeAmount = (value: string) => {
+    setAmountText(value);
+    setFieldError(null);
+  };
   // A quote is good only for the side and the amount it was made for.
   const shownQuote = quote !== null && quote.side === side && quote.amount === amount ? quote : null;
 
@@ -135,10 +139,10 @@ export function BuyForm({ marketId, onMarketChanged }: BuyFormProps) {
             </label>
           ))}
         </fieldset>
-        <AmountField id="buy-amount" label="Credits to spend" value={amountText} error={fieldError} disabled={busy !== null} onChange={setAmountText} />
+        <AmountField id="buy-amount" label="Credits to spend" value={amountText} error={fieldError} disabled={busy !== null} onChange={changeAmount} />
         <div className="quick-amounts" role="group" aria-label="Quick amounts">
           {QUICK_AMOUNTS.map((value) => (
-            <button key={value} type="button" className={amount === value ? "chip chip-active" : "chip"} disabled={busy !== null} onClick={() => setAmountText(String(value))}>
+            <button key={value} type="button" className={amount === value ? "chip chip-active" : "chip"} disabled={busy !== null} onClick={() => changeAmount(String(value))}>
               {value.toLocaleString("en-US")}
             </button>
           ))}

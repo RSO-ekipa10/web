@@ -62,11 +62,15 @@ export function WithdrawForm({ withdrawable = null }: { withdrawable?: number | 
   }
 
   const advice = adviceFor(failure);
+  const changeAmount = (value: string) => {
+    setAmountText(value);
+    setFieldError(null);
+  };
   return (
     <form className="card" noValidate aria-labelledby="withdraw-heading" aria-busy={sending} onSubmit={(event) => void submit(event)}>
       <h2 id="withdraw-heading">Withdraw</h2>
       <p>The credits leave your balance first and are then paid out; a payout that fails puts them back.</p>
-      <AmountField id="withdraw-amount" label="Credits to withdraw" value={amountText} error={fieldError} disabled={sending} onChange={setAmountText} />
+      <AmountField id="withdraw-amount" label="Credits to withdraw" value={amountText} error={fieldError} disabled={sending} onChange={changeAmount} />
       <button type="submit" className="button" disabled={sending}>
         Withdraw
       </button>

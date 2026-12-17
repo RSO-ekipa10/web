@@ -107,6 +107,23 @@ describe("deposit", () => {
     expect(screen.getByLabelText("Credits to deposit")).toHaveAttribute("aria-invalid", "true");
   });
 
+  it.each([
+    ["Credits to deposit", "Go to payment"],
+    ["Credits to withdraw", "Withdraw"],
+  ])("states the rule once and drops the error as soon as %s changes", async (label, button) => {
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await submit(label, "0", button);
+    const field = screen.getByLabelText(label);
+    expect(field).toHaveAccessibleDescription("1 credit is 1 euro cent. Enter a whole number of credits from 1 to 1,000,000.");
+
+    const user = typing();
+    await user.clear(field);
+    await user.type(field, "100");
+    expect(field).not.toHaveAttribute("aria-invalid");
+    expect(screen.queryByText(/Enter a whole number/, { selector: "p.field-error" })).not.toBeInTheDocument();
+    expect(field).toHaveAccessibleDescription("100 credits (EUR 1.00). 1 credit is 1 euro cent.");
+  });
+
   it("sends the same key again after a 503, so the service finishes the first try", async () => {
     const keys: string[] = [];
     server.use(

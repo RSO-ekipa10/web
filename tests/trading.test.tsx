@@ -130,6 +130,18 @@ describe("buying shares", () => {
     expect(quotes).toBe(0);
   });
 
+  it("drops the amount's error once another amount is picked, and states the rule once", async () => {
+    showMarket(market());
+    renderApp({ user: traderOidc(), path: PATH });
+
+    const user = await askQuote("YES", "0");
+    const field = screen.getByLabelText("Credits to spend");
+    expect(field).toHaveAccessibleDescription("1 credit is 1 euro cent. Enter a whole number of credits from 1 to 1,000,000.");
+    await user.click(within(screen.getByRole("group", { name: "Quick amounts" })).getByRole("button", { name: "20" }));
+    expect(field).not.toHaveAttribute("aria-invalid");
+    expect(field).toHaveAccessibleDescription("20 credits (EUR 0.20). 1 credit is 1 euro cent.");
+  });
+
   it("hides a quote once the side or the amount changes", async () => {
     showMarket(market());
     server.use(contractHandler("getQuote", () => reply(200, quote())));

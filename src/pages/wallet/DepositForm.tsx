@@ -80,11 +80,15 @@ export function DepositForm() {
   }
 
   const busy = phase !== "idle";
+  const changeAmount = (value: string) => {
+    setAmountText(value);
+    setFieldError(null);
+  };
   return (
     <form className="card" noValidate aria-labelledby="deposit-heading" aria-busy={busy} onSubmit={(event) => void submit(event)}>
       <h2 id="deposit-heading">Deposit</h2>
       <p>You pay on the payment provider&apos;s page and come back here afterwards.</p>
-      <AmountField id="deposit-amount" label="Credits to deposit" value={amountText} error={fieldError} disabled={busy} onChange={setAmountText} />
+      <AmountField id="deposit-amount" label="Credits to deposit" value={amountText} error={fieldError} disabled={busy} onChange={changeAmount} />
       <button type="submit" className="button" disabled={busy}>
         Go to payment
       </button>
