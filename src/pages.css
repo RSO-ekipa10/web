@@ -642,6 +642,19 @@ td .pill {
   color: var(--ink-soft);
 }
 
+/* The two ways in share the row, and stack when the card gets narrow. */
+.sign-in .actions {
+  margin: 0;
+}
+
+.sign-in .actions .button {
+  flex: 1 1 9rem;
+}
+
+.sign-in .hint {
+  margin: 1rem 0 0;
+}
+
 /* One-time codes, payloads and the rest */
 
 /* A one-time code: large, selectable as a whole. */

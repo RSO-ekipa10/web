@@ -8,7 +8,7 @@ gateway serves it as the backend of `/` (Service `web`) and routes `/v1/...` to 
 
 | Area | Pages | Status |
 |---|---|---|
-| Shell | sign-in, menu by role, "not allowed", "page not found", login callback, API client | done |
+| Shell | sign-in and sign-up at the identity provider, menu by role, "not allowed", "page not found", login callback, API client | done |
 | Tenants | profile with every membership, join with an invite code, a new organization, switching between organizations; platform admin (tenants, suspend and reactivate), tenant admin (invites, members and roles); the banner of a suspended organization | done |
 | Payments | wallet (balance, deposit, withdraw) and the two return pages of the payment provider | done |
 | Trading | the balance in the header and on the wallet; buying YES or NO on a market's page; portfolio (balance, positions, funded markets; prices later) | started |
@@ -92,6 +92,14 @@ is secret. When one is missing or wrong, the app stops and names it.
   verifier and sends its S256 challenge; `signinSilent` uses the refresh token when there is one; `signoutRedirect` drops
   the stored user and sends `id_token_hint` and `post_logout_redirect_uri`. A test builds a real sign-in request from our
   settings and checks the challenge.
+- **Sign-up.** The sign-in page offers "Create account" next to "Sign in". It is the same authorization request with
+  the OpenID Connect parameter `prompt=create` (`login(returnTo, { create: true })`; the library takes `prompt` as an
+  argument of `signinRedirect`), for which Keycloak shows its sign-up form for the client `web` instead of the login
+  form; the realm allows registration and verifies the e-mail address. The form asks for no password: Keycloak mails
+  the new address a link and asks for the password once the link was followed, then returns to `<origin>/auth/callback`
+  exactly like a login, so the app has no sign-up page or callback of its own. The page says so in one line, because
+  only a confirmed address can create an organization. The new user comes back to the address that was asked for,
+  without an organization yet; `/` then leads to the join page.
 - **Return addresses.** `<origin>/auth/callback` after the login, `<origin>/` after the logout; the realm allows
   `${CHANCE_WEB_URL}/*`. The page to return to travels in the login state, so only a path of this app is accepted.
   Back from the app can return to the identity provider, which then sends its spent callback again; a callback that
