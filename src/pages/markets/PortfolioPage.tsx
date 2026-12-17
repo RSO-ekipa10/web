@@ -2,16 +2,25 @@ import { Link } from "react-router";
 import type { FundedMarket, MarketStatus, PortfolioPosition } from "../../api/trading";
 import { useAuth } from "../../auth/AuthContext";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
+import { Stat } from "../../components/Stat";
 import { StatusMessage } from "../../components/StatusMessage";
 import { Time } from "../../components/Time";
 import { formatCredits, formatMicro, formatMicroCredits } from "../../lib/format";
 import { usePortfolio } from "../use-portfolio";
 
 const STATUS_LABELS: Record<MarketStatus, string> = { funded: "Opening", open: "Open", closed: "Closed", resolved: "Resolved" };
-const statusLabel = (status: MarketStatus | null): string => (status === null ? "Unknown yet" : STATUS_LABELS[status]);
+
+/** Trading's status of a market; one it has not learnt yet has none. */
+function statusPill(status: MarketStatus | null) {
+  return <span className={`pill pill-${status === "funded" ? "opening" : (status ?? "unknown")}`}>{status === null ? "Unknown yet" : STATUS_LABELS[status]}</span>;
+}
 
 /** The market's page; a market trading has not learnt yet has no question, so its id stands in. */
-const questionOf = (market: { question: string | null; marketId: string }) => <Link to={`/markets/${market.marketId}`}>{market.question ?? <code>{market.marketId}</code>}</Link>;
+const questionOf = (market: { question: string | null; marketId: string }) => (
+  <Link className="market-link" to={`/markets/${market.marketId}`}>
+    {market.question ?? <code>{market.marketId}</code>}
+  </Link>
+);
 
 /**
  * What the user holds in the organization of the session (GET /v1/trading/portfolio): the balance, what may be
@@ -36,11 +45,11 @@ export function PortfolioPage() {
       ) : null}
       {portfolio ? (
         <>
-          <dl className="details">
-            <dt>Balance</dt>
-            <dd>{formatMicroCredits(portfolio.balanceMicro)}</dd>
-            <dt>You can withdraw</dt>
-            <dd>{formatCredits(portfolio.withdrawableCredits)}</dd>
+          <dl className="stats">
+            <Stat label="Balance" className="stat-feature">
+              {formatMicroCredits(portfolio.balanceMicro)}
+            </Stat>
+            <Stat label="You can withdraw">{formatCredits(portfolio.withdrawableCredits)}</Stat>
           </dl>
           <h2>Your markets</h2>
           <Positions positions={portfolio.positions} />
@@ -59,9 +68,11 @@ export function PortfolioPage() {
 function Positions({ positions }: { positions: PortfolioPosition[] }) {
   if (positions.length === 0) {
     return (
-      <p>
-        You hold no shares yet. <Link to="/wallet">Deposit credits</Link> and buy YES or NO in one of <Link to="/markets">your organization's markets</Link>.
-      </p>
+      <div className="empty">
+        <p>
+          You hold no shares yet. <Link to="/wallet">Deposit credits</Link> and buy YES or NO in one of <Link to="/markets">your organization's markets</Link>.
+        </p>
+      </div>
     );
   }
   return (
@@ -81,10 +92,14 @@ function Positions({ positions }: { positions: PortfolioPosition[] }) {
           {positions.map((position) => (
             <tr key={position.marketId}>
               <th scope="row">{questionOf(position)}</th>
-              <td>{formatMicro(position.yesMicro)}</td>
-              <td>{formatMicro(position.noMicro)}</td>
-              <td>{statusLabel(position.status)}</td>
-              <td>{position.closeTime ? <Time value={position.closeTime} /> : "-"}</td>
+              <td data-label="YES shares" className={position.yesMicro > 0 ? "shares-yes" : "shares-none"}>
+                {formatMicro(position.yesMicro)}
+              </td>
+              <td data-label="NO shares" className={position.noMicro > 0 ? "shares-no" : "shares-none"}>
+                {formatMicro(position.noMicro)}
+              </td>
+              <td data-label="Status">{statusPill(position.status)}</td>
+              <td data-label="Closes">{position.closeTime ? <Time value={position.closeTime} /> : "-"}</td>
             </tr>
           ))}
         </tbody>
@@ -111,9 +126,9 @@ function Funded({ markets }: { markets: FundedMarket[] }) {
           {markets.map((market) => (
             <tr key={market.marketId}>
               <th scope="row">{questionOf(market)}</th>
-              <td>{market.fundingMicro === null ? "-" : formatMicroCredits(market.fundingMicro)}</td>
-              <td>{market.returnedMicro === null ? "Not settled yet" : formatMicroCredits(market.returnedMicro)}</td>
-              <td>{statusLabel(market.status)}</td>
+              <td data-label="Funding">{market.fundingMicro === null ? "-" : formatMicroCredits(market.fundingMicro)}</td>
+              <td data-label="Returned">{market.returnedMicro === null ? "Not settled yet" : formatMicroCredits(market.returnedMicro)}</td>
+              <td data-label="Status">{statusPill(market.status)}</td>
             </tr>
           ))}
         </tbody>

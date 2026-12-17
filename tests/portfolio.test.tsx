@@ -36,9 +36,9 @@ describe("portfolio", () => {
     const table = screen.getByRole("table", { name: "The markets you hold shares in" });
     const rain = within(table).getByRole("row", { name: /Will it rain on Friday/ });
     expect(within(rain).getByText("12.5")).toBeInTheDocument();
-    expect(within(rain).getByText("Open")).toBeInTheDocument();
+    expect(within(rain).getByText("Open")).toHaveClass("pill", "pill-open");
     const unknown = within(table).getByRole("row", { name: new RegExp(OTHER_MARKET) });
-    expect(within(unknown).getByText("Unknown yet")).toBeInTheDocument();
+    expect(within(unknown).getByText("Unknown yet")).toHaveClass("pill", "pill-unknown");
     expect(within(unknown).getByText("3")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Markets you funded" })).not.toBeInTheDocument();
   });
