@@ -269,8 +269,14 @@ describe("the guard", () => {
   it("opens a page the role allows", async () => {
     renderApp({ user: tenantAdminOidc(), path: "/audit" });
     expect(await heading("Audit log")).toBeInTheDocument();
-    expect(screen.getByText("Coming soon.").closest("p")).toHaveTextContent("Coming soon. A record of who changed what in the organization will be here.");
     await titled("Audit log");
+  });
+
+  it("says what is coming on a page that is not built yet", async () => {
+    renderApp({ user: traderOidc(), path: "/market-data" });
+    expect(await heading("Market data")).toBeInTheDocument();
+    expect(screen.getByText("Coming soon.").closest("p")).toHaveTextContent("Coming soon. Price history and charts of the markets will be here.");
+    await titled("Market data");
   });
 
   it("points a user without a tenant to the invite code", async () => {

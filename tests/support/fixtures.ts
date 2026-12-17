@@ -1,3 +1,4 @@
+import type { AuditEntry } from "../../src/api/audit";
 import type { Market } from "../../src/api/markets";
 import type { Deposit, Withdrawal } from "../../src/api/payments";
 import type { Me, Member, MyOrganization, Tenant, TenantListItem } from "../../src/api/tenants";
@@ -131,6 +132,26 @@ export const organization = (overrides: Partial<MyOrganization> = {}): MyOrganiz
 export const otherOrganization = (overrides: Partial<MyOrganization> = {}): MyOrganization =>
   organization({ alias: OTHER_TENANT_ID, tenantId: OTHER_TENANT_ID, name: "Globex", slug: "globex", role: "tenant-admin", ...overrides });
 
+export const CORRELATION_ID = "6b1f0c2a-9d3e-4f5a-8b7c-0d1e2f3a4b5c";
+
+/** An entry of the audit log: the signed-in admin opened the market of the fixtures. */
+export const auditEntry = (overrides: Partial<AuditEntry> = {}): AuditEntry => ({
+  seq: 7,
+  eventId: "e7a1c3d5-2b4f-4a6c-9e8d-1f3b5d7a9c0e",
+  eventType: "si.chance.markets.MarketOpened.v1",
+  source: "/chance/markets",
+  subject: MARKET_ID,
+  actor: USER_ID,
+  occurredAt: CREATED_AT,
+  recordedAt: "2026-11-11T10:00:02Z",
+  correlationId: CORRELATION_ID,
+  causationId: "c4d5e6f7-a8b9-4c0d-8e1f-2a3b4c5d6e7f",
+  payload: { marketId: MARKET_ID, tenantId: TENANT_ID, actorId: USER_ID, fundingAmount: 1000 },
+  prevHash: "5e".repeat(32),
+  hash: "a7".repeat(32),
+  ...overrides,
+});
+
 /** Calm answers to what the pages read on their own, for tests about something else. */
 export const quietHandlers = () => [
   contractHandler("getMe", () => reply(200, me())),
@@ -139,4 +160,5 @@ export const quietHandlers = () => [
   contractHandler("listMyOrganizations", () => reply(200, { items: [], nextCursor: null, identityPending: false })),
   contractHandler("getPortfolio", () => reply(200, portfolio())),
   contractHandler("listMarkets", emptyPage),
+  contractHandler("listAuditEntries", emptyPage),
 ];

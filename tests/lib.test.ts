@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { isFinalDeposit, isFinalWithdrawal, PENDING_DEPOSIT_KEY, recallDeposit, rememberDeposit } from "../src/api/payments";
 import { formatAmount, formatCredits, formatDateTime, formatEuro, formatRelative, initialsOf } from "../src/lib/format";
 import { isUuid } from "../src/lib/ids";
+import { localFieldMoment, localFieldValue } from "../src/lib/local-time";
 import { isSafeCheckoutUrl } from "../src/lib/navigation";
 import { parseWholeNumber } from "../src/lib/numbers";
 import { pathAfterSwitch } from "../src/organizations/return-path";
@@ -93,6 +94,20 @@ describe("amounts and moments", () => {
     expect(initialsOf("Platform")).toBe("P");
     expect(initialsOf("Željko")).toBe("Ž");
     expect(initialsOf("")).toBe("?");
+  });
+});
+
+describe("a datetime-local field", () => {
+  it("holds a moment as the browser's local time, to the minute", () => {
+    expect(localFieldValue(new Date(2027, 0, 5, 9, 7, 45))).toBe("2027-01-05T09:07");
+    expect(localFieldMoment("2027-01-05T09:07")).toEqual(new Date(2027, 0, 5, 9, 7));
+  });
+
+  it("gives no moment for an empty, half-typed or impossible value", () => {
+    expect(localFieldMoment("")).toBeNull();
+    expect(localFieldMoment("2027-01-15")).toBeNull();
+    expect(localFieldMoment("2027-01-15T12:00:30")).toBeNull();
+    expect(localFieldMoment("2027-13-45T99:99")).toBeNull();
   });
 });
 
