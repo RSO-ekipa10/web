@@ -98,7 +98,8 @@ describe("tenants, for a platform admin", () => {
 
     expect(await screen.findByText("Suspended (Spam wave)")).toBeInTheDocument();
     expect(sent).toEqual({ id: TENANT_ID, body: { reason: "Spam wave" } });
-    expect(screen.getByRole("button", { name: "Reactivate Acme Traders" })).toBeInTheDocument();
+    // The form and its button are gone; the focus stays in the row.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reactivate Acme Traders" })).toHaveFocus());
     expect(within(screen.getByRole("table")).getByText("3")).toBeInTheDocument();
   });
 
@@ -127,6 +128,26 @@ describe("tenants, for a platform admin", () => {
     await user.click(await screen.findByRole("button", { name: "Suspend Acme Traders" }));
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByLabelText("Reason")).not.toBeInTheDocument();
+  });
+
+  it("puts the focus in the reason, and back on the row's button on Cancel or Escape", async () => {
+    const suspended = vi.fn(() => reply(200, tenant({ status: "suspended" })));
+    server.use(contractHandler("listTenants", () => page([tenantRow()])), contractHandler("suspendTenant", suspended));
+    renderApp({ user: platformAdminOidc(), path: "/platform/tenants" });
+    const user = typing();
+    const suspend = await screen.findByRole("button", { name: "Suspend Acme Traders" });
+
+    await user.click(suspend);
+    expect(screen.getByLabelText("Reason")).toHaveFocus();
+    expect(suspend).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(suspend).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    await user.type(screen.getByLabelText("Reason"), "Spam{Escape}");
+    expect(screen.queryByLabelText("Reason")).not.toBeInTheDocument();
+    expect(suspend).toHaveFocus();
+    expect(suspended).not.toHaveBeenCalled();
   });
 
   it("shows a 503 with its wait when the list does not load, and loads it on request", async () => {
@@ -178,6 +199,7 @@ describe("invites, for a tenant admin", () => {
 
     await typing().click(screen.getByRole("button", { name: "I have saved it" }));
     expect(screen.queryByTestId("one-time-code")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create invite" })).toHaveFocus();
   });
 
   it("names the organization of the session, the one the code lets people into", async () => {
@@ -337,6 +359,8 @@ describe("members, for a tenant admin", () => {
     expect(sent).toEqual({ params: { id: TENANT_ID, userId }, body: { role: "tenant-admin" } });
     expect(screen.getByRole("cell", { name: "Tenant admin" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: `Save the role of ${userId}` })).toBeDisabled();
+    // The button that had the focus is disabled now; the row keeps it.
+    expect(screen.getByLabelText(`Role for ${userId}`)).toHaveFocus();
     // On a phone the rows are boxes; the note is part of the member's, not a box of its own.
     expect(screen.getByText(/Saved: Tenant admin/).closest("tr")).toHaveClass("row-note");
   });

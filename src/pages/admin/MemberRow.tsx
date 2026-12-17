@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApi } from "../../api/ApiContext";
 import { changeMemberRole, MEMBER_ROLES, MEMBER_ROLE_LABELS } from "../../api/tenants";
 import type { Member, MemberRole, Membership } from "../../api/tenants";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
 import { Time } from "../../components/Time";
+import { focusLost } from "../../lib/focus";
 
 interface MemberRowProps {
   tenantId: string;
@@ -25,6 +26,17 @@ export function MemberRow({ tenantId, member, isSelf, onlyAdmin = false, locked 
   const [picked, setPicked] = useState<MemberRole>(member.role);
   const [outcome, setOutcome] = useState<Outcome>({ kind: "none" });
   const saving = outcome.kind === "saving";
+  const picker = useRef<HTMLSelectElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const before = useRef(outcome.kind);
+
+  // Saving disables the button, which loses the focus to the page; after the answer the row's picker takes it.
+  useEffect(() => {
+    const was = before.current;
+    before.current = outcome.kind;
+    if (was !== "saving" || outcome.kind === "saving") return;
+    if (focusLost() || document.activeElement === saveButton.current) picker.current?.focus();
+  }, [outcome.kind]);
 
   async function save() {
     setOutcome({ kind: "saving" });
@@ -53,6 +65,7 @@ export function MemberRow({ tenantId, member, isSelf, onlyAdmin = false, locked 
         <td data-label="New role">
           <div className="inline-form">
             <select
+              ref={picker}
               aria-label={`Role for ${member.userId}`}
               aria-describedby={onlyAdmin ? `only-admin-${member.userId}` : undefined}
               value={picked}
@@ -67,6 +80,7 @@ export function MemberRow({ tenantId, member, isSelf, onlyAdmin = false, locked 
             </select>
             <button
               type="button"
+              ref={saveButton}
               className="button button-quiet"
               aria-label={`Save the role of ${member.userId}`}
               disabled={saving || onlyAdmin || locked || picked === member.role}

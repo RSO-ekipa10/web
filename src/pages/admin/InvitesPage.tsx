@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router";
 import { useApi } from "../../api/ApiContext";
@@ -59,6 +59,7 @@ function InviteForm({ tenantId }: { tenantId: string }) {
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
   const [invite, setInvite] = useState<Invite | null>(null);
+  const createButton = useRef<HTMLButtonElement>(null);
 
   const maxUses = parseWholeNumber(uses, INVITE_MAX_USES.min, INVITE_MAX_USES.max);
   const expiresInHours = parseWholeNumber(hours, INVITE_EXPIRY_HOURS.min, INVITE_EXPIRY_HOURS.max);
@@ -111,7 +112,7 @@ function InviteForm({ tenantId }: { tenantId: string }) {
             />
           )}
         </Field>
-        <button type="submit" className="button" disabled={sending || suspended}>
+        <button type="submit" ref={createButton} className="button" disabled={sending || suspended}>
           Create invite
         </button>
         {suspended ? <p className="hint">No new invites while the organization is suspended.</p> : null}
@@ -120,7 +121,15 @@ function InviteForm({ tenantId }: { tenantId: string }) {
       {failure ? <ProblemDisplay error={failure} heading="No invite was created" /> : null}
       {advice ? <p className="hint">{advice}</p> : null}
       {invite ? (
-        <OneTimeCode title="Invite code" code={invite.code} onDismiss={() => setInvite(null)}>
+        <OneTimeCode
+          title="Invite code"
+          code={invite.code}
+          onDismiss={() => {
+            // The box with the focus goes away; the next invite starts where this one did.
+            createButton.current?.focus();
+            setInvite(null);
+          }}
+        >
           <InviteDetails invite={invite} />
         </OneTimeCode>
       ) : null}

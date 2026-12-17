@@ -206,6 +206,27 @@ describe("making a market", () => {
     expect(await screen.findByText(/Your organization is suspended/)).toBeInTheDocument();
   });
 
+  it("closes on Cancel without sending anything, and gives the focus back to the button that opened it", async () => {
+    let sent = 0;
+    server.use(contractHandler("createMarket", () => (sent++, reply(201, market()))));
+    await openForm();
+    setValue("Question", "Will the ECB cut its interest rates by 31 March 2027?");
+    await typing().click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(screen.queryByRole("form", { name: "New market" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Make a market" })).toHaveFocus();
+    expect(sent).toBe(0);
+  });
+
+  it("puts the focus in its first field, and closes on Escape as well", async () => {
+    await openForm();
+    expect(field("Question")).toHaveFocus();
+    await typing().keyboard("{Escape}");
+
+    expect(screen.queryByRole("form", { name: "New market" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Make a market" })).toHaveFocus();
+  });
+
   it("makes no market while the organization is suspended, and says why", async () => {
     server.use(
       contractHandler("listMyOrganizations", () => reply(200, { items: [organization({ role: "tenant-admin", status: "suspended" })], nextCursor: null, identityPending: false })),

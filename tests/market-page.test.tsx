@@ -240,6 +240,31 @@ describe("running a market", () => {
     expect(screen.queryByRole("region", { name: "Run the market" })).not.toBeInTheDocument();
   });
 
+  it("moves the focus into the question, back to its button on Cancel or Escape, and to the heading once the market moved on", async () => {
+    marketReads(market());
+    server.use(contractHandler("closeMarket", () => reply(200, market({ status: "closed", closedAt: "2027-03-31T12:00:00Z", version: 3 }))));
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    const user = typing();
+    const close = within(await actions()).getByRole("button", { name: "Close trading" });
+
+    await user.click(close);
+    expect(screen.getByRole("button", { name: "Close it" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    const again = screen.getByRole("button", { name: "Close trading" });
+    expect(again).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("group", { name: "Confirm" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("group", { name: "Confirm" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close trading" })).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText("Closed", { selector: "dd" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Run the market" })).toHaveFocus();
+  });
+
   it("reads the balance after a resolution until trading has paid out, then stops", async () => {
     useFakeClock();
     const closed = market({ status: "closed", closedAt: "2027-03-31T12:00:00Z", version: 3 });

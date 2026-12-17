@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useApi } from "../../api/ApiContext";
 import { listMarkets } from "../../api/markets";
@@ -30,13 +30,21 @@ export function MarketsPage() {
   const suspended = useCurrentSuspended();
   const formOpen = isAdmin && making && !suspended;
 
+  // The form takes the place of the button that opened it; once it closes, the focus goes back there.
+  const makeButton = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(formOpen);
+  useEffect(() => {
+    if (wasOpen.current && !formOpen) makeButton.current?.focus();
+    wasOpen.current = formOpen;
+  }, [formOpen]);
+
   return (
     <section>
       <div className="page-header">
         <h1>Markets</h1>
         {isAdmin && !formOpen ? (
           <div className="page-actions">
-            <button type="button" className="button" disabled={suspended} onClick={() => setMaking(true)}>
+            <button type="button" className="button" ref={makeButton} disabled={suspended} onClick={() => setMaking(true)}>
               <Icon name="plus" />
               Make a market
             </button>
@@ -45,7 +53,7 @@ export function MarketsPage() {
       </div>
       {organization ? <p className="page-lede">{`Markets of ${organization.name}`}</p> : null}
       {isAdmin && suspended ? <p className="hint">No new markets while the organization is suspended.</p> : null}
-      {formOpen ? <CreateMarketForm /> : null}
+      {formOpen ? <CreateMarketForm onCancel={() => setMaking(false)} /> : null}
       <MarketList isAdmin={isAdmin} />
     </section>
   );
