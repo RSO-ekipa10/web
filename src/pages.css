@@ -327,7 +327,9 @@ td .pill {
   color: var(--no);
 }
 
-.pill-closed {
+/* An open market past its close time looks closed: neither takes buys. */
+.pill-closed,
+.pill-ended {
   background: var(--panel-soft);
   color: var(--ink-soft);
 }

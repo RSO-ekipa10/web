@@ -1,11 +1,12 @@
 import type { Market } from "../../api/markets";
 import { formatStartingPrice, noStartingPrice } from "../../lib/units";
-import { marketStatusText } from "./wording";
+import { marketStatusText, tradingEnded } from "./wording";
 
-type StatusOf = Pick<Market, "status" | "outcome">;
+type StatusOf = Pick<Market, "status" | "outcome" | "closeTime">;
 
-/** The classes of a status pill; a resolved market takes the colour of its outcome. */
-export function marketStatusClass(market: StatusOf): string {
+/** The classes of a status pill; a resolved market takes the colour of its outcome, one past its close time looks closed. */
+export function marketStatusClass(market: StatusOf, now: number = Date.now()): string {
+  if (tradingEnded(market, now)) return "pill pill-ended";
   const outcome = market.status === "resolved" && market.outcome ? ` pill-${market.outcome.toLowerCase()}` : "";
   return `pill pill-${market.status}${outcome}`;
 }

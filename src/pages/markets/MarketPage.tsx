@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { Link, useLocation, useParams } from "react-router";
 import { useApi } from "../../api/ApiContext";
 import { ApiError } from "../../api/errors";
@@ -16,11 +17,33 @@ import { formatStartingPrice, noStartingPrice } from "../../lib/units";
 import { AdminActions } from "./AdminActions";
 import { BuyForm } from "./BuyForm";
 import { marketStatusClass, OddsBar } from "./MarketVisuals";
-import { marketStatusText } from "./wording";
+import { marketStatusText, tradingEnded } from "./wording";
 
 /** While trading funds a market (202, "opening") the page reads it again this often, at most this many times (a minute). */
 export const OPENING_POLL_MS = 2000;
 export const OPENING_POLL_MAX = 30;
+
+/** Why a trader cannot buy any more; winnings go into the balance, which the portfolio shows. */
+function traderNotice(market: Market, ended: boolean): ReactNode {
+  if (ended) {
+    return "Trading ended at the close time, so nothing more can be bought. A tenant admin closes and resolves the market next; each winning share then pays one credit into your balance.";
+  }
+  if (market.status === "closed") {
+    return (
+      <>
+        Trading has ended. Once the market is resolved, each winning share pays one credit into your balance; what you hold is in <Link to="/portfolio">your portfolio</Link>.
+      </>
+    );
+  }
+  if (market.status === "resolved") {
+    return (
+      <>
+        Trading has ended. Each {market.outcome ?? "winning"} share pays one credit into your balance, shown in <Link to="/portfolio">your portfolio</Link>.
+      </>
+    );
+  }
+  return null;
+}
 
 interface Loaded {
   market: Market | null;
@@ -38,6 +61,7 @@ export function MarketPage() {
   const [loaded, setLoaded] = useState<Loaded>({ market: null, error: null, loading: true });
   const [round, setRound] = useState(0);
   const openingReads = useRef(0);
+  const noticeRef = useRef<HTMLParagraphElement>(null);
   const reload = useCallback(() => {
     setLoaded((previous) => ({ ...previous, loading: true }));
     setRound((value) => value + 1);
@@ -80,7 +104,17 @@ export function MarketPage() {
   const { market, error, loading } = loaded;
   const isAdmin = user?.roles.includes("tenant-admin") ?? false;
   const isTrader = user?.roles.includes("trader") ?? false;
-  const buying = market !== null && isTrader && market.status === "open";
+  // Trading refuses buys from the close time on, even before an admin closes the market.
+  const ended = market !== null && tradingEnded(market);
+  const buying = market !== null && isTrader && market.status === "open" && !ended;
+
+  // When trading reports the market closed, the buy form goes and its focus with it; the notice that replaces it takes
+  // the focus, so a screen reader says why. Focus elsewhere on the page stays where it is.
+  const wasBuying = useRef(buying);
+  useEffect(() => {
+    if (wasBuying.current && !buying && document.activeElement === document.body) noticeRef.current?.focus();
+    wasBuying.current = buying;
+  }, [buying]);
 
   if (!market) {
     if (loading) return <StatusMessage>Loading the market...</StatusMessage>;
@@ -109,6 +143,7 @@ export function MarketPage() {
     );
   }
 
+  const notice = isTrader ? traderNotice(market, ended) : null;
   return (
     <section aria-busy={loading}>
       <Link className="back-link" to="/markets">
@@ -121,7 +156,7 @@ export function MarketPage() {
         {market.status === "open" || market.status === "draft" ? (
           <p className="market-meta">
             <Icon name="clock" />
-            Closes {formatRelative(market.closeTime)}
+            {ended ? "Trading ended" : "Closes"} {formatRelative(market.closeTime)}
           </p>
         ) : null}
         {/* Only the starting price is known; next to a closed or resolved market it would read as live odds. */}
@@ -162,10 +197,13 @@ export function MarketPage() {
               </Stat>
             ) : null}
           </dl>
-          {isTrader && (market.status === "closed" || market.status === "resolved") ? (
-            <p>
-              Trading has ended. What you hold and what it paid out are in <Link to="/portfolio">your portfolio</Link>.
+          {notice ? (
+            <p className="notice-box" ref={noticeRef} tabIndex={-1}>
+              {notice}
             </p>
+          ) : null}
+          {isAdmin && !isTrader && market.status === "open" && !ended ? (
+            <p className="notice">Tenant admins run the organization's markets and do not trade in them.</p>
           ) : null}
           {isAdmin && user ? (
             <AdminActions market={market} userId={user.id} onChange={(next) => setLoaded({ market: next, error: null, loading: false })} onStale={reload} />

@@ -14,6 +14,7 @@ import { usePagedList } from "../../lib/use-paged-list";
 import { currentOrganization, useOrganizations } from "../../organizations/OrganizationsContext";
 import { CreateMarketForm } from "./CreateMarketForm";
 import { MarketStatusPill } from "./MarketVisuals";
+import { tradingEnded } from "./wording";
 
 /**
  * The organization's markets from the markets service, newest first. A trader sees the open, closed and resolved ones; a
@@ -97,7 +98,7 @@ function MarketList({ isAdmin }: { isAdmin: boolean }) {
                 </td>
                 <td data-label="Trading closes">
                   <Time value={market.closeTime} />
-                  {market.status === "open" ?<span className="cell-note">{formatRelative(market.closeTime)}</span> : null}
+                  {market.status === "open" && !tradingEnded(market) ? <span className="cell-note">{formatRelative(market.closeTime)}</span> : null}
                 </td>
                 {isAdmin ? <td data-label="Funding">{formatCredits(market.fundingAmount)}</td> : null}
               </tr>

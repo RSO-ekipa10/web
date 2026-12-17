@@ -8,6 +8,7 @@ import { useBalanceSignal } from "../../components/BalanceContext";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
 import { formatCredits } from "../../lib/format";
+import { tradingEnded } from "./wording";
 
 type Action = { kind: "open" } | { kind: "close" } | { kind: "resolve"; outcome: Outcome };
 
@@ -126,6 +127,7 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
   }
   if (buttons === null && failure === null) return null;
 
+  const overdue = tradingEnded(market);
   const advice = failure ? adviceFor(failure.error) : null;
   return (
     <section className="card" aria-labelledby="admin-actions-heading" aria-busy={busy}>
@@ -143,7 +145,10 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
           </div>
         </div>
       ) : (
-        <div className="actions">{buttons}</div>
+        <>
+          {overdue ? <p className="hint">The close time has passed, so nobody can buy any more. Close the market, then resolve it.</p> : null}
+          <div className="actions">{buttons}</div>
+        </>
       )}
       {busy ? <StatusMessage>Sending...</StatusMessage> : null}
       {failure ? <ProblemDisplay error={failure.error} heading={`The market was not ${DONE_WORDS[failure.action.kind]}`} /> : null}

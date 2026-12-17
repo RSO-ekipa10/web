@@ -230,8 +230,31 @@ describe("buying shares", () => {
     renderApp({ user: traderOidc(), path: PATH });
 
     await askQuote("NO", "10");
-    expect(await screen.findByText(/Trading has ended/)).toBeInTheDocument();
+    const notice = await screen.findByText(/Trading has ended/);
     expect(screen.queryByRole("region", { name: "Buy shares" })).not.toBeInTheDocument();
+    expect(reads()).toBe(2);
+    // The form held the focus; the notice in its place takes it, so it is read out.
+    expect(notice).toHaveFocus();
+  });
+
+  it("hides the form once trading says the close time has passed, though markets still says open", async () => {
+    // Only Date is faked: the page compares the close time with the clock as it renders.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2030-06-01T11:00:00Z"));
+    const reads = showMarket(market({ closeTime: "2030-06-01T12:00:00Z" }));
+    server.use(
+      contractHandler("getQuote", () =>
+        reply(409, { ...problem(409, "Conflict", { code: "market_not_open", detail: "The market is past its close time" }), marketStatus: "open" }),
+      ),
+    );
+    renderApp({ user: traderOidc(), path: PATH });
+
+    await form();
+    vi.setSystemTime(new Date("2030-06-01T13:00:00Z"));
+    await askQuote("YES", "10");
+    expect(await screen.findByText(/^Trading ended at the close time/)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Buy shares" })).not.toBeInTheDocument();
+    expect(screen.getByText("Trading ended", { selector: "dd" })).toBeInTheDocument();
     expect(reads()).toBe(2);
   });
 

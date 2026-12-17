@@ -12,6 +12,8 @@ import { server } from "./support/server";
 const typing = () => userEvent.setup({ delay: null });
 const PATH = `/markets/${MARKET_ID}`;
 const OTHER_ADMIN = "b1c2d3e4-0000-4000-8000-000000000099";
+// Long gone: markets keeps such a market "open" until an admin closes it, but trading takes no buys any more.
+const PAST = "2020-01-01T12:00:00Z";
 
 beforeEach(() => server.use(...quietHandlers()));
 
@@ -50,6 +52,28 @@ describe("the market page", () => {
     expect(screen.getByRole("heading", { name: "Buy shares" })).toBeInTheDocument();
   });
 
+  it("tells a tenant admin why an open market has no buy form", async () => {
+    marketReads(market());
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    expect(await screen.findByText("Tenant admins run the organization's markets and do not trade in them.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Buy shares" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["closed", market({ status: "closed", closedAt: "2027-03-31T12:00:00Z", version: 3 }), "Trading has ended. Once the market is resolved, each winning share pays one credit into your balance"],
+    [
+      "resolved",
+      market({ status: "resolved", outcome: "NO", closedAt: "2027-03-31T12:00:00Z", resolvedAt: "2027-04-01T09:00:00Z", version: 4 }),
+      "Trading has ended. Each NO share pays one credit into your balance",
+    ],
+  ])("tells a trader where the payout of a %s market goes", async (_status, ended, text) => {
+    marketReads(ended);
+    renderApp({ user: traderOidc(), path: PATH });
+    const notice = await screen.findByText(new RegExp(`^${text}`));
+    expect(within(notice).getByRole("link", { name: "your portfolio" })).toHaveAttribute("href", "/portfolio");
+    expect(screen.queryByRole("heading", { name: "Buy shares" })).not.toBeInTheDocument();
+  });
+
   it("names the outcome and the dates of a resolved market", async () => {
     marketReads(market({ status: "resolved", outcome: "YES", closedAt: "2027-03-31T12:00:00Z", resolvedAt: "2027-04-01T09:00:00Z", version: 4 }));
     renderApp({ user: tenantAdminOidc(), path: PATH });
@@ -81,6 +105,42 @@ describe("the market page", () => {
     expect(await screen.findByText("Could not load the market")).toBeInTheDocument();
     await typing().click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("heading", { level: 1, name: market().question })).toBeInTheDocument();
+  });
+});
+
+describe("an open market past its close time", () => {
+  it("shows a trader that trading ended, and no buy form", async () => {
+    marketReads(market({ closeTime: PAST }));
+    renderApp({ user: traderOidc(), path: PATH });
+
+    expect(await screen.findByRole("heading", { level: 1, name: market().question })).toBeInTheDocument();
+    expect(details("Status")).toBe("Trading ended");
+    expect(screen.getByText("Trading ended", { selector: "dd" })).toHaveClass("pill", "pill-ended");
+    expect(screen.getByText(/^Trading ended .+ ago$/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Closes /)).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Buy shares" })).not.toBeInTheDocument();
+    expect(screen.getByText(/^Trading ended at the close time, so nothing more can be bought\. A tenant admin closes and resolves the market next/)).toBeInTheDocument();
+  });
+
+  it("asks a tenant admin to close it and then resolve it", async () => {
+    marketReads(market({ closeTime: PAST }));
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+
+    const region = await actions();
+    expect(within(region).getByText("The close time has passed, so nobody can buy any more. Close the market, then resolve it.")).toBeInTheDocument();
+    expect(within(region).getByRole("button", { name: "Close trading" })).toBeInTheDocument();
+    expect(details("Status")).toBe("Trading ended");
+    expect(screen.queryByText(/do not trade in them/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Trading ended at the close time/)).not.toBeInTheDocument();
+  });
+
+  it("gives the hint only while the market is open", async () => {
+    marketReads(market({ closeTime: PAST, status: "closed", closedAt: "2020-01-01T12:05:00Z", version: 3 }));
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+
+    expect(within(await actions()).getByRole("button", { name: "Resolve as YES" })).toBeInTheDocument();
+    expect(details("Status")).toBe("Closed");
+    expect(screen.queryByText(/The close time has passed/)).not.toBeInTheDocument();
   });
 });
 

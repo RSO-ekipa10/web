@@ -9,6 +9,7 @@ import { server } from "./support/server";
 const typing = () => userEvent.setup({ delay: null });
 const MARKET = "8a3e5d10-4b6c-4f2e-9a71-0c5d3b2e1f48";
 const OTHER_MARKET = "1b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b";
+const PAST_MARKET = "2c3d4e5f-6071-4829-9bac-1d2e3f4a5b6c";
 const stat = (label: string) => screen.getByText(label, { selector: "dt" }).nextElementSibling?.textContent;
 
 beforeEach(() => server.use(...quietHandlers()));
@@ -23,7 +24,7 @@ describe("portfolio", () => {
             balanceMicro: 1_250_500_000,
             withdrawableCredits: 1250,
             positions: [
-              { marketId: MARKET, yesMicro: 12_509_999, noMicro: 0, question: "Will it rain on Friday?", status: "open", closeTime: "2026-12-20T12:00:00Z" },
+              { marketId: MARKET, yesMicro: 12_509_999, noMicro: 0, question: "Will it rain on Friday?", status: "open", closeTime: "2099-12-20T12:00:00Z" },
               { marketId: OTHER_MARKET, yesMicro: 0, noMicro: 3_000_000, question: null, status: null, closeTime: null },
             ],
           }),
@@ -66,6 +67,28 @@ describe("portfolio", () => {
     expect(within(table).getByRole("row", { name: /Will it rain/ })).toHaveTextContent("5,000.00 credits (EUR 50.00)1,200.00 credits (EUR 12.00)Resolved");
     expect(within(table).getByRole("row", { name: /Ship by March/ })).toHaveTextContent("Not settled yet");
     expect(screen.getByText(/You hold no shares yet/)).toBeInTheDocument();
+  });
+
+  it("shows a market still open past its close time as trading ended", async () => {
+    server.use(
+      contractHandler("getPortfolio", () =>
+        reply(
+          200,
+          portfolio({
+            positions: [
+              { marketId: PAST_MARKET, yesMicro: 0, noMicro: 4_000_000, question: "Did it snow in 2020?", status: "open", closeTime: "2020-01-01T12:00:00Z" },
+              { marketId: MARKET, yesMicro: 1_000_000, noMicro: 0, question: "Will it rain on Friday?", status: "open", closeTime: "2099-12-20T12:00:00Z" },
+            ],
+          }),
+        ),
+      ),
+    );
+    renderApp({ user: traderOidc(), path: "/portfolio" });
+
+    const table = await screen.findByRole("table", { name: "The markets you hold shares in" });
+    const ended = within(within(table).getByRole("row", { name: /Did it snow/ })).getByText("Trading ended");
+    expect(ended).toHaveClass("pill", "pill-ended");
+    expect(within(within(table).getByRole("row", { name: /Will it rain/ })).getByText("Open")).toHaveClass("pill-open");
   });
 
   it("says when nothing is funded yet, and shows a 503 with a way to try again", async () => {

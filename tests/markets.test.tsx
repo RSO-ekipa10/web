@@ -46,6 +46,22 @@ describe("the market list", () => {
     expect(within(table).getAllByText(/^in /)).toHaveLength(1);
   });
 
+  it("shows an open market past its close time as trading ended, with no countdown", async () => {
+    server.use(
+      contractHandler("listMarkets", () =>
+        reply(200, { items: [market({ closeTime: "2020-01-01T12:00:00Z" }), market({ id: SECOND_ID, question: "Will it snow in Ljubljana on 24 December?" })], nextCursor: null }),
+      ),
+    );
+    renderApp({ user: traderOidc(), path: "/markets" });
+
+    const table = await screen.findByRole("table", { name: "Markets of the organization" });
+    const [, past, open] = within(table).getAllByRole("row");
+    expect(within(past!).getByText("Trading ended")).toHaveClass("pill", "pill-ended");
+    expect(within(past!).queryByText(/ago$/)).not.toBeInTheDocument();
+    expect(within(open!).getByText("Open")).toHaveClass("pill", "pill-open");
+    expect(within(open!).getByText(/^in /)).toBeInTheDocument();
+  });
+
   it("shows a tenant admin the drafts and the funding, and reads further pages on request", async () => {
     const cursors: (string | null)[] = [];
     server.use(

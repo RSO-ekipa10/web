@@ -8,11 +8,13 @@ import { Time } from "../../components/Time";
 import { formatCreditsLikeBalance, formatMicroCredits } from "../../lib/format";
 import { formatShares } from "../../lib/units";
 import { usePortfolio } from "../use-portfolio";
+import { TRADING_ENDED_LABEL, tradingEnded } from "./wording";
 
 const STATUS_LABELS: Record<MarketStatus, string> = { funded: "Opening", open: "Open", closed: "Closed", resolved: "Resolved" };
 
-/** Trading's status of a market; one it has not learnt yet has none. */
-function statusPill(status: MarketStatus | null) {
+/** Trading's status of a market, or "Trading ended" past its close time; the funded markets come without one. */
+function statusPill({ status, closeTime = null }: { status: MarketStatus | null; closeTime?: string | null }) {
+  if (tradingEnded({ status, closeTime })) return <span className="pill pill-ended">{TRADING_ENDED_LABEL}</span>;
   return <span className={`pill pill-${status === "funded" ? "opening" : (status ?? "unknown")}`}>{status === null ? "Unknown yet" : STATUS_LABELS[status]}</span>;
 }
 
@@ -99,7 +101,7 @@ function Positions({ positions }: { positions: PortfolioPosition[] }) {
               <td data-label="NO shares" className={position.noMicro > 0 ? "shares-no" : "shares-none"}>
                 {formatShares(position.noMicro)}
               </td>
-              <td data-label="Status">{statusPill(position.status)}</td>
+              <td data-label="Status">{statusPill(position)}</td>
               <td data-label="Closes">{position.closeTime ? <Time value={position.closeTime} /> : "-"}</td>
             </tr>
           ))}
@@ -129,7 +131,7 @@ function Funded({ markets }: { markets: FundedMarket[] }) {
               <th scope="row">{questionOf(market)}</th>
               <td data-label="Funding">{market.fundingMicro === null ? "-" : formatMicroCredits(market.fundingMicro)}</td>
               <td data-label="Returned">{market.returnedMicro === null ? "Not settled yet" : formatMicroCredits(market.returnedMicro)}</td>
-              <td data-label="Status">{statusPill(market.status)}</td>
+              <td data-label="Status">{statusPill(market)}</td>
             </tr>
           ))}
         </tbody>

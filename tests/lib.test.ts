@@ -3,6 +3,7 @@ import { isFinalDeposit, isFinalWithdrawal, PENDING_DEPOSIT_KEY, recallDeposit, 
 import { formatAmount, formatCredits, formatDateTime, formatEuro, formatRelative, initialsOf } from "../src/lib/format";
 import { isSafeCheckoutUrl } from "../src/lib/navigation";
 import { parseWholeNumber } from "../src/lib/numbers";
+import { marketStatusText, tradingEnded } from "../src/pages/markets/wording";
 import { depositFailureText } from "../src/pages/wallet/wording";
 import { deposit, withdrawal } from "./support/fixtures";
 
@@ -90,6 +91,23 @@ describe("amounts and moments", () => {
     expect(initialsOf("Platform")).toBe("P");
     expect(initialsOf("Željko")).toBe("Ž");
     expect(initialsOf("")).toBe("?");
+  });
+});
+
+describe("a market past its close time", () => {
+  const now = Date.parse("2026-12-14T12:00:00Z");
+
+  it("counts an open market as ended from its close time on", () => {
+    expect(tradingEnded({ status: "open", closeTime: "2026-12-14T12:00:00Z" }, now)).toBe(true);
+    expect(tradingEnded({ status: "open", closeTime: "2026-12-14T12:00:01Z" }, now)).toBe(false);
+    expect(tradingEnded({ status: "closed", closeTime: "2026-12-01T12:00:00Z" }, now)).toBe(false);
+    expect(tradingEnded({ status: "open", closeTime: null }, now)).toBe(false);
+  });
+
+  it("names it apart from an open one", () => {
+    expect(marketStatusText({ status: "open", outcome: null, closeTime: "2026-12-01T12:00:00Z" }, now)).toBe("Trading ended");
+    expect(marketStatusText({ status: "open", outcome: null, closeTime: "2026-12-20T12:00:00Z" }, now)).toBe("Open");
+    expect(marketStatusText({ status: "resolved", outcome: "YES", closeTime: "2026-12-01T12:00:00Z" }, now)).toBe("Resolved: YES");
   });
 });
 
