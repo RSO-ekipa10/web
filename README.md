@@ -155,7 +155,7 @@ buttons off while a request runs.
 | New organization | `/organizations/new` | `POST /v1/tenants`: name (1 to 100 characters) and a slug proposed from it (editable, checked first); the creator is its tenant admin, so the profile then waits for the identity provider as after a join; refusals in the service's words with what to do (verify the address, the limit of organizations, a taken slug, the wait of a 429 or 503) |
 | Tenants | `/platform/tenants` | All tenants or those of one status, oldest first, 20 per page with "Load more tenants", each with its creator, member count and status; Suspend asks for a reason (1 to 500 characters) and `POST /v1/tenants/{id}/suspend`s it, Reactivate sends `POST /v1/tenants/{id}/reactivate`; the row shows the answer |
 | Invites | `/admin/invites` | Names the session's organization under the heading and creates an invite for it (role, 1 to 100 people, 1 to 720 hours; a trader for a week by default) and shows its code once, with a copy button |
-| Wallet | `/wallet` | The balance and what may be withdrawn (read again as a withdrawal moves on); deposit and withdraw, an amount in credits (1 to 1,000,000) with its value in euros under the field; a withdrawal above the withdrawable credits is refused before it is sent |
+| Wallet | `/wallet` | The balance and what may be withdrawn (read again as a withdrawal moves on); deposit and withdraw, an amount in credits (1 to 1,000,000) with its value in euros under the field; a withdrawal above the withdrawable credits is refused before it is sent, one withdrawal runs at a time and each one stays listed |
 | Portfolio | `/portfolio` | The balance, what may be withdrawn, "Your markets" (question linked to its page, YES and NO shares, status, close time; the market id while trading does not know the question) and, for a tenant admin, "Markets you funded" (funding, what came back), all from trading's portfolio; amounts and shares with two decimals, rounded down, and what may be withdrawn printed like the balance; no prices yet |
 | Markets | `/markets` | The markets of the session's organization, named under the heading, from `GET /v1/markets`, newest first, 20 per page with "Load more markets": question (linked to its page), status ("Trading ended" for an open market past its close time), close time, and for a tenant admin the funding and the drafts; a tenant admin's "Make a market" opens the draft form (question 10 to 200 characters, description up to 2,000, close time at least 5 minutes and at most 366 days ahead in the browser's own zone, starting price of YES 0.01 to 0.99, funding 100 to 100,000 credits), checked first; `POST /v1/markets` then opens the draft's page; the service's field errors show under their fields |
 | Market | `/markets/:marketId` | One market from `GET /v1/markets/{id}`: question, description, status (with the outcome once resolved), close time, starting prices of YES and NO (also as a bar until the market closes), funding and the dates; a trader gets "Market not found" for a draft and buys shares while it is open and before its close time. Past the close time trading takes no buys although markets still says "open": the page shows "Trading ended", hides the buy form (also after a `409 market_not_open`, when it reads the market again and the notice in its place takes the focus) and tells the trader that a tenant admin closes and resolves it next; once it is closed or resolved, that each winning share pays one credit into the balance. A tenant admin, who does not trade, is told so on an open market and runs it, each step confirmed first: Open (only the draft's creator, whose credits fund it; a 202 "opening" is read again every 2 s, at most a minute), Close trading, Resolve as YES or NO (past the close time with a hint to close it, then resolve it); refusals with what to do (too few credits, with a link to the wallet; a funding trading refused; a changed state, after which the page reads the market again; a suspended organization) |
@@ -172,8 +172,11 @@ deposit a little after the payment, so the return page reads it until it is fina
 keeps the key, so the next press finishes the same deposit; Back from the provider makes the form usable again.
 
 **Withdrawal.** `POST /v1/withdrawals` answers `202` while under way and the form follows the status every 2 s until it
-is paid out, rejected or refunded (a failed payout is refunded, so it is not final). A `409 insufficient_credits` or a
-`503 trading_unavailable` is stored by the service as a rejected withdrawal, so the next try gets a new key.
+is paid out, rejected or refunded (a failed payout is refunded, so it is not final). One at a time: the button waits
+until the page no longer follows the last one (it is final, or its reads stopped; a read tried again after a `503` still
+counts as following), the amount empties after each accepted one, and every withdrawal of the visit stays listed. A
+`409 insufficient_credits` or a `503 trading_unavailable` is stored by the service as a rejected withdrawal, so the
+next try gets a new key; after a `409` the balance is read again, since it moved elsewhere.
 
 **One key per attempt.** The key stays while the same request is sent again after no answer, a `503` or a `429`, so the
 service finishes the first try instead of making a second deposit or withdrawal; any other answer, or another amount,
@@ -182,10 +185,10 @@ longer; any other failure (a `404`) stops the reading.
 
 **Balance.** A trader or tenant admin sees the balance of the session's organization in the header, from
 `GET /v1/trading/portfolio?limit=1` (the header shows no lists). It is read again on every move to another page and
-whenever a page reports that credits moved (`components/BalanceContext.tsx`): at every status of a withdrawal. Trading
-credits a deposit from the payments event, and funds or settles a market from the markets events, a moment after those
-services answered; so after a deposit succeeded, a market was opened or resolved, the balance is read again at 0, 0.5,
-1.5, 3.5, 7.5 and 15 s until it differs from the one shown. Amounts arrive in micro-units (1 credit is 1,000,000) and
+whenever a page reports that credits moved (`components/BalanceContext.tsx`): at every status of a withdrawal and after
+a withdrawal refused for too few credits. Trading credits a deposit from the payments event, and funds or settles a
+market from the markets events, a moment after those services answered; so after a deposit succeeded, a market was
+opened or resolved, the balance is read again at 0, 0.5, 1.5, 3.5, 7.5 and 15 s until it differs from the one shown. Amounts arrive in micro-units (1 credit is 1,000,000) and
 are printed with two decimals, rounded down so nothing shows more than is held, with integer arithmetic, never through
 a float.
 

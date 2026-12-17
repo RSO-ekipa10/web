@@ -6,7 +6,7 @@ import { BALANCE_RECHECK_PAUSES_MS } from "../src/components/BalanceContext";
 import { formatCreditsLikeBalance, formatMicro, formatMicroCredits } from "../src/lib/format";
 import { DEPOSIT_POLL_MS } from "../src/pages/wallet/DepositReturnPage";
 import { useFakeClock } from "./support/clock";
-import { contractHandler, reply, unavailable } from "./support/contract";
+import { contractHandler, problem, reply, unavailable } from "./support/contract";
 import { deposit, platformAdminOidc, portfolio, quietHandlers, traderOidc, withdrawal } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
@@ -210,6 +210,31 @@ describe("wallet numbers", () => {
 
     await waitFor(() => expect(stat("Balance")).toBe("100.00 credits (EUR 1.00)"));
     expect(stat("You can withdraw")).toBe("100.00 credits (EUR 1.00)");
+  });
+
+  it("reads the balance again after trading refused a withdrawal for too few credits", async () => {
+    let refused = false;
+    server.use(
+      contractHandler("getPortfolio", () => reply(200, credits(refused ? 60 : 960))),
+      contractHandler("createWithdrawal", () => {
+        // Another tab took most of the credits meanwhile.
+        refused = true;
+        return reply(409, problem(409, "Conflict", { code: "insufficient_credits", detail: "The user has too few credits for this withdrawal" }));
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await waitFor(() => expect(stat("You can withdraw")).toBe("960.00 credits (EUR 9.60)"));
+    const user = typing();
+
+    await user.type(screen.getByLabelText("Credits to withdraw"), "500");
+    await user.click(screen.getByRole("button", { name: "Withdraw" }));
+
+    expect(await screen.findByText(/Your balance is too low for this amount/)).toBeInTheDocument();
+    await waitFor(() => expect(stat("You can withdraw")).toBe("60.00 credits (EUR 0.60)"));
+    expect(stat("Balance")).toBe("60.00 credits (EUR 0.60)");
+    expect(await screen.findByRole("link", { name: "Balance: 60.00 credits" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Withdraw" }));
+    expect(await screen.findByText("You can withdraw at most 60 credits now.")).toBeInTheDocument();
   });
 });
 
