@@ -64,8 +64,9 @@ test compares each copy with the service's file when that repository sits next t
 - the access token as a Bearer header, a new `X-Correlation-Id` per request, no cookies and no cached answers;
 - a 401 renews the session once and sends the request again; a second 401 ends the session;
 - an answer that is no success becomes an `ApiError` with the RFC 9457 problem's title, detail, code, fields at fault,
-  `Retry-After` and correlation id; an answer without a problem (a gateway's error page) gets words by its status;
-  `ProblemDisplay` shows it, never raw JSON;
+  `Retry-After`, correlation id and the members a service adds to the problem (`extensions`, such as trading's
+  `maxAmount`); an answer without a problem (a gateway's error page) gets words by its status; `ProblemDisplay` shows
+  it, never raw JSON;
 - deposits and withdrawals send an `Idempotency-Key`; the forms that send one (deposit, withdraw) get it from
   `useIdempotencyKey(scope)`;
 - `request()` also returns the status and the headers, e.g. the `Location` of a `202`.
@@ -191,12 +192,14 @@ a float.
 **Buying.** A trader picks YES or NO and whole credits (1 to 1,000,000; 10, 20, 30 and 50 are one tap away, as the
 market maker's offers on a market funded with 1,000 credits take about 60 a side) and asks for a quote
 (`GET /v1/trading/quote`: shares, average price, cost, and what the shares pay if the side wins); the quote holds only
-for that side and amount. Buy sends `POST /v1/trading/orders` with
-an `Idempotency-Key` (kept while the same order is sent again after no answer, a `503` or a `429`) and
-`maxAveragePriceMicro`, the quoted average plus 1 % rounded up, so trading refuses instead of charging more when the
-offers moved; the form then shows the new quote to buy at. Too few credits, too little liquidity, a market that is no
-longer open (the page reads it again) and a suspended organization are explained. After a buy the new balance and
-position show and the header reads the balance again. Shares print rounded down to two decimals, prices to the cent.
+for that side and amount. Buy sends `POST /v1/trading/orders` with an `Idempotency-Key` (kept while the same order is
+sent again after no answer, a `503` or a `429`, so the quote stays for that) and `maxAveragePriceMicro`, the quoted
+average plus 1 % rounded up, so trading refuses instead of charging more when the offers moved; the form then shows the
+new quote to buy at. Any other refusal removes the quote. Too few credits, a market that is no longer open (the page
+reads it again) and a suspended organization are explained; for too little liquidity the form names the `maxAmount`
+trading sends ("At most 62 credits can be bought right now") and quotes that amount on request. After a buy the new
+balance and position show and the header reads the balance again. Shares print rounded down to two decimals, prices to
+the cent, the price limit to four decimals rounded down, so it never reads higher than the limit sent.
 
 Polling is tested with fake `setTimeout` (`tests/support/clock.ts`), so no test waits for real seconds.
 

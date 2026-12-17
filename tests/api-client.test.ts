@@ -111,6 +111,14 @@ describe("errors", () => {
     expect(error.isRetryable).toBe(false);
   });
 
+  it("keep the members a problem adds to the standard ones, such as the most a buy can take", async () => {
+    const { fetchImpl } = scripted(problemAnswer({ type: "urn:chance:problem:insufficient-liquidity", title: "Conflict", status: 409, code: "insufficient_liquidity", maxAmount: 62 }, 409));
+    const error = (await clientWith(fetchImpl).get("/v1/trading/quote").catch((caught: unknown) => caught)) as ApiError;
+    expect(error).toMatchObject({ code: "insufficient_liquidity", extensions: { maxAmount: 62 } });
+    expect(Object.keys(error.extensions)).toEqual(["maxAmount"]);
+    expect(new ApiError({ status: 409, type: "about:blank", title: "Conflict" }).extensions).toEqual({});
+  });
+
   it("word an answer without a problem by its status, never passing the body on", async () => {
     const { fetchImpl } = scripted(new Response("<html>Bad gateway</html>", { status: 502, headers: { "Content-Type": "text/html" } }), problemAnswer({ title: "Conflict", status: 409 }, 409));
     const client = clientWith(fetchImpl);
@@ -118,6 +126,7 @@ describe("errors", () => {
     const gateway = (await client.get("/v1/me").catch((caught: unknown) => caught)) as ApiError;
     expect(gateway).toMatchObject({ status: 502, title: "The service is not available", detail: "Try again in a moment.", code: null });
     expect(JSON.stringify(gateway)).not.toContain("html");
+    expect(gateway.extensions).toEqual({});
 
     // A problem without a detail stays without one: the generic words are for answers without a problem only.
     const conflict = (await client.get("/v1/me").catch((caught: unknown) => caught)) as ApiError;

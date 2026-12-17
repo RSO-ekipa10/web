@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatPrice, formatShares, formatStartingPrice, maxAveragePriceFor, noStartingPrice, parseStartingPrice } from "../src/lib/units";
+import { formatPrice, formatPriceLimit, formatShares, formatStartingPrice, maxAveragePriceFor, noStartingPrice, parseStartingPrice } from "../src/lib/units";
 
 describe("starting prices", () => {
   it.each([
@@ -31,6 +31,15 @@ describe("prices and shares", () => {
     expect(formatPrice(615_000)).toBe("0.62");
     expect(formatPrice(10_000)).toBe("0.01");
     expect(formatPrice(1_000_000)).toBe("1.00");
+  });
+
+  it("prints a price limit with four decimals, rounded down, so it never promises more than the limit sent", () => {
+    // A limit of 0.548138 refused an average of 0.552544; with two decimals both would read 0.55.
+    expect(formatPriceLimit(548_138)).toBe("0.5481");
+    expect(formatPrice(552_544)).toBe("0.55");
+    expect(formatPriceLimit(618_999)).toBe("0.6189");
+    expect(formatPriceLimit(999_999)).toBe("0.9999");
+    expect(formatPriceLimit(10_000)).toBe("0.0100");
   });
 
   it("prints shares rounded down, so never more than is held", () => {

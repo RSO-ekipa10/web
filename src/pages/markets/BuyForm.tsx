@@ -10,8 +10,8 @@ import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { Stat } from "../../components/Stat";
 import { StatusMessage } from "../../components/StatusMessage";
 import { formatCredits, formatMicro, formatMicroCredits } from "../../lib/format";
-import { formatPrice, formatShares, maxAveragePriceFor } from "../../lib/units";
-import { useIdempotencyKey } from "../../lib/use-idempotency-key";
+import { formatPrice, formatPriceLimit, formatShares, maxAveragePriceFor } from "../../lib/units";
+import { outcomeOpen, useIdempotencyKey } from "../../lib/use-idempotency-key";
 import { AMOUNT_RULE, AmountField, parseAmount } from "../wallet/AmountField";
 
 const SIDES: readonly Side[] = ["YES", "NO"];
@@ -23,6 +23,13 @@ const SIDES: readonly Side[] = ["YES", "NO"];
 export const QUICK_AMOUNTS: readonly number[] = [10, 20, 30, 50];
 
 const isMarketNotOpen = (error: unknown): boolean => error instanceof ApiError && error.code === "market_not_open";
+
+/** The most credits the offers take now, from an insufficient_liquidity answer; null when it does not say. */
+function liquidityLimitOf(error: unknown): number | null {
+  if (!(error instanceof ApiError) || error.code !== "insufficient_liquidity") return null;
+  const most = error.extensions["maxAmount"];
+  return typeof most === "number" && Number.isSafeInteger(most) && most >= 0 ? most : null;
+}
 
 /** What the trader can do about a refusal; the problem display gives trading's own words. */
 function adviceFor(error: unknown) {
@@ -67,7 +74,8 @@ export function BuyForm({ marketId, onMarketChanged }: BuyFormProps) {
   const [quote, setQuote] = useState<Quote | null>(null);
   const [priceMoved, setPriceMoved] = useState(false);
   const [busy, setBusy] = useState<"quote" | "buy" | null>(null);
-  const [failure, setFailure] = useState<{ step: "quote" | "buy"; error: unknown } | null>(null);
+  // The side is kept for the amount the offers can take, which holds for that side only.
+  const [failure, setFailure] = useState<{ step: "quote" | "buy"; error: unknown; side: Side } | null>(null);
   const [order, setOrder] = useState<Order | null>(null);
 
   const amount = parseAmount(amountText);
@@ -83,21 +91,36 @@ export function BuyForm({ marketId, onMarketChanged }: BuyFormProps) {
       setQuote(await getQuote(api, marketId, forSide, forAmount));
     } catch (error) {
       setQuote(null);
-      setFailure({ step: "quote", error });
+      setFailure({ step: "quote", error, side: forSide });
       if (isMarketNotOpen(error)) onMarketChanged();
     }
   }
 
-  async function askQuote(event: FormEvent) {
-    event.preventDefault();
+  async function quoteFor(forSide: Side, forAmount: number) {
+    setBusy("quote");
+    await requote(forSide, forAmount);
+    setBusy(null);
+  }
+
+  function startOver() {
     setFailure(null);
     setOrder(null);
     setPriceMoved(false);
+  }
+
+  async function askQuote(event: FormEvent) {
+    event.preventDefault();
+    startOver();
     setFieldError(amount === null ? AMOUNT_RULE : null);
-    if (amount === null) return;
-    setBusy("quote");
-    await requote(side, amount);
-    setBusy(null);
+    if (amount !== null) await quoteFor(side, amount);
+  }
+
+  /** Takes the amount the offers can fill for the refused side, and quotes it. */
+  async function takeLimit(forSide: Side, most: number) {
+    startOver();
+    setSide(forSide);
+    changeAmount(String(most));
+    await quoteFor(forSide, most);
   }
 
   async function buy(priced: Quote) {
@@ -118,7 +141,10 @@ export function BuyForm({ marketId, onMarketChanged }: BuyFormProps) {
         setPriceMoved(true);
         await requote(request.side, request.amount);
       } else {
-        setFailure({ step: "buy", error });
+        // A refusal answered the quote's buy, so its button goes. After a lost answer or a 503 the quote stays: the
+        // same order goes again under the same key.
+        if (!outcomeOpen(error)) setQuote(null);
+        setFailure({ step: "buy", error, side: request.side });
         if (isMarketNotOpen(error)) onMarketChanged();
       }
     } finally {
@@ -127,6 +153,7 @@ export function BuyForm({ marketId, onMarketChanged }: BuyFormProps) {
   }
 
   const advice = failure ? adviceFor(failure.error) : null;
+  const limit = failure ? liquidityLimitOf(failure.error) : null;
   return (
     <section className="card ticket" aria-labelledby="buy-heading" aria-busy={busy !== null}>
       <h2 id="buy-heading">Buy shares</h2>
@@ -165,7 +192,7 @@ export function BuyForm({ marketId, onMarketChanged }: BuyFormProps) {
               {formatShares(shownQuote.sharesMicro)} credits
             </Stat>
           </dl>
-          <p className="hint">The buy goes through only at an average price of at most {formatPrice(maxAveragePriceFor(shownQuote.averagePriceMicro))}.</p>
+          <p className="hint">The buy goes through only at an average price of at most {formatPriceLimit(maxAveragePriceFor(shownQuote.averagePriceMicro))}.</p>
           <button type="button" className={`button button-block button-${shownQuote.side.toLowerCase()}`} disabled={busy !== null} onClick={() => void buy(shownQuote)}>
             Buy {shownQuote.side} for {formatCredits(shownQuote.amount)}
           </button>
@@ -174,7 +201,20 @@ export function BuyForm({ marketId, onMarketChanged }: BuyFormProps) {
       {busy === "quote" ? <StatusMessage>Getting a quote...</StatusMessage> : null}
       {busy === "buy" ? <StatusMessage>Buying...</StatusMessage> : null}
       {failure ? <ProblemDisplay error={failure.error} heading={failure.step === "quote" ? "No quote" : "Nothing was bought"} /> : null}
-      {advice ? <p>{advice}</p> : null}
+      {failure && limit !== null && limit > 0 ? (
+        <>
+          <p>At most {formatCredits(limit)} can be bought right now.</p>
+          <div className="actions">
+            <button type="button" className="button button-quiet" disabled={busy !== null} onClick={() => void takeLimit(failure.side, limit)}>
+              Get a quote for {formatCredits(limit)}
+            </button>
+          </div>
+        </>
+      ) : limit === 0 ? (
+        <p>The offers cannot take any credits right now. Try again in a moment.</p>
+      ) : advice ? (
+        <p>{advice}</p>
+      ) : null}
       {order ? (
         <p className="success" role="status">
           You bought {formatShares(order.sharesMicro)} {order.side} shares for {formatMicro(order.costMicro)} credits, {formatPrice(order.averagePriceMicro)} each on

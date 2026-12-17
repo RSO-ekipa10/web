@@ -85,7 +85,8 @@ describe("buying shares", () => {
     expect(await screen.findByText("48.95 YES")).toBeInTheDocument();
     expect(screen.getByText("0.61", { selector: "dd" })).toBeInTheDocument();
     expect(screen.getByText("30.00 credits", { selector: "dd" })).toBeInTheDocument();
-    expect(screen.getByText("The buy goes through only at an average price of at most 0.62.")).toBeInTheDocument();
+    // The limit sent, 618,999, rounded down: two decimals would round it up to a price trading refuses.
+    expect(screen.getByText("The buy goes through only at an average price of at most 0.6189.")).toBeInTheDocument();
 
     const before = portfolioReads;
     await user.click(screen.getByRole("button", { name: "Buy YES for 30 credits" }));
@@ -222,6 +223,49 @@ describe("buying shares", () => {
     await user.click(await screen.findByRole("button", { name: "Buy YES for 30 credits" }));
     expect(await screen.findByText("Nothing was bought")).toBeInTheDocument();
     expect(screen.getByText(new RegExp(advice.replace(/\./g, "\\.")))).toBeInTheDocument();
+    // The refused quote goes with its button: buying it again would only be refused again.
+    expect(screen.queryByRole("button", { name: /^Buy / })).not.toBeInTheDocument();
+    expect(screen.queryByText("Average price", { selector: "dt" })).not.toBeInTheDocument();
+  });
+
+  it("says how much the offers can take, and quotes that amount on request", async () => {
+    const asked: string[] = [];
+    showMarket(market());
+    server.use(
+      contractHandler("getQuote", ({ query }) => {
+        asked.push(`${query.get("side")} ${query.get("amount")}`);
+        return query.get("amount") === "100"
+          ? reply(409, { ...problem(409, "Conflict", { code: "insufficient_liquidity", detail: "The offers of the market maker cannot fill this amount now" }), maxAmount: 62 })
+          : reply(200, quote({ side: "NO", amount: 62, costMicro: 62_000_000, sharesMicro: 101_639_344 }));
+      }),
+    );
+    renderApp({ user: traderOidc(), path: PATH });
+
+    const user = await askQuote("NO", "100");
+    expect(await screen.findByText("No quote")).toBeInTheDocument();
+    expect(screen.getByText("At most 62 credits can be bought right now.")).toBeInTheDocument();
+    expect(screen.queryByText(/Try a smaller amount/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Get a quote for 62 credits" }));
+    expect(await screen.findByRole("button", { name: "Buy NO for 62 credits" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Credits to spend")).toHaveValue("62");
+    expect(screen.getByRole("radio", { name: "NO" })).toBeChecked();
+    expect(screen.queryByText("No quote")).not.toBeInTheDocument();
+    expect(asked).toEqual(["NO 100", "NO 62"]);
+  });
+
+  it("says so when the offers can take nothing at all", async () => {
+    showMarket(market());
+    server.use(
+      contractHandler("getQuote", () => reply(200, quote())),
+      contractHandler("placeOrder", () => reply(409, { ...problem(409, "Conflict", { code: "insufficient_liquidity", detail: "No offers" }), maxAmount: 0 })),
+    );
+    renderApp({ user: traderOidc(), path: PATH });
+
+    const user = await askQuote("YES", "30");
+    await user.click(await screen.findByRole("button", { name: "Buy YES for 30 credits" }));
+    expect(await screen.findByText("The offers cannot take any credits right now. Try again in a moment.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Get a quote for / })).not.toBeInTheDocument();
   });
 
   it("explains a suspended organization", async () => {

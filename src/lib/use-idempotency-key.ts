@@ -11,6 +11,12 @@ interface Attempt {
   key: string;
 }
 
+/** Whether a request may have gone through although it failed: no answer at all, a 503 or a 429. */
+export function outcomeOpen(error: unknown): boolean {
+  // Anything that is not an ApiError carries no answer of the service, so keeping the key is the safe side.
+  return !(error instanceof ApiError) || error.isNetworkError || error.isRetryable;
+}
+
 /**
  * One Idempotency-Key per attempt. keyFor(signature) when the user submits, done(error?) when the request ended.
  *
@@ -44,9 +50,7 @@ export function useIdempotencyKey(scope: string) {
       const { attempts, last } = memory.current;
       const signature = last.get(scope);
       if (signature === undefined) return;
-      // Anything that is not an ApiError carries no answer of the service, so keeping the key is the safe side.
-      const outcomeOpen = error !== undefined && (!(error instanceof ApiError) || error.isNetworkError || error.isRetryable);
-      if (outcomeOpen) return;
+      if (error !== undefined && outcomeOpen(error)) return;
       attempts.set(
         scope,
         (attempts.get(scope) ?? []).filter((attempt) => attempt.signature !== signature),
