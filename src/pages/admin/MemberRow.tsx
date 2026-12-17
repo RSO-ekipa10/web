@@ -44,11 +44,11 @@ export function MemberRow({ tenantId, member, isSelf, onlyAdmin = false, onChang
           <code>{member.userId}</code>
           {isSelf ? <span className="badge">you</span> : null}
         </th>
-        <td>{MEMBER_ROLE_LABELS[member.role]}</td>
-        <td>
+        <td data-label="Role">{MEMBER_ROLE_LABELS[member.role]}</td>
+        <td data-label="Joined">
           <Time value={member.joinedAt} />
         </td>
-        <td>
+        <td data-label="New role">
           <div className="inline-form">
             <select
               aria-label={`Role for ${member.userId}`}
@@ -76,14 +76,14 @@ export function MemberRow({ tenantId, member, isSelf, onlyAdmin = false, onChang
         </td>
       </tr>
       {onlyAdmin ? (
-        <tr>
+        <tr className="row-note">
           <td colSpan={4}>
             <p id={`only-admin-${member.userId}`}>You are the only tenant admin. Make another member tenant admin first, then you can change your own role.</p>
           </td>
         </tr>
       ) : null}
       {outcome.kind === "none" ? null : (
-        <tr>
+        <tr className="row-note">
           <td colSpan={4}>
             {outcome.kind === "saving" ? <StatusMessage>Saving the role...</StatusMessage> : null}
             {outcome.kind === "saved" ? (

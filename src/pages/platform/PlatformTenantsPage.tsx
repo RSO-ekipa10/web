@@ -71,8 +71,6 @@ function TenantTable({ list }: { list: PagedList<TenantListItem> }) {
           <thead>
             <tr>
               <th scope="col">Name</th>
-              <th scope="col">Slug</th>
-              <th scope="col">Created by</th>
               <th scope="col">Members</th>
               <th scope="col">Created</th>
               <th scope="col">Status</th>

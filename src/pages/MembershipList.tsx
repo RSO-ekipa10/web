@@ -47,14 +47,16 @@ export function MembershipList({ current }: { current: MyOrganization | null }) 
                 <th scope="row">
                   {organization.name} <span className="hint">{organization.slug}</span>
                 </th>
-                <td>{MEMBER_ROLE_LABELS[organization.role]}</td>
-                <td>{organization.status === "suspended" ? <strong className="status-suspended">Suspended</strong> : "Active"}</td>
-                <td>
+                <td data-label="Role">{MEMBER_ROLE_LABELS[organization.role]}</td>
+                <td data-label="Status">
+                  {organization.status === "suspended" ? <strong className="pill pill-suspended">Suspended</strong> : <span className="pill pill-active">Active</span>}
+                </td>
+                <td data-label="Joined">
                   <Time value={organization.joinedAt} />
                 </td>
                 <td>
                   {organization.alias === current?.alias ? (
-                    "Current"
+                    <span className="pill pill-current">Current</span>
                   ) : (
                     <button
                       type="button"

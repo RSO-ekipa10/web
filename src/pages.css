@@ -95,6 +95,11 @@ td code {
   overflow-wrap: normal;
 }
 
+/* A suspension reason can be long. */
+td .pill {
+  white-space: normal;
+}
+
 .market-link {
   color: var(--ink);
   font-weight: 500;
@@ -124,6 +129,85 @@ td code {
 
 .shares-none {
   color: var(--ink-soft);
+}
+
+/* Narrow screens: each row is a box with its column names beside the values. WebKit then no longer reads the cells as
+   a table, which is the price for not scrolling sideways on a phone. */
+@media (max-width: 40rem) {
+  .table-wrap {
+    overflow: visible;
+    border: 0;
+    background: transparent;
+  }
+
+  .table-wrap thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .table-wrap tbody {
+    display: grid;
+    gap: 0.5rem;
+  }
+
+  .table-wrap tr {
+    display: grid;
+    gap: 0.4rem;
+    padding: 0.8rem 0.9rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+  }
+
+  .table-wrap tbody tr:hover {
+    background: var(--panel);
+  }
+
+  .table-wrap th,
+  .table-wrap td {
+    padding: 0;
+    border: 0;
+  }
+
+  .table-wrap td[data-label] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.25rem 1rem;
+  }
+
+  .table-wrap td[data-label]::before {
+    color: var(--ink-soft);
+    content: attr(data-label);
+    font-size: 0.8125rem;
+  }
+
+  .table-wrap td[data-label] .cell-note {
+    flex-basis: 100%;
+    text-align: right;
+  }
+
+  /* A message row under a row (a role saved, a suspension to confirm) has no box of its own: it sits close under the
+     box of its row, so it does not read as one more entry. */
+  .table-wrap td[colspan] {
+    display: block;
+  }
+
+  .table-wrap tbody tr.row-note,
+  .table-wrap tbody tr.row-note:hover {
+    margin-top: -0.5rem;
+    padding: 0.4rem 0.9rem 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .table-wrap tr.row-note td > :first-child {
+    margin-top: 0;
+  }
 }
 
 /* Lists of details: term beside value on wide screens. */
@@ -518,9 +602,24 @@ td code {
   margin-top: 0;
 }
 
-/* A membership in a suspended organization can be read, not traded in. */
-.status-suspended {
-  color: var(--error-line);
+/* Profile */
+
+.profile-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1rem 1.25rem;
+}
+
+.profile-card .details {
+  flex: 1 1 20rem;
+  margin: 0;
+}
+
+.avatar-large {
+  width: 3rem;
+  height: 3rem;
+  font-size: 1rem;
 }
 
 /* Sign-in */

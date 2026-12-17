@@ -10,7 +10,14 @@ import { Time } from "../../components/Time";
 
 type Step = { kind: "idle" } | { kind: "asking" } | { kind: "saving" } | { kind: "failed"; error: unknown };
 
-/** A tenant of the platform admin's list; suspending asks for the reason first, reactivating happens at once. */
+/** The first characters of an id tell creators apart in a list; the whole id is in the title. */
+const SHORT_ID = 8;
+
+/**
+ * A tenant of the platform admin's list; suspending asks for the reason first, reactivating happens at once. Five
+ * columns, the slug under the name and the creator under the date, so that the status and the action stay in view
+ * next to the menu at 1024 pixels.
+ */
 export function TenantRow({ tenant, onChanged }: { tenant: TenantListItem; onChanged: (changed: Tenant) => void }) {
   const api = useApi();
   const [step, setStep] = useState<Step>({ kind: "idle" });
@@ -42,19 +49,23 @@ export function TenantRow({ tenant, onChanged }: { tenant: TenantListItem; onCha
   return (
     <>
       <tr>
-        <th scope="row">{tenant.name}</th>
-        <td>
-          <code>{tenant.slug}</code>
+        <th scope="row">
+          {tenant.name}{" "}
+          <span className="cell-note">
+            <code>{tenant.slug}</code>
+          </span>
+        </th>
+        <td data-label="Members">{tenant.memberCount}</td>
+        <td data-label="Created">
+          <Time value={tenant.createdAt} />{" "}
+          <span className="cell-note">
+            by <code title={tenant.createdBy}>{tenant.createdBy.slice(0, SHORT_ID)}</code>
+          </span>
         </td>
-        <td>
-          <code>{tenant.createdBy}</code>
-        </td>
-        <td>{tenant.memberCount}</td>
-        <td>
-          <Time value={tenant.createdAt} />
-        </td>
-        <td>
-          {suspended ? `Suspended${tenant.suspendedReason ? ` (${tenant.suspendedReason})` : ""}` : "Active"}
+        <td data-label="Status">
+          <span className={suspended ? "pill pill-suspended" : "pill pill-active"}>
+            {suspended ? `Suspended${tenant.suspendedReason ? ` (${tenant.suspendedReason})` : ""}` : "Active"}
+          </span>
         </td>
         <td>
           {suspended ? (
@@ -69,8 +80,8 @@ export function TenantRow({ tenant, onChanged }: { tenant: TenantListItem; onCha
         </td>
       </tr>
       {step.kind === "idle" ? null : (
-        <tr>
-          <td colSpan={7}>
+        <tr className="row-note">
+          <td colSpan={5}>
             {step.kind === "asking" ? (
               <form noValidate className="inline-form" aria-label={`Suspend ${tenant.name}`} onSubmit={confirm}>
                 <Field id={`reason-${tenant.id}`} label="Reason" hint="The tenant's members and the audit log see it." error={checked ? reasonError : null}>

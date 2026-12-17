@@ -10,6 +10,7 @@ import { OneTimeCode } from "../../components/OneTimeCode";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
 import { parseWholeNumber } from "../../lib/numbers";
+import { currentOrganization, useOrganizations } from "../../organizations/OrganizationsContext";
 import { InviteDetails } from "../InviteDetails";
 
 const USES_ERROR = `Enter a whole number from ${INVITE_MAX_USES.min} to ${INVITE_MAX_USES.max}.`;
@@ -18,9 +19,13 @@ const HOURS_ERROR = `Enter a whole number of hours from ${INVITE_EXPIRY_HOURS.mi
 /** A tenant admin makes an invite code for their own tenant; the code is on screen once. */
 export function InvitesPage() {
   const { user } = useAuth();
+  const { organizations } = useOrganizations();
+  // An admin of several organizations must see which one the code opens.
+  const organization = currentOrganization(organizations, user?.tenantId);
   return (
     <section>
       <h1>Invites</h1>
+      {organization ? <p className="page-lede">{`For ${organization.name}`}</p> : null}
       <p>Whoever enters an invite code joins your tenant with the role it gives. Only a hash of the code is stored, so write it down when it appears.</p>
       {/* The route needs a tenant; the guard keeps everyone else out before this renders. */}
       {user?.tenantId ? <InviteForm tenantId={user.tenantId} /> : null}

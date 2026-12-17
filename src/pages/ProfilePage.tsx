@@ -4,6 +4,7 @@ import { useAuth } from "../auth/AuthContext";
 import { ROLE_LABELS } from "../auth/roles";
 import { ProblemDisplay } from "../components/ProblemDisplay";
 import { StatusMessage } from "../components/StatusMessage";
+import { initialsOf } from "../lib/format";
 import { currentOrganization, useOrganizations } from "../organizations/OrganizationsContext";
 import { MembershipList, SwitchToNew } from "./MembershipList";
 import { useMe } from "./use-me";
@@ -73,45 +74,50 @@ export function ProfilePage() {
       ) : null}
       {loading && !me ? <StatusMessage>Loading your profile...</StatusMessage> : null}
       {me ? (
-        <dl className="details">
-          <dt>Name</dt>
-          <dd>{user?.name}</dd>
-          {user?.email ? (
-            <>
-              <dt>E-mail</dt>
-              <dd>{user.email}</dd>
-            </>
-          ) : null}
-          <dt>User id</dt>
-          <dd>
-            <code>{me.userId}</code>
-          </dd>
-          <dt>Organization</dt>
-          <dd>
-            {current ? (
+        <div className="card profile-card">
+          <span className="avatar avatar-large" aria-hidden="true">
+            {initialsOf(user?.name ?? "")}
+          </span>
+          <dl className="details">
+            <dt>Name</dt>
+            <dd>{user?.name}</dd>
+            {user?.email ? (
               <>
-                {current.name} <span className="hint">{current.slug}</span> <code className="hint">{current.tenantId}</code>
+                <dt>E-mail</dt>
+                <dd>{user.email}</dd>
               </>
-            ) : me.tenantId ? (
-              <code>{me.tenantId}</code>
-            ) : organizations.length > 0 ? (
-              "None in this session. Switch to one of your organizations below."
-            ) : (
+            ) : null}
+            <dt>User id</dt>
+            <dd>
+              <code>{me.userId}</code>
+            </dd>
+            <dt>Organization</dt>
+            <dd>
+              {current ? (
+                <>
+                  {current.name} <span className="hint">{current.slug}</span> <code className="hint">{current.tenantId}</code>
+                </>
+              ) : me.tenantId ? (
+                <code>{me.tenantId}</code>
+              ) : organizations.length > 0 ? (
+                "None in this session. Switch to one of your organizations below."
+              ) : (
+                <>
+                  None yet. With an invite code you can <Link to="/join">join an organization</Link>, or{" "}
+                  <Link to="/organizations/new">create your own</Link>.
+                </>
+              )}
+            </dd>
+            <dt>Role in the organization</dt>
+            <dd>{me.role ? MEMBER_ROLE_LABELS[me.role] : "None"}</dd>
+            {user?.roles.includes("platform-admin") ? (
               <>
-                None yet. With an invite code you can <Link to="/join">join an organization</Link>, or{" "}
-                <Link to="/organizations/new">create your own</Link>.
+                <dt>Platform role</dt>
+                <dd>{ROLE_LABELS["platform-admin"]}</dd>
               </>
-            )}
-          </dd>
-          <dt>Role in the organization</dt>
-          <dd>{me.role ? MEMBER_ROLE_LABELS[me.role] : "None"}</dd>
-          {user?.roles.includes("platform-admin") ? (
-            <>
-              <dt>Platform role</dt>
-              <dd>{ROLE_LABELS["platform-admin"]}</dd>
-            </>
-          ) : null}
-        </dl>
+            ) : null}
+          </dl>
+        </div>
       ) : null}
       {me ? <SyncNotice phase={phase} onRecheck={recheck} onRefresh={refreshNow} /> : null}
       <MembershipList current={current} />
