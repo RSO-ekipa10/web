@@ -84,13 +84,13 @@ describe("buying shares", () => {
     const user = await askQuote("YES", "30");
     expect(await screen.findByText("48.95 YES")).toBeInTheDocument();
     expect(screen.getByText("0.61", { selector: "dd" })).toBeInTheDocument();
-    expect(screen.getByText("30 credits", { selector: "dd" })).toBeInTheDocument();
+    expect(screen.getByText("30.00 credits", { selector: "dd" })).toBeInTheDocument();
     expect(screen.getByText("The buy goes through only at an average price of at most 0.62.")).toBeInTheDocument();
 
     const before = portfolioReads;
     await user.click(screen.getByRole("button", { name: "Buy YES for 30 credits" }));
-    expect(await screen.findByText(/You bought 48.95 YES shares for 30 credits, 0.61 each on average/)).toBeInTheDocument();
-    expect(screen.getByText(/You now hold 48.95 YES and 0.00 NO/)).toBeInTheDocument();
+    expect(await screen.findByText(/You bought 48.95 YES shares for 30.00 credits, 0.61 each on average/)).toBeInTheDocument();
+    expect(screen.getByText(/You now hold 48.95 YES and 0.00 NO; your balance is 2,470.00 credits \(EUR 24.70\)\./)).toBeInTheDocument();
     expect(orders).toEqual([{ body: { marketId: MARKET_ID, side: "YES", amount: 30, maxAveragePriceMicro: 618_999 }, key: expect.stringMatching(/.{8,}/) }]);
     await vi.waitFor(() => expect(portfolioReads).toBeGreaterThan(before));
   });

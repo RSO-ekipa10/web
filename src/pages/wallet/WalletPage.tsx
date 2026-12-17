@@ -1,5 +1,5 @@
 import { Stat } from "../../components/Stat";
-import { formatCredits, formatMicroCredits } from "../../lib/format";
+import { formatCreditsLikeBalance, formatMicroCredits } from "../../lib/format";
 import { usePortfolio } from "../use-portfolio";
 import { DepositForm } from "./DepositForm";
 import { WithdrawForm } from "./WithdrawForm";
@@ -15,7 +15,7 @@ export function WalletPage() {
           <Stat label="Balance" className="stat-feature">
             {formatMicroCredits(portfolio.balanceMicro)}
           </Stat>
-          <Stat label="You can withdraw">{formatCredits(portfolio.withdrawableCredits)}</Stat>
+          <Stat label="You can withdraw">{formatCreditsLikeBalance(portfolio.withdrawableCredits)}</Stat>
         </dl>
       ) : null}
       {/* The forms work without it; trading checks the amount anyway. */}

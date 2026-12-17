@@ -9,6 +9,7 @@ import { server } from "./support/server";
 const typing = () => userEvent.setup({ delay: null });
 const MARKET = "8a3e5d10-4b6c-4f2e-9a71-0c5d3b2e1f48";
 const OTHER_MARKET = "1b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b";
+const stat = (label: string) => screen.getByText(label, { selector: "dt" }).nextElementSibling?.textContent;
 
 beforeEach(() => server.use(...quietHandlers()));
 
@@ -22,7 +23,7 @@ describe("portfolio", () => {
             balanceMicro: 1_250_500_000,
             withdrawableCredits: 1250,
             positions: [
-              { marketId: MARKET, yesMicro: 12_500_000, noMicro: 0, question: "Will it rain on Friday?", status: "open", closeTime: "2026-12-20T12:00:00Z" },
+              { marketId: MARKET, yesMicro: 12_509_999, noMicro: 0, question: "Will it rain on Friday?", status: "open", closeTime: "2026-12-20T12:00:00Z" },
               { marketId: OTHER_MARKET, yesMicro: 0, noMicro: 3_000_000, question: null, status: null, closeTime: null },
             ],
           }),
@@ -31,15 +32,17 @@ describe("portfolio", () => {
     );
     renderApp({ user: traderOidc(), path: "/portfolio" });
 
-    expect(await screen.findByText("1,250.5 credits (EUR 12.50)")).toBeInTheDocument();
-    expect(screen.getByText("1,250 credits")).toBeInTheDocument();
-    const table = screen.getByRole("table", { name: "The markets you hold shares in" });
+    const table = await screen.findByRole("table", { name: "The markets you hold shares in" });
+    expect(stat("Balance")).toBe("1,250.50 credits (EUR 12.50)");
+    expect(stat("You can withdraw")).toBe("1,250.00 credits (EUR 12.50)");
+    // Shares print like the buy form's: two decimals, rounded down.
     const rain = within(table).getByRole("row", { name: /Will it rain on Friday/ });
-    expect(within(rain).getByText("12.5")).toBeInTheDocument();
+    expect(within(rain).getByText("12.50")).toBeInTheDocument();
+    expect(within(rain).getByText("0.00")).toBeInTheDocument();
     expect(within(rain).getByText("Open")).toHaveClass("pill", "pill-open");
     const unknown = within(table).getByRole("row", { name: new RegExp(OTHER_MARKET) });
     expect(within(unknown).getByText("Unknown yet")).toHaveClass("pill", "pill-unknown");
-    expect(within(unknown).getByText("3")).toBeInTheDocument();
+    expect(within(unknown).getByText("3.00")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Markets you funded" })).not.toBeInTheDocument();
   });
 
@@ -60,7 +63,7 @@ describe("portfolio", () => {
     renderApp({ user: tenantAdminOidc(), path: "/portfolio" });
 
     const table = await screen.findByRole("table", { name: "The markets you funded" });
-    expect(within(table).getByRole("row", { name: /Will it rain/ })).toHaveTextContent("5,000 credits (EUR 50.00)1,200 credits (EUR 12.00)Resolved");
+    expect(within(table).getByRole("row", { name: /Will it rain/ })).toHaveTextContent("5,000.00 credits (EUR 50.00)1,200.00 credits (EUR 12.00)Resolved");
     expect(within(table).getByRole("row", { name: /Ship by March/ })).toHaveTextContent("Not settled yet");
     expect(screen.getByText(/You hold no shares yet/)).toBeInTheDocument();
   });

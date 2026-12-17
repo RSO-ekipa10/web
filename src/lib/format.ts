@@ -27,24 +27,32 @@ export function formatDateTime(value: string): string {
 }
 
 const MICRO = 1_000_000;
+const HUNDREDTH = 10_000;
 
 /**
- * Micro-units (trading counts 1 credit or 1 share as 1,000,000) as a decimal, exactly: integer arithmetic only, since
- * a float would print 0.30000000000000004. Up to 6 decimals, trailing zeros dropped: 12,500,000 -> "12.5".
+ * Micro-units (trading counts 1 credit or 1 share as 1,000,000) with two decimals, rounded toward zero so nothing shows
+ * more than is held: 9,840,335,694 -> "9,840.33", -2,250,000 -> "-2.25". Remainders only, no float division, so the
+ * rounding stays exact up to Number.MAX_SAFE_INTEGER.
  */
 export function formatMicro(micro: number): string {
-  const sign = micro < 0 ? "-" : "";
   const value = Math.abs(micro);
   const fraction = value % MICRO;
   const whole = (value - fraction) / MICRO;
-  const decimals = fraction === 0 ? "" : `.${String(fraction).padStart(6, "0").replace(/0+$/, "")}`;
-  return `${sign}${whole.toLocaleString("en-US")}${decimals}`;
+  const hundredths = (fraction - (fraction % HUNDREDTH)) / HUNDREDTH;
+  // Less than a hundredth below zero prints as 0.00, without a sign.
+  const sign = micro < 0 && (whole > 0 || hundredths > 0) ? "-" : "";
+  return `${sign}${whole.toLocaleString("en-US")}.${String(hundredths).padStart(2, "0")}`;
 }
 
-/** A balance in micro-credits: "1,250.5 credits (EUR 12.50)"; the euros of the whole credits, rounded down. */
+/** A balance in micro-credits: "1,250.50 credits (EUR 12.50)"; the euros of the whole credits, rounded down. */
 export function formatMicroCredits(micro: number): string {
   const wholeCredits = (micro - (micro % MICRO)) / MICRO;
-  return `${formatMicro(micro)} ${micro === MICRO ? "credit" : "credits"} (${formatEuro(wholeCredits)})`;
+  return `${formatMicro(micro)} credits (${formatEuro(wholeCredits)})`;
+}
+
+/** Whole credits printed like a balance, "9,840.00 credits (EUR 98.40)", for a figure shown next to one. */
+export function formatCreditsLikeBalance(credits: number): string {
+  return formatMicroCredits(credits * MICRO);
 }
 
 const SECOND = 1000;

@@ -5,7 +5,8 @@ import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { Stat } from "../../components/Stat";
 import { StatusMessage } from "../../components/StatusMessage";
 import { Time } from "../../components/Time";
-import { formatCredits, formatMicro, formatMicroCredits } from "../../lib/format";
+import { formatCreditsLikeBalance, formatMicroCredits } from "../../lib/format";
+import { formatShares } from "../../lib/units";
 import { usePortfolio } from "../use-portfolio";
 
 const STATUS_LABELS: Record<MarketStatus, string> = { funded: "Opening", open: "Open", closed: "Closed", resolved: "Resolved" };
@@ -49,7 +50,7 @@ export function PortfolioPage() {
             <Stat label="Balance" className="stat-feature">
               {formatMicroCredits(portfolio.balanceMicro)}
             </Stat>
-            <Stat label="You can withdraw">{formatCredits(portfolio.withdrawableCredits)}</Stat>
+            <Stat label="You can withdraw">{formatCreditsLikeBalance(portfolio.withdrawableCredits)}</Stat>
           </dl>
           <h2>Your markets</h2>
           <Positions positions={portfolio.positions} />
@@ -93,10 +94,10 @@ function Positions({ positions }: { positions: PortfolioPosition[] }) {
             <tr key={position.marketId}>
               <th scope="row">{questionOf(position)}</th>
               <td data-label="YES shares" className={position.yesMicro > 0 ? "shares-yes" : "shares-none"}>
-                {formatMicro(position.yesMicro)}
+                {formatShares(position.yesMicro)}
               </td>
               <td data-label="NO shares" className={position.noMicro > 0 ? "shares-no" : "shares-none"}>
-                {formatMicro(position.noMicro)}
+                {formatShares(position.noMicro)}
               </td>
               <td data-label="Status">{statusPill(position.status)}</td>
               <td data-label="Closes">{position.closeTime ? <Time value={position.closeTime} /> : "-"}</td>
