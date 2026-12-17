@@ -77,6 +77,8 @@ export function ProfilePage() {
   const { organizations } = useOrganizations();
   const current = currentOrganization(organizations, user?.tenantId);
   const joined = (location.state as { joined?: JoinedState } | null)?.joined;
+  // A token without an organization still has one in the database (GET /v1/me), named from the list when it is there.
+  const shown = current ?? currentOrganization(organizations, me?.tenantId);
 
   return (
     <section aria-busy={loading}>
@@ -116,9 +118,9 @@ export function ProfilePage() {
             </dd>
             <dt>Organization</dt>
             <dd>
-              {current ? (
+              {shown ? (
                 <>
-                  {current.name} <span className="hint">{current.slug}</span> <code className="hint">{current.tenantId}</code>
+                  {shown.name} <span className="hint">{shown.slug}</span> <code className="hint">{shown.tenantId}</code>
                 </>
               ) : me.tenantId ? (
                 <code>{me.tenantId}</code>

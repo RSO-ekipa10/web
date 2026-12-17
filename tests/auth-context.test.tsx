@@ -5,6 +5,7 @@ import { StrictMode, useState } from "react";
 import { MemoryRouter, useLocation } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { AuthProvider, useAuth } from "../src/auth/AuthContext";
+import { pickerAskedFor, rememberPickerAsked } from "../src/auth/organization-picker";
 import { createFakeOidc, oidcUser } from "./support/fake-oidc";
 import type { FakeOidc } from "./support/fake-oidc";
 
@@ -187,11 +188,14 @@ describe("login and logout", () => {
 
   it("ends the session at the identity provider", async () => {
     const oidc = createFakeOidc(oidcUser());
+    rememberPickerAsked("ana");
     mount(oidc);
     await settled("authenticated");
     await press("log out");
     expect(oidc.signoutRedirect).toHaveBeenCalledOnce();
     expect(oidc.removeUser).not.toHaveBeenCalled();
+    // The next sign-in of this tab asks for the organization again.
+    expect(pickerAskedFor("ana")).toBe(false);
   });
 
   it("still signs this tab out when the end-session request cannot start", async () => {

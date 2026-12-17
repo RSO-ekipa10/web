@@ -1,8 +1,11 @@
 import { createContext, use, useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import { useLocation } from "react-router";
 import { useApi } from "../api/ApiContext";
 import { listMyOrganizations } from "../api/tenants";
 import type { MyOrganization } from "../api/tenants";
+import { useAuth } from "../auth/AuthContext";
+import { forgetPickerAsked, pickerAskedFor, rememberPickerAsked } from "../auth/organization-picker";
 
 export interface OrganizationsValue {
   /** Every membership of the user, oldest first (GET /v1/me/organizations, all pages). */
@@ -91,6 +94,21 @@ export function OrganizationsProvider({ children }: { children: ReactNode }) {
       clearTimeout(timer);
     };
   }, [api, round]);
+
+  // A member of several organizations comes back from the password with a token that names none: ask once more, and the
+  // identity provider's session answers with its picker (see organization-picker.ts).
+  const { user, login } = useAuth();
+  const { pathname, search } = useLocation();
+  useEffect(() => {
+    if (!user || snapshot.loading || snapshot.error) return;
+    if (user.tenantId) {
+      forgetPickerAsked();
+      return;
+    }
+    if (snapshot.identityPending || snapshot.organizations.length < 2 || pickerAskedFor(user.id)) return;
+    rememberPickerAsked(user.id);
+    void login(`${pathname}${search}`);
+  }, [user, snapshot, login, pathname, search]);
 
   const reload = useCallback(() => setRound(({ count }) => ({ count: count + 1, waits: 0, waited: 0, reloaded: true })), []);
   const value = useMemo<OrganizationsValue>(() => ({ ...snapshot, reload }), [snapshot, reload]);

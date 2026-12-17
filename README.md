@@ -106,8 +106,11 @@ is secret. When one is missing or wrong, the app stops and names it.
   `realm_access.roles`; a realm role named `trader` or `tenant-admin` counts for nothing. The browser does not check the
   signature: what it reads only shapes the menu, and every service verifies the token itself. A new user has **no app
   role until the first invite code is accepted**; the join page is open to everyone except a platform admin, because an
-  invite adds a further organization. The first sign-in asks for the plain scope `chance-organization`, so Keycloak lets
-  a member of several organizations pick one.
+  invite adds a further organization. The first sign-in asks for the plain scope `chance-organization`. The realm asks
+  for the password before the organization, so the first token of a member of several organizations names none; the app
+  then signs in once more in the same session, and Keycloak shows its picker without asking for the password again. It
+  asks once per user and tab (`auth/organization-picker.ts`), so coming back without a choice does not loop: the
+  header's select then says "Choose an organization". Signing out forgets that it asked.
 - **After joining.** The database knows the new membership at once, the identity provider a moment later (tenants
   writes it there in the background), and the token only after a renewal. The profile page therefore waits while
   `GET /v1/me` says `identityPending`, then renews the session once if `tokenNeedsRefresh`; it never renews in a loop.
@@ -156,7 +159,7 @@ buttons off while a request runs.
 
 | Page | Address | What it does |
 |---|---|---|
-| Profile | `/profile` | Name, user id, the session's organization (name, slug, id) and role from `GET /v1/me`; "Your organizations": every membership with its role, status, date joined, "Current" or a Switch button; after a join or a new organization, a line with its name and the role, and the session moves into it once the identity provider has it (a Switch button instead for a suspended one, after an invite of an organization the user was in already, when the memberships could not be read before the join, when the sign-in does not start, or when the page comes back through Back after the move); waits while the identity provider catches up (every 5 s, about 2 minutes), then renews the session once; offers "Check again" and "Refresh your session" when the wait runs out or the token still differs |
+| Profile | `/profile` | Name, user id, the session's organization (name, slug, id) and role from `GET /v1/me`; "Your organizations": every membership with its role, status, date joined, "Current" or a Switch button; after a join or a new organization, a line with its name and the role, and the session moves into it once the identity provider has it (a Switch button instead for a suspended one, after an invite of an organization the user was in already, when the memberships could not be read before the join, when the sign-in does not start, or when the page comes back through Back after the move); a token without an organization still shows the one of the database by name; waits while the identity provider catches up (every 5 s, about 2 minutes), then renews the session once; offers "Check again" and "Refresh your session" when the wait runs out or the token still differs |
 | Join | `/join` | `POST /v1/invites/{code}/accept` with the code a tenant admin handed over (16 to 128 characters, checked first); the Join button waits until the memberships are read, so a repeated join is told apart; says what to do after a 404 or 410, then opens the profile, which moves the session into the organization |
 | New organization | `/organizations/new` | `POST /v1/tenants`: name (1 to 100 characters) and a slug proposed from it (editable, checked first); the creator is its tenant admin, so the profile then waits for the identity provider as after a join; refusals in the service's words with what to do (verify the address, the limit of organizations, a taken slug, the wait of a 429 or 503) |
 | Tenants | `/platform/tenants` | All tenants or those of one status, oldest first, 20 per page with "Load more tenants", each with its creator, member count and status; Suspend asks for a reason (1 to 500 characters) and `POST /v1/tenants/{id}/suspend`s it, Reactivate sends `POST /v1/tenants/{id}/reactivate`; the row shows the answer |

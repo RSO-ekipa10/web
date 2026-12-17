@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { NavigateFunction } from "react-router";
 import type { MyOrganization } from "../src/api/tenants";
+import { forgetPickerAsked, pickerAskedFor, rememberPickerAsked } from "../src/auth/organization-picker";
 import { ORGANIZATIONS_PENDING_LIMIT_MS, ORGANIZATIONS_PENDING_WAIT_MS, ORGANIZATIONS_SOON_WAIT_MS, ORGANIZATIONS_SOON_WAITS } from "../src/organizations/OrganizationsContext";
 import { useFakeClock } from "./support/clock";
 import { contractHandler, reply, unavailable } from "./support/contract";
@@ -82,10 +83,41 @@ describe("the organization in the header", () => {
     });
   });
 
-  it("asks to choose when the token names none of the memberships", async () => {
+  it("asks the identity provider once more when the token names none of several memberships", async () => {
     memberships([organization(), otherOrganization()]);
-    renderApp({ user: newcomerOidc(), path: "/profile" });
+    let navigate!: NavigateFunction;
+    const oidc = renderApp({ user: newcomerOidc(), path: "/wallet?tab=withdraw", onNavigate: (to) => (navigate = to) });
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledTimes(1));
+    expect(oidc.signinRedirect).toHaveBeenCalledWith({ state: { returnTo: "/wallet?tab=withdraw" } });
+
+    // Once per user and tab: another page does not ask again.
+    await act(() => navigate("/profile"));
+    await screen.findByRole("heading", { level: 1, name: "Profile" });
+    expect(oidc.signinRedirect).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not ask for a single membership, which the first token already names", async () => {
+    memberships([organization()]);
+    const oidc = renderApp({ user: newcomerOidc(), path: "/profile" });
+    await switcher();
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+  });
+
+  it("does not ask while the identity provider lacks a membership, whose sign-in would fail", async () => {
+    server.use(
+      contractHandler("listMyOrganizations", () => reply(200, { items: [organization(), otherOrganization()], nextCursor: null, identityPending: true })),
+    );
+    const oidc = renderApp({ user: newcomerOidc(), path: "/profile" });
+    expect(await switcher()).toBeDisabled();
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+  });
+
+  it("asks to choose when the identity provider was asked already", async () => {
+    rememberPickerAsked(USER_ID);
+    memberships([organization(), otherOrganization()]);
+    const oidc = renderApp({ user: newcomerOidc(), path: "/profile" });
     const select = await switcher();
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
     expect(select).toHaveValue("");
     expect(within(select).getByRole("option", { name: "Choose an organization" })).toBeDisabled();
   });
@@ -125,6 +157,40 @@ describe("the organization in the header", () => {
     await advance(ORGANIZATIONS_PENDING_WAIT_MS - ORGANIZATIONS_SOON_WAIT_MS);
     await waitFor(() => expect(select).toBeEnabled());
     expect(reads).toBe(2);
+  });
+});
+
+describe("remembering that the identity provider was asked for the organization", () => {
+  it("keeps it for one user of the tab until it is forgotten", () => {
+    expect(pickerAskedFor(USER_ID)).toBe(false);
+    rememberPickerAsked(USER_ID);
+    expect(pickerAskedFor(USER_ID)).toBe(true);
+    expect(pickerAskedFor("someone-else")).toBe(false);
+    forgetPickerAsked();
+    expect(pickerAskedFor(USER_ID)).toBe(false);
+  });
+
+  it("forgets it once a token names an organization, so the next sign-in without one asks again", async () => {
+    rememberPickerAsked(USER_ID);
+    memberships([organization(), otherOrganization()]);
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await switcher();
+    await waitFor(() => expect(pickerAskedFor(USER_ID)).toBe(false));
+  });
+
+  it("never asks when the tab's storage cannot be used, or every page load would ask again", () => {
+    const refuse = () => {
+      throw new DOMException("The operation is insecure", "SecurityError");
+    };
+    const spies = [vi.spyOn(Storage.prototype, "getItem"), vi.spyOn(Storage.prototype, "setItem"), vi.spyOn(Storage.prototype, "removeItem")];
+    spies.forEach((spy) => spy.mockImplementation(refuse));
+    try {
+      expect(() => rememberPickerAsked(USER_ID)).not.toThrow();
+      expect(() => forgetPickerAsked()).not.toThrow();
+      expect(pickerAskedFor(USER_ID)).toBe(true);
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
   });
 });
 
@@ -215,6 +281,15 @@ describe("the memberships on the profile", () => {
       state: { returnTo: "/profile" },
       scope: `openid profile email chance-organization:${OTHER_TENANT_ID}`,
     });
+  });
+
+  it("names the organization from the list when the token has none but the database has one", async () => {
+    memberships([organization(), otherOrganization()]);
+    server.use(contractHandler("getMe", () => reply(200, me({ tokenTenantId: null }))));
+    renderApp({ user: newcomerOidc(), path: "/profile" });
+
+    await table();
+    expect(screen.getByText("Organization", { selector: "dt" }).nextElementSibling).toHaveTextContent(`Acme Traders acme-traders ${organization().tenantId}`);
   });
 
   it("lets a session without an organization pick one of the memberships", async () => {

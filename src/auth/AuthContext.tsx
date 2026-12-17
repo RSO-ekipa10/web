@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { User } from "oidc-client-ts";
 import { useLocation, useNavigate } from "react-router";
 import { CALLBACK_PATH, scopeFor } from "./oidc";
+import { forgetPickerAsked } from "./organization-picker";
 import type { OidcClient } from "./oidc";
 import { safeReturnTo } from "./return-to";
 import { userFromTokens } from "./token";
@@ -128,6 +129,7 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
   );
 
   const logout = useCallback(async () => {
+    forgetPickerAsked();
     try {
       await manager.signoutRedirect();
     } catch {
