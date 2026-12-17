@@ -84,6 +84,7 @@ is secret. When one is missing or wrong, the app stops and names it.
 | `apiBase` | no | `""` | Put in front of every API path; empty keeps the calls on this origin, the normal case |
 | `depositSuccessPath` | no | `/deposits/success` | Where the payment page returns the buyer after paying; the path of payments' `DEPOSIT_SUCCESS_URL` |
 | `depositCancelPath` | no | `/deposits/cancelled` | The same after declining; the path of payments' `DEPOSIT_CANCEL_URL` |
+| `auditExportUrl` | no | none | The audit-export function, e.g. `https://chance-audit-export.example/api/audit-export`, without a query, a fragment or a user. It gets the user's token, so it is `https`, or plain `http` on `localhost` or `127.0.0.1` for a local function host (the chart takes `https` only). Its origin joins `connect-src` when the container starts; `public/config.json` leaves it out |
 
 ## Sign-in and roles
 
@@ -270,12 +271,15 @@ digest; Dependabot proposes updates) serves it on port 8080 as user 101. `nginx/
 Every response carries `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, a
 `Permissions-Policy` and the cross-origin policies; `server_tokens` is off and text is gzipped. Strict transport security
 is the gateway's, since TLS ends there. The document has the Content-Security-Policy: `default-src 'self'`, no inline
-script or style, `connect-src 'self'` and the origin of the issuer, `frame-ancestors 'none'`, `form-action 'self'`.
+script or style, `connect-src 'self'` and the origin of the issuer (and of `auditExportUrl` when `config.json` has
+one), `frame-ancestors 'none'`, `form-action 'self'`.
 
 The issuer is only known when the container runs, so `nginx/18-chance-csp.envsh` reads it from `config.json` at start,
-and the entrypoint then renders the template with its origin. Only a plain http(s) origin passes (host name or IPv4
-address, optional port); anything else stops the container with a message. Another issuer is another `config.json` and
-a restart, never a new image; the image's own `config.json` holds the development defaults.
+and the entrypoint then renders the template with its origin. The same goes for the optional `auditExportUrl`, whose
+origin is set empty when there is none (the entrypoint would otherwise leave the variable in the header, and nginx would
+not start). Only a plain http(s) origin passes (host name or IPv4 address, optional port); anything else stops the
+container with a message. Another address is another `config.json` and a restart, never a new image; the image's own
+`config.json` holds the development defaults.
 
 The image on its own: `docker compose up --build` serves http://localhost:5173 (the address the realm allows) with a
 read-only file system and no capabilities, and `CHANCE_WEB_CONFIG=./other.json` mounts another configuration. It serves
@@ -292,6 +296,8 @@ the chart's test hook runs the smoke test after a deploy (health endpoint, `conf
 `https://<public host>/realms/chance` from the organization variable `PUBLIC_HOST` (plan INF-01). A deploy without it
 stops the container at start, so the Pod restarts and the release rolls back instead of serving a sign-in that goes to
 localhost. The deposit return paths are paths on the same host, so they do not depend on the public host.
+`config.auditExportUrl` is left out by default; where an export function runs, set its `https` address, and the schema
+refuses any other scheme, a query, a fragment or a user.
 `.github/workflows/ci-cd.yml` calls the organization's shared workflow with `service: web`; deploys are off for now, but
 a push to main builds and pushes the image.
 

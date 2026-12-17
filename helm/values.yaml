@@ -19,8 +19,8 @@ service:
 podAnnotations: {}
 
 # Rendered into the config.json of a ConfigMap, which is mounted over the image's file; the page reads it on load.
-# The container also takes the origin of the issuer from it at start for the Content-Security-Policy. The keys are
-# described in README.md.
+# The container also takes the origins of the issuer and of auditExportUrl from it at start for the
+# Content-Security-Policy. The keys are described in README.md.
 config:
   # The Keycloak realm as the browser reaches it, which is also the "iss" of the tokens.
   issuer: http://localhost:8081/realms/chance
@@ -30,6 +30,8 @@ config:
   # The paths of payments' DEPOSIT_SUCCESS_URL and DEPOSIT_CANCEL_URL.
   depositSuccessPath: /deposits/success
   depositCancelPath: /deposits/cancelled
+  # Optional: the audit-export function, an https address without a query. Left out, nothing calls it.
+  # auditExportUrl: https://chance-audit-export.example/api/audit-export
 
 resources:
   requests:

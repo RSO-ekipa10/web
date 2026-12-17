@@ -26,17 +26,30 @@ function text(settings: Settings, name: string): string | undefined {
   return value.trim() || undefined;
 }
 
-function protocolOf(value: string): string | undefined {
+function urlOf(value: string): URL | undefined {
   try {
-    return new URL(value).protocol;
+    return new URL(value);
   } catch {
     return undefined;
   }
 }
 
 function absoluteAddress(name: string, value: string): string {
-  const protocol = protocolOf(value);
+  const protocol = urlOf(value)?.protocol;
   if (protocol !== "http:" && protocol !== "https:") throw invalid(name, "must be an absolute http or https address");
+  return withoutTrailingSlashes(value);
+}
+
+// The function gets the user's token, so plain http only where it does not leave the machine.
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1"]);
+
+/** The audit-export function's address; the page adds the query itself. */
+function exportAddress(value: string): string {
+  const url = urlOf(value);
+  const secure = url?.protocol === "https:" || (url?.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname));
+  // URL drops an empty "?" or "#", so the text is checked, not the parsed search and hash.
+  const plain = url !== undefined && url.username === "" && url.password === "" && !/[?#]/.test(value);
+  if (!secure || !plain) throw invalid("auditExportUrl", "must be an https address (http only on localhost) without a query, a fragment or a user");
   return withoutTrailingSlashes(value);
 }
 
@@ -58,6 +71,7 @@ export function parseConfig(raw: unknown): AppConfig {
 
   const issuer = text(raw, "issuer");
   if (issuer === undefined) throw invalid("issuer", "is required");
+  const auditExportUrl = text(raw, "auditExportUrl");
 
   return {
     issuer: absoluteAddress("issuer", issuer),
@@ -65,6 +79,7 @@ export function parseConfig(raw: unknown): AppConfig {
     apiBase: apiPrefix(text(raw, "apiBase")),
     depositSuccessPath: sitePath("depositSuccessPath", text(raw, "depositSuccessPath") ?? DEFAULT_SUCCESS_PATH),
     depositCancelPath: sitePath("depositCancelPath", text(raw, "depositCancelPath") ?? DEFAULT_CANCEL_PATH),
+    ...(auditExportUrl === undefined ? {} : { auditExportUrl: exportAddress(auditExportUrl) }),
   };
 }
 
