@@ -39,15 +39,23 @@ export function currentOrganization(organizations: readonly MyOrganization[], te
 // A page holds 100; ten pages are far more organizations than a person joins, and a runaway cursor stops here.
 const MAX_PAGES = 10;
 
-/** While identityPending the list is read again after this pause, at most this often (about 2 minutes, as the profile). */
+/** While identityPending the list is read again after this pause, until the waits add up to the limit (as the profile). */
 export const ORGANIZATIONS_PENDING_WAIT_MS = 5000;
-export const ORGANIZATIONS_PENDING_MAX_WAITS = 24;
+export const ORGANIZATIONS_PENDING_LIMIT_MS = 120_000;
+
+/**
+ * Right after reload() the first waits are shorter: the identity provider takes a new membership within a second or
+ * two, and the profile moves the session into it as soon as the list says so. They count towards the limit by their
+ * length, so the list gives up after the same 2 minutes.
+ */
+export const ORGANIZATIONS_SOON_WAIT_MS = 1000;
+export const ORGANIZATIONS_SOON_WAITS = 5;
 
 /** Reads every page once for the signed-in frame, again on reload(), and again while the identity provider catches up. */
 export function OrganizationsProvider({ children }: { children: ReactNode }) {
   const api = useApi();
   const [snapshot, setSnapshot] = useState<Snapshot>({ organizations: [], identityPending: false, loading: true, error: null });
-  const [round, setRound] = useState({ count: 0, waits: 0 });
+  const [round, setRound] = useState({ count: 0, waits: 0, waited: 0, reloaded: false });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -69,8 +77,9 @@ export function OrganizationsProvider({ children }: { children: ReactNode }) {
       (next) => {
         if (controller.signal.aborted) return;
         setSnapshot(next);
-        if (next.identityPending && round.waits < ORGANIZATIONS_PENDING_MAX_WAITS) {
-          timer = setTimeout(() => setRound(({ count, waits }) => ({ count: count + 1, waits: waits + 1 })), ORGANIZATIONS_PENDING_WAIT_MS);
+        if (next.identityPending && round.waited < ORGANIZATIONS_PENDING_LIMIT_MS) {
+          const pause = round.reloaded && round.waits < ORGANIZATIONS_SOON_WAITS ? ORGANIZATIONS_SOON_WAIT_MS : ORGANIZATIONS_PENDING_WAIT_MS;
+          timer = setTimeout(() => setRound(({ count, waits, waited, reloaded }) => ({ count: count + 1, waits: waits + 1, waited: waited + pause, reloaded })), pause);
         }
       },
       (error: unknown) => {
@@ -83,7 +92,7 @@ export function OrganizationsProvider({ children }: { children: ReactNode }) {
     };
   }, [api, round]);
 
-  const reload = useCallback(() => setRound(({ count }) => ({ count: count + 1, waits: 0 })), []);
+  const reload = useCallback(() => setRound(({ count }) => ({ count: count + 1, waits: 0, waited: 0, reloaded: true })), []);
   const value = useMemo<OrganizationsValue>(() => ({ ...snapshot, reload }), [snapshot, reload]);
   return <OrganizationsContext value={value}>{children}</OrganizationsContext>;
 }

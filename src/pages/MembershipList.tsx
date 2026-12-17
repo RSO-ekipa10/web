@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
 import { MEMBER_ROLE_LABELS } from "../api/tenants";
 import type { MyOrganization } from "../api/tenants";
 import { useAuth } from "../auth/AuthContext";
@@ -5,6 +7,7 @@ import { ProblemDisplay } from "../components/ProblemDisplay";
 import { StatusMessage } from "../components/StatusMessage";
 import { Time } from "../components/Time";
 import { useOrganizations } from "../organizations/OrganizationsContext";
+import type { JoinedState } from "./ProfilePage";
 
 const PENDING_NOTE = "Your newest organization is still being set up at the identity provider. Switching works again in a moment; the list checks by itself.";
 
@@ -78,14 +81,46 @@ export function MembershipList({ current }: { current: MyOrganization | null }) 
   );
 }
 
-/** After a join or a new organization: the session stays where it was, so offer the new one once it can be signed in to. */
-export function SwitchToNew({ tenantId, current }: { tenantId: string; current: MyOrganization | null }) {
+/**
+ * After a join or a new organization the token still names the old organization, or none. Once the identity provider
+ * has the membership the session moves into it by itself; a repeated join changes nothing, and one the list could not
+ * tell apart from a repeat may not either, so those only offer the switch.
+ */
+export function SwitchToNew({ joined, current }: { joined: JoinedState; current: MyOrganization | null }) {
   const { login } = useAuth();
   const { organizations, identityPending } = useOrganizations();
-  const target = organizations.find((organization) => organization.tenantId === tenantId);
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  // Taken at mount: the effect marks the entry as moved, and this page keeps saying it moves until the sign-in leaves.
+  const [fresh] = useState(joined.moved !== true);
+  // StrictMode runs effects twice and the replace below runs this one again; a second sign-in would race the first.
+  const asked = useRef(false);
+  const [stalled, setStalled] = useState(false);
+  const target = organizations.find((organization) => organization.tenantId === joined.tenantId);
+  const elsewhere = target !== undefined && target.alias !== current?.alias;
+  // Into a suspended organization only on request: the session would land where nothing can be changed.
+  const moveTo = elsewhere && target.status !== "suspended" && fresh && joined.already === false && !identityPending ? target.alias : null;
 
-  if (!target || target.alias === current?.alias) return null;
+  useEffect(() => {
+    if (moveTo === null || asked.current) return;
+    asked.current = true;
+    // Back to this entry, or a reload of it, would otherwise move the session again after the user switched away.
+    void navigate(pathname, { replace: true, state: { joined: { ...joined, moved: true } } });
+    login("/profile", { organization: moveTo }).catch(() => setStalled(true));
+  }, [joined, login, moveTo, navigate, pathname]);
+
+  useEffect(() => {
+    // From the back-forward cache the page comes back as it was left: still moving, with no sign-in under way.
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) setStalled(true);
+    };
+    window.addEventListener("pageshow", restored);
+    return () => window.removeEventListener("pageshow", restored);
+  }, []);
+
+  if (!elsewhere) return null;
   if (identityPending) return <StatusMessage>{`${target.name} is still being set up at the identity provider; you can switch to it in a moment.`}</StatusMessage>;
+  if (moveTo !== null && !stalled) return <StatusMessage>{`Moving you into ${target.name}...`}</StatusMessage>;
   return (
     <div className="actions">
       <button type="button" className="button" onClick={() => void login("/profile", { organization: target.alias })}>

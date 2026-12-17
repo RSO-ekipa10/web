@@ -111,14 +111,20 @@ is secret. When one is missing or wrong, the app stops and names it.
 - **After joining.** The database knows the new membership at once, the identity provider a moment later (tenants
   writes it there in the background), and the token only after a renewal. The profile page therefore waits while
   `GET /v1/me` says `identityPending`, then renews the session once if `tokenNeedsRefresh`; it never renews in a loop.
+  After a join or a new organization the token still names the old organization (or none), so as soon as the list of
+  memberships has the new one and no longer says `identityPending`, the profile signs in again for it and comes back.
+  tenants answers an invite of an organization the user is in already exactly like a join; the join page tells the two
+  apart from the memberships it knew before, and then only offers the switch.
 - **Organizations and the switcher.** A user can belong to several organizations, with a different role in each.
   `OrganizationsProvider` in the signed-in layout reads every page of `GET /v1/me/organizations` once, again after a
-  join or a new organization, and every 5 s (about 2 minutes at most) while it says `identityPending`. The header names
-  the session's organization, or offers a select of every membership with its role; the profile lists them with role,
-  status and the date joined, and a Switch button for each other one. Switching signs in again with the scope
+  join or a new organization, and while it says `identityPending` every 5 s (about 2 minutes at most), every second for
+  the first five reads after a join or a new organization. The header names the session's organization, or offers a
+  select of every membership with its role; the profile lists them with role, status and the date joined, and a Switch
+  button for each other one. Switching signs in again with the scope
   `chance-organization:<alias>`, so the token names that one; Keycloak's session answers without a form and the browser
   comes back to the same page. The refresh token keeps the scope it was granted, so the choice survives the renewals.
-  While the identity provider lacks a membership, signing in to it would fail, so every switch waits.
+  While the identity provider lacks a membership, signing in to it would fail, so every switch waits. After a join the
+  session never moves into a suspended organization by itself.
 
 ## Routes and access
 
@@ -150,8 +156,8 @@ buttons off while a request runs.
 
 | Page | Address | What it does |
 |---|---|---|
-| Profile | `/profile` | Name, user id, the session's organization (name, slug, id) and role from `GET /v1/me`; "Your organizations": every membership with its role, status, date joined, "Current" or a Switch button; after a join or a new organization, a button that switches to it once the identity provider has it; waits while the identity provider catches up (every 5 s, about 2 minutes), then renews the session once; offers "Check again" and "Refresh your session" when the wait runs out or the token still differs |
-| Join | `/join` | `POST /v1/invites/{code}/accept` with the code a tenant admin handed over (16 to 128 characters, checked first); says what to do after a 404 or 410, then opens the profile |
+| Profile | `/profile` | Name, user id, the session's organization (name, slug, id) and role from `GET /v1/me`; "Your organizations": every membership with its role, status, date joined, "Current" or a Switch button; after a join or a new organization, a line with its name and the role, and the session moves into it once the identity provider has it (a Switch button instead for a suspended one, after an invite of an organization the user was in already, when the memberships could not be read before the join, when the sign-in does not start, or when the page comes back through Back after the move); waits while the identity provider catches up (every 5 s, about 2 minutes), then renews the session once; offers "Check again" and "Refresh your session" when the wait runs out or the token still differs |
+| Join | `/join` | `POST /v1/invites/{code}/accept` with the code a tenant admin handed over (16 to 128 characters, checked first); the Join button waits until the memberships are read, so a repeated join is told apart; says what to do after a 404 or 410, then opens the profile, which moves the session into the organization |
 | New organization | `/organizations/new` | `POST /v1/tenants`: name (1 to 100 characters) and a slug proposed from it (editable, checked first); the creator is its tenant admin, so the profile then waits for the identity provider as after a join; refusals in the service's words with what to do (verify the address, the limit of organizations, a taken slug, the wait of a 429 or 503) |
 | Tenants | `/platform/tenants` | All tenants or those of one status, oldest first, 20 per page with "Load more tenants", each with its creator, member count and status; Suspend asks for a reason (1 to 500 characters) and `POST /v1/tenants/{id}/suspend`s it, Reactivate sends `POST /v1/tenants/{id}/reactivate`; the row shows the answer |
 | Invites | `/admin/invites` | Names the session's organization under the heading and creates an invite for it (role, 1 to 100 people, 1 to 720 hours; a trader for a week by default) and shows its code once, with a copy button |

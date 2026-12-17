@@ -1,5 +1,6 @@
 import { Link, useLocation } from "react-router";
 import { MEMBER_ROLE_LABELS } from "../api/tenants";
+import type { MemberRole, MyOrganization } from "../api/tenants";
 import { useAuth } from "../auth/AuthContext";
 import { ROLE_LABELS } from "../auth/roles";
 import { ProblemDisplay } from "../components/ProblemDisplay";
@@ -46,6 +47,28 @@ function SyncNotice({ phase, onRecheck, onRefresh }: { phase: SyncPhase; onReche
   }
 }
 
+/** What the join or the new organization page hands over in the location's state. */
+export interface JoinedState {
+  role?: MemberRole;
+  tenantId?: string;
+  /** The name of an organization just created. */
+  created?: string;
+  /** Whether the user was a member already, so the invite changed nothing; missing when the list could not tell. */
+  already?: boolean;
+  /** This history entry moved the session once; coming back to it must not undo a switch made since. */
+  moved?: boolean;
+}
+
+/** The line over the profile after a join; the list may not have the new organization yet, so the name can be missing. */
+function joinedMessage(joined: JoinedState, organizations: readonly MyOrganization[]): string {
+  if (joined.created) return `You created ${joined.created} and are its tenant admin.`;
+  const name = organizations.find((organization) => organization.tenantId === joined.tenantId)?.name ?? "the organization";
+  const role = joined.role ? MEMBER_ROLE_LABELS[joined.role] : null;
+  if (joined.already === true) return `You are already a member of ${name}${role ? ` (${role})` : ""}; nothing changed.`;
+  const as = role ? ` as ${role}` : "";
+  return joined.already === false ? `You joined ${name}${as}.` : `You are a member of ${name}${as}.`;
+}
+
 /** Who the user is, the organization of the session with the role in it (GET /v1/me), every membership, and how far a change has got. */
 export function ProfilePage() {
   const { user } = useAuth();
@@ -53,17 +76,17 @@ export function ProfilePage() {
   const { me, error, loading, phase, recheck, refreshNow } = useMe();
   const { organizations } = useOrganizations();
   const current = currentOrganization(organizations, user?.tenantId);
-  const joined = (location.state as { joined?: { role?: string; tenantId?: string; created?: string } } | null)?.joined;
+  const joined = (location.state as { joined?: JoinedState } | null)?.joined;
 
   return (
     <section aria-busy={loading}>
       <h1>Profile</h1>
       {joined ? (
         <p className="success" role="status">
-          {joined.created ? `You created ${joined.created} and are its tenant admin.` : `You joined the organization${joined.role ? ` as ${joined.role}` : ""}.`}
+          {joinedMessage(joined, organizations)}
         </p>
       ) : null}
-      {joined?.tenantId ? <SwitchToNew tenantId={joined.tenantId} current={current} /> : null}
+      {joined?.tenantId ? <SwitchToNew joined={joined} current={current} /> : null}
       {error ? (
         <>
           <ProblemDisplay error={error} heading="Your profile could not be loaded" />

@@ -117,7 +117,10 @@ describe("join", () => {
   async function submit(code: string) {
     const user = typing();
     await user.type(await screen.findByLabelText("Invite code"), code);
-    await user.click(screen.getByRole("button", { name: "Join" }));
+    // Held until the memberships are read.
+    const button = screen.getByRole("button", { name: "Join" });
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
   }
 
   it("accepts the invite code and opens the profile, which waits for the identity provider", async () => {
@@ -133,7 +136,8 @@ describe("join", () => {
 
     await submit(`  ${INVITE_CODE} `);
 
-    expect(await screen.findByText("You joined the organization as trader.")).toBeInTheDocument();
+    // The list of memberships does not have it yet, so the name is not known.
+    expect(await screen.findByText("You joined the organization as Trader.")).toBeInTheDocument();
     expect(await screen.findByText(/being set up at the identity provider/)).toBeInTheDocument();
     expect(codes).toEqual([INVITE_CODE]);
   });
