@@ -128,9 +128,10 @@ is secret. When one is missing or wrong, the app stops and names it.
   select of every membership with its role; the profile lists them with role, status and the date joined, and a Switch
   button for each other one. Switching signs in again with the scope
   `chance-organization:<alias>`, so the token names that one; Keycloak's session answers without a form and the browser
-  comes back to the same page. The refresh token keeps the scope it was granted, so the choice survives the renewals.
-  While the identity provider lacks a membership, signing in to it would fail, so every switch waits. After a join the
-  session never moves into a suspended organization by itself.
+  comes back to the same page, or to its list from the page of one market or the return page of a deposit, which the
+  other organization does not have. The refresh token keeps the scope it was granted, so the choice survives the
+  renewals. While the identity provider lacks a membership, signing in to it would fail, so every switch waits. After a
+  join the session never moves into a suspended organization by itself.
 
 ## Routes and access
 
@@ -227,7 +228,7 @@ Polling is tested with fake `setTimeout` (`tests/support/clock.ts`), so no test 
 | `auth/` | OIDC client settings, auth context, reading the token, access rules |
 | `routes/` | route table, router, guard |
 | `api/` | the API client, its typed errors, the context that hands it to the pages; `tenants.ts`, `payments.ts`, `trading.ts`, `markets.ts` |
-| `organizations/` | the user's memberships for the signed-in frame (`OrganizationsProvider`, `useOrganizations`) |
+| `organizations/` | the user's memberships for the signed-in frame (`OrganizationsProvider`, `useOrganizations`), the page a switch comes back to |
 | `components/` | the signed-in layout (a sidebar on wide screens, a top bar with a menu button on phones) with the organization switcher, the balance and the menu grouped by section, its refresh signal and the banner of a suspended organization, the frame without a session, the icons and the logo, stat tiles, the status line, the problem display, form fields, the one-time code, times, the "load more" footer |
 | `pages/` | the shell's own pages, the sign-in page, the placeholder, the profile with its membership list, join and new-organization pages, the portfolio hook; `admin/` (invites, members), `platform/` (tenants), `wallet/` (balance, deposit, withdrawal, return pages), `markets/` (list, draft form, one market with its starting-price bar, the buy form and the admin actions, portfolio) |
 | `lib/` | the tab title hook, ids, the formatting of amounts (micro-units with two decimals, rounded down), prices (`units.ts`), waits, moments and how far away they are (calendar days from a day on), initials, whole numbers of a form field, the paged list, `usePolling`, `useIdempotencyKey`, the payment page jump |

@@ -10,6 +10,8 @@ import { contractHandler, reply, unavailable } from "./support/contract";
 import { createFakeOidc } from "./support/fake-oidc";
 import {
   INVITE_CODE,
+  market,
+  MARKET_ID,
   me,
   OTHER_TENANT_ID,
   newcomerOidc,
@@ -69,6 +71,20 @@ describe("the organization in the header", () => {
     expect(options).toEqual(["Acme Traders · Trader", "Globex · Tenant admin (suspended)"]);
     expect(select).toHaveValue(organization().alias);
     expect(cursors).toEqual([null, "p-1"]);
+  });
+
+  it.each([
+    ["a market's page", `/markets/${MARKET_ID}`, "/markets"],
+    ["the page after a deposit", "/deposits/success?session_id=cs_test_1", "/wallet"],
+    ["the page after a cancelled deposit", "/deposits/cancelled", "/wallet"],
+  ])("comes back from %s to its list, which the other organization has too", async (_page, path, returnTo) => {
+    memberships([organization(), otherOrganization()]);
+    // No deposit is remembered, so the return pages read none.
+    server.use(contractHandler("getMarket", () => reply(200, market())));
+    const oidc = renderApp({ user: traderOidc(), path });
+
+    await typing().selectOptions(await switcher(), "Globex · Tenant admin");
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith({ state: { returnTo }, scope: `openid profile email chance-organization:${OTHER_TENANT_ID}` });
   });
 
   it("switches by signing in for the chosen organization and coming back to the same page", async () => {

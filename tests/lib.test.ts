@@ -3,6 +3,7 @@ import { isFinalDeposit, isFinalWithdrawal, PENDING_DEPOSIT_KEY, recallDeposit, 
 import { formatAmount, formatCredits, formatDateTime, formatEuro, formatRelative, initialsOf } from "../src/lib/format";
 import { isSafeCheckoutUrl } from "../src/lib/navigation";
 import { parseWholeNumber } from "../src/lib/numbers";
+import { pathAfterSwitch } from "../src/organizations/return-path";
 import { marketStatusText, tradingEnded } from "../src/pages/markets/wording";
 import { depositFailureText } from "../src/pages/wallet/wording";
 import { deposit, withdrawal } from "./support/fixtures";
@@ -122,6 +123,18 @@ describe("payment page addresses", () => {
     ["", false],
   ])("%j may be opened: %s", (address, safe) => {
     expect(isSafeCheckoutUrl(address)).toBe(safe);
+  });
+});
+
+describe("ids and addresses", () => {
+  it("send a switch of organization from a page of the old one to its list, and any other page back to itself", () => {
+    const config = { depositSuccessPath: "/deposits/success", depositCancelPath: "/deposits/cancelled" };
+    expect(pathAfterSwitch("/markets/01a26a69-2efe-7383-b628-b1be3d4091ac", "", config)).toBe("/markets");
+    expect(pathAfterSwitch("/deposits/success", "?session_id=cs_1", config)).toBe("/wallet");
+    expect(pathAfterSwitch("/deposits/cancelled", "", config)).toBe("/wallet");
+    expect(pathAfterSwitch("/markets", "", config)).toBe("/markets");
+    expect(pathAfterSwitch("/wallet", "?tab=withdraw", config)).toBe("/wallet?tab=withdraw");
+    expect(pathAfterSwitch("/profile", "", config)).toBe("/profile");
   });
 });
 
