@@ -27,6 +27,7 @@ function Panel() {
       <button onClick={() => void auth.login("https://elsewhere.test")}>log in elsewhere</button>
       <button onClick={() => void auth.login()}>log in</button>
       <button onClick={() => void auth.login("/portfolio", { organization: "globex-id" })}>log in to Globex</button>
+      <button onClick={() => void auth.login("/join", { create: true })}>create an account</button>
       <button onClick={() => void auth.logout()}>log out</button>
       <button onClick={() => void auth.getAccessToken().then(show)}>token</button>
       <button onClick={() => void auth.refreshSession().then(show)}>refresh</button>
@@ -215,6 +216,8 @@ describe("login and logout", () => {
     expect(oidc.signinRedirect).toHaveBeenLastCalledWith({ state: { returnTo: "/" } });
     await press("log in");
     expect(oidc.signinRedirect).toHaveBeenLastCalledWith({ state: { returnTo: "/" } });
+    // A plain sign-in sends the state alone: the scope is the client's default, and no prompt goes along.
+    expect(oidc.signinRedirect.mock.calls.map(([args]) => Object.keys(args as object))).toEqual([["state"], ["state"], ["state"]]);
   });
 
   it("asks for one organization's scope when the login is for that organization", async () => {
@@ -226,6 +229,17 @@ describe("login and logout", () => {
       state: { returnTo: "/portfolio" },
       scope: "openid profile email chance-organization:globex-id",
     });
+    expect(Object.keys(oidc.signinRedirect.mock.lastCall?.[0] as object)).toEqual(["state", "scope"]);
+  });
+
+  it("asks for the sign-up form when the login is for a new account", async () => {
+    const oidc = createFakeOidc();
+    mount(oidc);
+    await settled("unauthenticated");
+    await press("create an account");
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith({ state: { returnTo: "/join" }, prompt: "create" });
+    // No scope of its own: a new account has no organization to ask for.
+    expect(Object.keys(oidc.signinRedirect.mock.lastCall?.[0] as object)).toEqual(["state", "prompt"]);
   });
 
   it("ends the session at the identity provider", async () => {

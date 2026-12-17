@@ -22,6 +22,13 @@ export function scopeFor(alias?: string | null): string {
   return `${BASE_SCOPE} ${ORGANIZATION_SCOPE}:${alias}`;
 }
 
+/**
+ * The "prompt" of an authorization request that asks for the sign-up form (OpenID Connect, Initiating User
+ * Registration). The realm must allow registration; after the form, the e-mail link and the password it returns to the
+ * callback like a login.
+ */
+export const SIGN_UP_PROMPT = "create";
+
 type Watched = "UserLoaded" | "UserUnloaded" | "AccessTokenExpired" | "AccessTokenExpiring";
 
 /** The part of UserManager the app calls, so the tests can hand in a fake. Each add... returns its own unsubscribe. */

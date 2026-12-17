@@ -1,11 +1,18 @@
 import { waitFor } from "@testing-library/react";
 import { OidcClient as LibraryClient, User } from "oidc-client-ts";
 import { describe, expect, it, vi } from "vitest";
-import { CALLBACK_PATH, createUserManager, scopeFor } from "../src/auth/oidc";
+import { CALLBACK_PATH, createUserManager, scopeFor, SIGN_UP_PROMPT } from "../src/auth/oidc";
 import { TEST_CONFIG } from "./support/render";
 
 const ORIGIN = "http://app.test";
 const REALM = "http://login.test/realms/chance";
+
+// Known metadata, so the library does not fetch the discovery document.
+const METADATA = {
+  issuer: REALM,
+  authorization_endpoint: `${REALM}/protocol/openid-connect/auth`,
+  token_endpoint: `${REALM}/protocol/openid-connect/token`,
+};
 
 describe("createUserManager", () => {
   const manager = createUserManager(TEST_CONFIG, ORIGIN);
@@ -23,7 +30,7 @@ describe("createUserManager", () => {
     });
   });
 
-  it("asks for the plain organization scope, so Keycloak lets a member of several pick one", () => {
+  it("asks for the plain organization scope, which names no organization until a member of several picks one", () => {
     expect(manager.settings.scope).toBe("openid profile email chance-organization");
   });
 
@@ -41,15 +48,9 @@ describe("createUserManager", () => {
   });
 
   it("builds a sign-in request with a PKCE challenge (S256)", async () => {
-    // Known metadata, so the library does not fetch the discovery document.
-    const metadata = {
-      issuer: REALM,
-      authorization_endpoint: `${REALM}/protocol/openid-connect/auth`,
-      token_endpoint: `${REALM}/protocol/openid-connect/token`,
-    };
-    const request = await new LibraryClient({ ...manager.settings, metadata }).createSigninRequest({ state: { returnTo: "/wallet" } });
+    const request = await new LibraryClient({ ...manager.settings, metadata: METADATA }).createSigninRequest({ state: { returnTo: "/wallet" } });
     const query = new URL(request.url).searchParams;
-    expect(request.url.startsWith(metadata.authorization_endpoint)).toBe(true);
+    expect(request.url.startsWith(METADATA.authorization_endpoint)).toBe(true);
     expect(Object.fromEntries(query)).toMatchObject({
       response_type: "code",
       client_id: "web",
@@ -59,6 +60,22 @@ describe("createUserManager", () => {
     });
     // 32 bytes of SHA-256, base64url without padding.
     expect(query.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(query.has("prompt")).toBe(false);
+  });
+
+  it("puts the sign-up prompt on the authorization request, next to the same flow and return address", async () => {
+    // signinRedirect hands its arguments to this call, so what it builds here is what the browser is sent to.
+    const client = new LibraryClient({ ...manager.settings, metadata: METADATA });
+    const request = await client.createSigninRequest({ state: { returnTo: "/join" }, prompt: SIGN_UP_PROMPT });
+    const query = new URL(request.url).searchParams;
+    expect(query.getAll("prompt")).toEqual(["create"]);
+    expect(Object.fromEntries(query)).toMatchObject({
+      response_type: "code",
+      client_id: "web",
+      redirect_uri: `${ORIGIN}${CALLBACK_PATH}`,
+      scope: "openid profile email chance-organization",
+      code_challenge_method: "S256",
+    });
   });
 
   it("still raises the expiring event with its own renewal off", async () => {
