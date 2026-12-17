@@ -14,3 +14,10 @@ export function randomId(): string {
 export function newIdempotencyKey(): string {
   return randomId();
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Whether a value has the form of a UUID, as the services' ids have: a hand-typed or cut-off link fails here. */
+export function isUuid(value: string): boolean {
+  return UUID.test(value);
+}

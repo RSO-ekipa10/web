@@ -1,5 +1,5 @@
-import { useState } from "react";
-import type { FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { FormEvent, KeyboardEvent } from "react";
 import { useApi } from "../../api/ApiContext";
 import { reactivateTenant, SUSPEND_REASON_MAX, suspendTenant } from "../../api/tenants";
 import type { Tenant, TenantListItem } from "../../api/tenants";
@@ -7,10 +7,18 @@ import { Field } from "../../components/Field";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
 import { Time } from "../../components/Time";
+import { focusLost } from "../../lib/focus";
 
 type Step = { kind: "idle" } | { kind: "asking" } | { kind: "saving" } | { kind: "failed"; error: unknown };
 
-/** A tenant of the platform admin's list; suspending asks for the reason first, reactivating happens at once. */
+/** The first characters of an id tell creators apart in a list; the whole id is in the title. */
+const SHORT_ID = 8;
+
+/**
+ * A tenant of the platform admin's list; suspending asks for the reason first, reactivating happens at once. Five
+ * columns, the slug under the name and the creator under the date, so that the status and the action stay in view
+ * next to the menu at 1024 pixels.
+ */
 export function TenantRow({ tenant, onChanged }: { tenant: TenantListItem; onChanged: (changed: Tenant) => void }) {
   const api = useApi();
   const [step, setStep] = useState<Step>({ kind: "idle" });
@@ -19,6 +27,18 @@ export function TenantRow({ tenant, onChanged }: { tenant: TenantListItem; onCha
   const trimmed = reason.trim();
   const reasonError = trimmed.length === 0 || trimmed.length > SUSPEND_REASON_MAX ? `Say why, in 1 to ${SUSPEND_REASON_MAX} characters.` : null;
   const suspended = tenant.status === "suspended";
+  const action = useRef<HTMLButtonElement>(null);
+  const reasonInput = useRef<HTMLInputElement>(null);
+  const shown = useRef(step.kind);
+
+  // The form takes the focus when it opens. Cancel, Escape and the answer remove the control that had it, so it goes
+  // back to the row's button instead of the start of the page.
+  useEffect(() => {
+    if (shown.current === step.kind) return;
+    shown.current = step.kind;
+    if (step.kind === "asking") reasonInput.current?.focus();
+    else if (focusLost()) action.current?.focus();
+  }, [step.kind]);
 
   async function run(work: () => Promise<Tenant>) {
     setStep({ kind: "saving" });
@@ -39,42 +59,54 @@ export function TenantRow({ tenant, onChanged }: { tenant: TenantListItem; onCha
     void run(() => suspendTenant(api, tenant.id, trimmed));
   }
 
+  function escape(event: KeyboardEvent) {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    setStep({ kind: "idle" });
+  }
+
   return (
     <>
       <tr>
-        <th scope="row">{tenant.name}</th>
-        <td>
-          <code>{tenant.slug}</code>
+        <th scope="row">
+          {tenant.name}{" "}
+          <span className="cell-note">
+            <code>{tenant.slug}</code>
+          </span>
+        </th>
+        <td data-label="Members">{tenant.memberCount}</td>
+        <td data-label="Created">
+          <Time value={tenant.createdAt} />{" "}
+          <span className="cell-note">
+            by <code title={tenant.createdBy}>{tenant.createdBy.slice(0, SHORT_ID)}</code>
+          </span>
         </td>
-        <td>
-          <code>{tenant.createdBy}</code>
-        </td>
-        <td>{tenant.memberCount}</td>
-        <td>
-          <Time value={tenant.createdAt} />
-        </td>
-        <td>
-          {suspended ? `Suspended${tenant.suspendedReason ? ` (${tenant.suspendedReason})` : ""}` : "Active"}
+        <td data-label="Status">
+          <span className={suspended ? "pill pill-suspended" : "pill pill-active"}>
+            {suspended ? `Suspended${tenant.suspendedReason ? ` (${tenant.suspendedReason})` : ""}` : "Active"}
+          </span>
         </td>
         <td>
           {suspended ? (
-            <button type="button" className="button button-quiet" disabled={step.kind === "saving"} onClick={() => void run(() => reactivateTenant(api, tenant.id))}>
+            <button type="button" ref={action} className="button button-quiet" disabled={step.kind === "saving"} onClick={() => void run(() => reactivateTenant(api, tenant.id))}>
               Reactivate <span className="sr-only">{tenant.name}</span>
             </button>
           ) : (
-            <button type="button" className="button button-quiet" disabled={step.kind !== "idle" && step.kind !== "failed"} onClick={() => setStep({ kind: "asking" })}>
+            <button type="button" ref={action} className="button button-quiet" disabled={step.kind === "saving"} onClick={() => setStep({ kind: "asking" })}>
               Suspend <span className="sr-only">{tenant.name}</span>
             </button>
           )}
         </td>
       </tr>
       {step.kind === "idle" ? null : (
-        <tr>
-          <td colSpan={7}>
+        <tr className="row-note">
+          <td colSpan={5}>
             {step.kind === "asking" ? (
-              <form noValidate className="inline-form" aria-label={`Suspend ${tenant.name}`} onSubmit={confirm}>
+              <form noValidate className="inline-form" aria-label={`Suspend ${tenant.name}`} onSubmit={confirm} onKeyDown={escape}>
                 <Field id={`reason-${tenant.id}`} label="Reason" hint="The tenant's members and the audit log see it." error={checked ? reasonError : null}>
-                  {(control) => <input {...control} type="text" maxLength={SUSPEND_REASON_MAX} value={reason} onChange={(event) => setReason(event.target.value)} />}
+                  {(control) => (
+                    <input {...control} ref={reasonInput} type="text" maxLength={SUSPEND_REASON_MAX} value={reason} onChange={(event) => setReason(event.target.value)} />
+                  )}
                 </Field>
                 <button type="submit" className="button">
                   Confirm the suspension

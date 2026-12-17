@@ -1,22 +1,21 @@
 interface OwnedElsewhereProps {
   title: string;
-  /** The services behind the page, in words, e.g. "markets and market-data". */
-  services: string;
+  /** What the page will show, for its users, e.g. "Price history and charts of the markets". */
+  coming: string;
 }
 
 /**
  * Stands in for a page that comes with its services. The route, its menu entry and its access rule already exist in
  * routes/route-table.tsx; the real page only replaces the element there.
  */
-export function OwnedElsewherePage({ title, services }: OwnedElsewhereProps) {
+export function OwnedElsewherePage({ title, coming }: OwnedElsewhereProps) {
   return (
     <section>
       <h1>{title}</h1>
-      <div className="placeholder" data-placeholder={services}>
+      <div className="placeholder">
         <p>
-          <strong>Placeholder.</strong> This page belongs to the {services} service and arrives with it.
+          <strong>Coming soon.</strong> {coming} will be here.
         </p>
-        <p>Its address, menu entry and access rule are in place already.</p>
       </div>
     </section>
   );

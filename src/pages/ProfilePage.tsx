@@ -1,9 +1,11 @@
 import { Link, useLocation } from "react-router";
 import { MEMBER_ROLE_LABELS } from "../api/tenants";
+import type { MemberRole, MyOrganization } from "../api/tenants";
 import { useAuth } from "../auth/AuthContext";
 import { ROLE_LABELS } from "../auth/roles";
 import { ProblemDisplay } from "../components/ProblemDisplay";
 import { StatusMessage } from "../components/StatusMessage";
+import { initialsOf } from "../lib/format";
 import { currentOrganization, useOrganizations } from "../organizations/OrganizationsContext";
 import { MembershipList, SwitchToNew } from "./MembershipList";
 import { useMe } from "./use-me";
@@ -45,6 +47,28 @@ function SyncNotice({ phase, onRecheck, onRefresh }: { phase: SyncPhase; onReche
   }
 }
 
+/** What the join or the new organization page hands over in the location's state. */
+export interface JoinedState {
+  role?: MemberRole;
+  tenantId?: string;
+  /** The name of an organization just created. */
+  created?: string;
+  /** Whether the user was a member already, so the invite changed nothing; missing when the list could not tell. */
+  already?: boolean;
+  /** This history entry moved the session once; coming back to it must not undo a switch made since. */
+  moved?: boolean;
+}
+
+/** The line over the profile after a join; the list may not have the new organization yet, so the name can be missing. */
+function joinedMessage(joined: JoinedState, organizations: readonly MyOrganization[]): string {
+  if (joined.created) return `You created ${joined.created} and are its tenant admin.`;
+  const name = organizations.find((organization) => organization.tenantId === joined.tenantId)?.name ?? "the organization";
+  const role = joined.role ? MEMBER_ROLE_LABELS[joined.role] : null;
+  if (joined.already === true) return `You are already a member of ${name}${role ? ` (${role})` : ""}; nothing changed.`;
+  const as = role ? ` as ${role}` : "";
+  return joined.already === false ? `You joined ${name}${as}.` : `You are a member of ${name}${as}.`;
+}
+
 /** Who the user is, the organization of the session with the role in it (GET /v1/me), every membership, and how far a change has got. */
 export function ProfilePage() {
   const { user } = useAuth();
@@ -52,17 +76,19 @@ export function ProfilePage() {
   const { me, error, loading, phase, recheck, refreshNow } = useMe();
   const { organizations } = useOrganizations();
   const current = currentOrganization(organizations, user?.tenantId);
-  const joined = (location.state as { joined?: { role?: string; tenantId?: string; created?: string } } | null)?.joined;
+  const joined = (location.state as { joined?: JoinedState } | null)?.joined;
+  // A token without an organization still has one in the database (GET /v1/me), named from the list when it is there.
+  const shown = current ?? currentOrganization(organizations, me?.tenantId);
 
   return (
     <section aria-busy={loading}>
       <h1>Profile</h1>
       {joined ? (
         <p className="success" role="status">
-          {joined.created ? `You created ${joined.created} and are its tenant admin.` : `You joined the organization${joined.role ? ` as ${joined.role}` : ""}.`}
+          {joinedMessage(joined, organizations)}
         </p>
       ) : null}
-      {joined?.tenantId ? <SwitchToNew tenantId={joined.tenantId} current={current} /> : null}
+      {joined?.tenantId ? <SwitchToNew joined={joined} current={current} /> : null}
       {error ? (
         <>
           <ProblemDisplay error={error} heading="Your profile could not be loaded" />
@@ -73,45 +99,53 @@ export function ProfilePage() {
       ) : null}
       {loading && !me ? <StatusMessage>Loading your profile...</StatusMessage> : null}
       {me ? (
-        <dl className="details">
-          <dt>Name</dt>
-          <dd>{user?.name}</dd>
-          {user?.email ? (
-            <>
-              <dt>E-mail</dt>
-              <dd>{user.email}</dd>
-            </>
-          ) : null}
-          <dt>User id</dt>
-          <dd>
-            <code>{me.userId}</code>
-          </dd>
-          <dt>Organization</dt>
-          <dd>
-            {current ? (
+        <div className="card profile-card">
+          <span className="avatar avatar-large" aria-hidden="true">
+            {initialsOf(user?.name ?? "")}
+          </span>
+          <dl className="details">
+            <dt>Name</dt>
+            <dd>{user?.name}</dd>
+            {user?.email ? (
               <>
-                {current.name} <span className="hint">{current.slug}</span> <code className="hint">{current.tenantId}</code>
+                <dt>E-mail</dt>
+                <dd>{user.email}</dd>
               </>
-            ) : me.tenantId ? (
-              <code>{me.tenantId}</code>
-            ) : organizations.length > 0 ? (
-              "None in this session. Switch to one of your organizations below."
-            ) : (
+            ) : null}
+            <dt>User id</dt>
+            <dd>
+              <code>{me.userId}</code>
+            </dd>
+            <dt>Organization</dt>
+            <dd>
+              {shown ? (
+                <>
+                  {shown.name} <span className="hint">{shown.slug}</span> <code className="hint">{shown.tenantId}</code>
+                </>
+              ) : me.tenantId ? (
+                <code>{me.tenantId}</code>
+              ) : organizations.length > 0 ? (
+                "None in this session. Switch to one of your organizations below."
+              ) : user?.roles.includes("platform-admin") ? (
+                // Joining and creating are closed to this role.
+                "None. Platform admins run the platform and are not members of organizations."
+              ) : (
+                <>
+                  None yet. With an invite code you can <Link to="/join">join an organization</Link>, or{" "}
+                  <Link to="/organizations/new">create your own</Link>.
+                </>
+              )}
+            </dd>
+            <dt>Role in the organization</dt>
+            <dd>{me.role ? MEMBER_ROLE_LABELS[me.role] : "None"}</dd>
+            {user?.roles.includes("platform-admin") ? (
               <>
-                None yet. With an invite code you can <Link to="/join">join an organization</Link>, or{" "}
-                <Link to="/organizations/new">create your own</Link>.
+                <dt>Platform role</dt>
+                <dd>{ROLE_LABELS["platform-admin"]}</dd>
               </>
-            )}
-          </dd>
-          <dt>Role in the organization</dt>
-          <dd>{me.role ? MEMBER_ROLE_LABELS[me.role] : "None"}</dd>
-          {user?.roles.includes("platform-admin") ? (
-            <>
-              <dt>Platform role</dt>
-              <dd>{ROLE_LABELS["platform-admin"]}</dd>
-            </>
-          ) : null}
-        </dl>
+            ) : null}
+          </dl>
+        </div>
       ) : null}
       {me ? <SyncNotice phase={phase} onRecheck={recheck} onRefresh={refreshNow} /> : null}
       <MembershipList current={current} />

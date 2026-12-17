@@ -8,8 +8,19 @@ export const MARKET_STATUS_LABELS: Readonly<Record<MarketStatus, string>> = {
   resolved: "Resolved",
 };
 
-/** "Open", or "Resolved: YES" once the outcome is known. */
-export function marketStatusText(market: Pick<Market, "status" | "outcome">): string {
+export const TRADING_ENDED_LABEL = "Trading ended";
+
+/**
+ * An open market past its close time: trading refuses quotes and buys from then on, while markets keeps it "open" until
+ * an admin closes it. Takes trading's statuses too, whose close time may not be known yet.
+ */
+export function tradingEnded(market: { status: string | null; closeTime: string | null }, now: number = Date.now()): boolean {
+  return market.status === "open" && market.closeTime !== null && Date.parse(market.closeTime) <= now;
+}
+
+/** "Open", "Trading ended" once the close time has passed, or "Resolved: YES" once the outcome is known. */
+export function marketStatusText(market: Pick<Market, "status" | "outcome" | "closeTime">, now: number = Date.now()): string {
+  if (tradingEnded(market, now)) return TRADING_ENDED_LABEL;
   const label = MARKET_STATUS_LABELS[market.status];
   return market.status === "resolved" && market.outcome ? `${label}: ${market.outcome}` : label;
 }

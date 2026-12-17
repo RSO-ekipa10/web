@@ -26,7 +26,7 @@ export interface PollState<T> {
 const START = { data: null, error: null, done: false, timedOut: false };
 
 /** No answer at all, or the service asking to come back (503, 429): the next read may work. */
-const mayPass = (error: unknown): error is ApiError => error instanceof ApiError && (error.isNetworkError || error.isRetryable);
+export const mayPass = (error: unknown): error is ApiError => error instanceof ApiError && (error.isNetworkError || error.isRetryable);
 
 /**
  * Reads a resource until it is final: a deposit after the buyer is back from the payment page, a withdrawal under way.

@@ -6,13 +6,15 @@ interface ProblemDisplayProps {
   error: unknown;
   /** Instead of the title, e.g. "The member could not be changed". */
   heading?: string;
+  /** False leaves the title out under a heading when a detail says more; tenants' titles are reason phrases ("Gone"). */
+  showTitle?: boolean;
 }
 
 /**
  * A failed request in words: the problem's title and detail, the fields at fault, how long to wait when the service
  * sent Retry-After, and the correlation id to quote when asking for help. Never a stack trace or raw JSON.
  */
-export function ProblemDisplay({ error, heading }: ProblemDisplayProps) {
+export function ProblemDisplay({ error, heading, showTitle = true }: ProblemDisplayProps) {
   if (!(error instanceof ApiError)) {
     return (
       <div className="problem" role="alert">
@@ -24,7 +26,7 @@ export function ProblemDisplay({ error, heading }: ProblemDisplayProps) {
   return (
     <div className="problem" role="alert">
       <p className="problem-title">{heading ?? error.title}</p>
-      {heading !== undefined && heading !== error.title ? <p>{error.title}</p> : null}
+      {heading !== undefined && heading !== error.title && (showTitle || !error.detail) ? <p>{error.title}</p> : null}
       {error.detail ? <p>{error.detail}</p> : null}
       {error.fieldErrors.length > 0 ? (
         <ul className="problem-fields">

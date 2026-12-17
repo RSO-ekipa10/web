@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApi } from "../../api/ApiContext";
 import { changeMemberRole, MEMBER_ROLES, MEMBER_ROLE_LABELS } from "../../api/tenants";
 import type { Member, MemberRole, Membership } from "../../api/tenants";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
 import { Time } from "../../components/Time";
+import { focusLost } from "../../lib/focus";
 
 interface MemberRowProps {
   tenantId: string;
@@ -12,17 +13,30 @@ interface MemberRowProps {
   isSelf: boolean;
   /** The caller is the tenant's only tenant admin: their own role cannot change until another member is one. */
   onlyAdmin?: boolean;
+  /** The organization is suspended: tenants refuses every role change (403 tenant_suspended). */
+  locked?: boolean;
   onChanged: (membership: Membership) => void;
 }
 
 type Outcome = { kind: "none" } | { kind: "saving" } | { kind: "saved"; role: MemberRole } | { kind: "failed"; error: unknown };
 
 /** A member and the role picker; the outcome of a change shows in a row of its own under it. */
-export function MemberRow({ tenantId, member, isSelf, onlyAdmin = false, onChanged }: MemberRowProps) {
+export function MemberRow({ tenantId, member, isSelf, onlyAdmin = false, locked = false, onChanged }: MemberRowProps) {
   const api = useApi();
   const [picked, setPicked] = useState<MemberRole>(member.role);
   const [outcome, setOutcome] = useState<Outcome>({ kind: "none" });
   const saving = outcome.kind === "saving";
+  const picker = useRef<HTMLSelectElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const before = useRef(outcome.kind);
+
+  // Saving disables the button, which loses the focus to the page; after the answer the row's picker takes it.
+  useEffect(() => {
+    const was = before.current;
+    before.current = outcome.kind;
+    if (was !== "saving" || outcome.kind === "saving") return;
+    if (focusLost() || document.activeElement === saveButton.current) picker.current?.focus();
+  }, [outcome.kind]);
 
   async function save() {
     setOutcome({ kind: "saving" });
@@ -44,17 +58,18 @@ export function MemberRow({ tenantId, member, isSelf, onlyAdmin = false, onChang
           <code>{member.userId}</code>
           {isSelf ? <span className="badge">you</span> : null}
         </th>
-        <td>{MEMBER_ROLE_LABELS[member.role]}</td>
-        <td>
+        <td data-label="Role">{MEMBER_ROLE_LABELS[member.role]}</td>
+        <td data-label="Joined">
           <Time value={member.joinedAt} />
         </td>
-        <td>
+        <td data-label="New role">
           <div className="inline-form">
             <select
+              ref={picker}
               aria-label={`Role for ${member.userId}`}
               aria-describedby={onlyAdmin ? `only-admin-${member.userId}` : undefined}
               value={picked}
-              disabled={saving || onlyAdmin}
+              disabled={saving || onlyAdmin || locked}
               onChange={(event) => setPicked(event.target.value as MemberRole)}
             >
               {MEMBER_ROLES.map((value) => (
@@ -65,9 +80,10 @@ export function MemberRow({ tenantId, member, isSelf, onlyAdmin = false, onChang
             </select>
             <button
               type="button"
+              ref={saveButton}
               className="button button-quiet"
               aria-label={`Save the role of ${member.userId}`}
-              disabled={saving || onlyAdmin || picked === member.role}
+              disabled={saving || onlyAdmin || locked || picked === member.role}
               onClick={() => void save()}
             >
               Save
@@ -76,14 +92,14 @@ export function MemberRow({ tenantId, member, isSelf, onlyAdmin = false, onChang
         </td>
       </tr>
       {onlyAdmin ? (
-        <tr>
+        <tr className="row-note">
           <td colSpan={4}>
             <p id={`only-admin-${member.userId}`}>You are the only tenant admin. Make another member tenant admin first, then you can change your own role.</p>
           </td>
         </tr>
       ) : null}
       {outcome.kind === "none" ? null : (
-        <tr>
+        <tr className="row-note">
           <td colSpan={4}>
             {outcome.kind === "saving" ? <StatusMessage>Saving the role...</StatusMessage> : null}
             {outcome.kind === "saved" ? (

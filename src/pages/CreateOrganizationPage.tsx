@@ -8,6 +8,7 @@ import { Field } from "../components/Field";
 import { ProblemDisplay } from "../components/ProblemDisplay";
 import { StatusMessage } from "../components/StatusMessage";
 import { useOrganizations } from "../organizations/OrganizationsContext";
+import type { JoinedState } from "./ProfilePage";
 
 const NAME_ERROR = `Enter a name of 1 to ${TENANT_NAME_MAX} characters.`;
 const SLUG_ERROR = "Use 3 to 40 lowercase letters, digits and dashes; it cannot start or end with a dash.";
@@ -43,7 +44,7 @@ function adviceFor(error: unknown): string | null {
 
 /**
  * Any signed-in user creates an organization and is its tenant admin at once (POST /v1/tenants). As after a join, the
- * profile page then waits until the identity provider has the membership and renews the session.
+ * profile page then waits until the identity provider has the membership and moves the session into it.
  */
 export function CreateOrganizationPage() {
   const api = useApi();
@@ -74,7 +75,8 @@ export function CreateOrganizationPage() {
     try {
       const { tenant, membership } = await createTenant(api, { name: trimmedName, slug });
       reload();
-      void navigate("/profile", { state: { joined: { role: membership.role, tenantId: tenant.id, created: tenant.name } } });
+      const joined: JoinedState = { role: membership.role, tenantId: tenant.id, created: tenant.name, already: false };
+      void navigate("/profile", { state: { joined } });
     } catch (error) {
       setFailure(error);
       setBusy(false);

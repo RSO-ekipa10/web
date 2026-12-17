@@ -7,8 +7,9 @@ export const CALLBACK_PATH = "/auth/callback";
 export const BASE_SCOPE = "openid profile email";
 
 /**
- * The realm's client scope that adds the organization and its groups to the token. Plain, Keycloak lets a member of
- * several organizations choose one; "chance-organization:<alias>" asks for that one and fails for a non-member.
+ * The realm's client scope that adds the organization and its groups to the token. Plain, the first sign-in of a member
+ * of several organizations names none (the realm asks for the password first) and a second one in the same session
+ * shows Keycloak's picker; "chance-organization:<alias>" asks for that one and fails for a non-member.
  */
 export const ORGANIZATION_SCOPE = "chance-organization";
 

@@ -11,8 +11,8 @@ export function SuspendedBanner({ tenantId }: { tenantId: string }) {
   return (
     <div className="notice-box" role="status">
       <p>
-        <strong>This organization is suspended</strong> by the platform operator. You can still read everything and withdraw your credits; nothing
-        else can be changed until it is reactivated.
+        <strong>This organization is suspended</strong> by the platform operator. Until it is reactivated you can only read everything and
+        withdraw your credits; deposits, buying and every other change are paused.
       </p>
     </div>
   );

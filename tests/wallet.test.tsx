@@ -8,7 +8,7 @@ import { DEPOSIT_POLL_MAX, DEPOSIT_POLL_MS } from "../src/pages/wallet/DepositRe
 import { WITHDRAWAL_POLL_MAX, WITHDRAWAL_POLL_MS } from "../src/pages/wallet/WithdrawalProgress";
 import { useFakeClock } from "./support/clock";
 import { API_BASE, contractHandler, problem, reply, unauthorized, unavailable } from "./support/contract";
-import { CHECKOUT_URL, deposit, platformAdminOidc, portfolio, quietHandlers, tenantAdminOidc, traderOidc, withdrawal } from "./support/fixtures";
+import { CHECKOUT_URL, deposit, organization, platformAdminOidc, portfolio, quietHandlers, tenantAdminOidc, traderOidc, withdrawal } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
@@ -105,6 +105,23 @@ describe("deposit", () => {
     await startDeposit(amount);
     expect(await screen.findByText("Enter a whole number of credits from 1 to 1,000,000.", { selector: "p.field-error" })).toBeInTheDocument();
     expect(screen.getByLabelText("Credits to deposit")).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it.each([
+    ["Credits to deposit", "Go to payment"],
+    ["Credits to withdraw", "Withdraw"],
+  ])("states the rule once and drops the error as soon as %s changes", async (label, button) => {
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await submit(label, "0", button);
+    const field = screen.getByLabelText(label);
+    expect(field).toHaveAccessibleDescription("1 credit is 1 euro cent. Enter a whole number of credits from 1 to 1,000,000.");
+
+    const user = typing();
+    await user.clear(field);
+    await user.type(field, "100");
+    expect(field).not.toHaveAttribute("aria-invalid");
+    expect(screen.queryByText(/Enter a whole number/, { selector: "p.field-error" })).not.toBeInTheDocument();
+    expect(field).toHaveAccessibleDescription("100 credits (EUR 1.00). 1 credit is 1 euro cent.");
   });
 
   it("sends the same key again after a 503, so the service finishes the first try", async () => {
@@ -254,6 +271,53 @@ describe("withdrawal", () => {
     expect(reads).toBe(3);
   });
 
+  it("takes no second withdrawal while one is under way, and lists every one made", async () => {
+    useFakeClock();
+    const ids = ["5e6f7a8b-0000-4000-8000-000000000001", "5e6f7a8b-0000-4000-8000-000000000002"];
+    let made = 0;
+    let paid = false;
+    server.use(
+      contractHandler("createWithdrawal", () => {
+        const id = ids[made++] ?? "";
+        return reply(202, withdrawal({ id, amount: 1, status: "requested" }), { headers: linkTo("withdrawals", id) });
+      }),
+      contractHandler("getWithdrawal", ({ params }) =>
+        reply(200, withdrawal({ id: params["id"] ?? "", amount: 1, status: paid ? "paid_out" : "debited", completedAt: paid ? PAID : null })),
+      ),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    await withdraw("1");
+    expect(await screen.findByText("The next withdrawal can start once this one is done.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Withdraw" })).toBeDisabled();
+    expect(screen.getByLabelText("Credits to withdraw")).toHaveValue("");
+    await typing().click(screen.getByRole("button", { name: "Withdraw" }));
+    expect(made).toBe(1);
+
+    paid = true;
+    await advance(WITHDRAWAL_POLL_MS);
+    expect(await screen.findByText("Paid out: 1 credit (EUR 0.01).")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Withdraw" })).toBeEnabled();
+    expect(screen.queryByText(/next withdrawal can start/)).not.toBeInTheDocument();
+
+    await withdraw("1");
+    await waitFor(() => expect(screen.getAllByText("Paid out: 1 credit (EUR 0.01).")).toHaveLength(2));
+    expect(made).toBe(2);
+  });
+
+  it("empties the amount after a withdrawal that ended at once, so another press does not repeat it", async () => {
+    let made = 0;
+    server.use(contractHandler("createWithdrawal", () => (made++, reply(200, withdrawal({ amount: 1, status: "paid_out", completedAt: PAID })))));
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    await withdraw("1");
+    expect(await screen.findByText("Paid out: 1 credit (EUR 0.01).")).toBeInTheDocument();
+    await typing().click(screen.getByRole("button", { name: "Withdraw" }));
+
+    expect(await screen.findByText(/Enter a whole number of credits/, { selector: "p.field-error" })).toBeInTheDocument();
+    expect(made).toBe(1);
+  });
+
   it("explains a payout that failed and was refunded", async () => {
     useFakeClock();
     const steps = ["failed", "refunded"] as const;
@@ -380,12 +444,16 @@ describe("withdrawal", () => {
 
     await withdraw("500");
     expect(await screen.findByText("Could not read the withdrawal's status")).toBeInTheDocument();
+    // The read is tried again, so the page still follows the withdrawal and takes no other.
+    expect(screen.getByRole("button", { name: "Withdraw" })).toBeDisabled();
     await advance(WITHDRAWAL_POLL_MS);
     expect(reads).toBe(1);
     await advance(4000 - WITHDRAWAL_POLL_MS);
     await waitFor(() => expect(reads).toBe(2));
     await advance(WITHDRAWAL_POLL_MS);
     expect(await screen.findByText("Withdrawal not found")).toBeInTheDocument();
+    // A 404 ends the reading, and with it the wait for this withdrawal.
+    expect(screen.getByRole("button", { name: "Withdraw" })).toBeEnabled();
 
     await advance(WITHDRAWAL_POLL_MS * 5);
     expect(reads).toBe(3);
@@ -405,12 +473,38 @@ describe("withdrawal", () => {
 
     await withdraw("500");
     await waitFor(() => expect(reads).toBe(1));
+    expect(screen.getByRole("button", { name: "Withdraw" })).toBeDisabled();
     await advance(WITHDRAWAL_POLL_MS * WITHDRAWAL_POLL_MAX);
     expect(await screen.findByText(/taking longer than usual/)).toBeInTheDocument();
     expect(reads).toBe(WITHDRAWAL_POLL_MAX);
+    // The page no longer follows it, so another withdrawal may start.
+    expect(screen.getByRole("button", { name: "Withdraw" })).toBeEnabled();
 
     await typing().click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(reads).toBe(WITHDRAWAL_POLL_MAX + 1));
+  });
+});
+
+describe("a suspended organization", () => {
+  const suspended = () =>
+    contractHandler("listMyOrganizations", () => reply(200, { items: [organization({ status: "suspended" })], nextCursor: null, identityPending: false }));
+
+  it("takes no deposit, and says why", async () => {
+    server.use(suspended());
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    expect(await screen.findByText("No deposits while the organization is suspended.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Go to payment" })).toBeDisabled();
+    expect(screen.getByLabelText("Credits to deposit")).toBeDisabled();
+  });
+
+  it("still pays credits out", async () => {
+    server.use(suspended(), contractHandler("createWithdrawal", () => reply(200, withdrawal({ status: "paid_out", completedAt: PAID }))));
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await screen.findByText("No deposits while the organization is suspended.");
+
+    await submit("Credits to withdraw", "500", "Withdraw");
+    expect(await screen.findByText("Paid out: 500 credits (EUR 5.00).")).toBeInTheDocument();
   });
 });
 

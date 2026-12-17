@@ -39,6 +39,15 @@ export function formatPrice(micro: number): string {
   return `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
 }
 
+/**
+ * A price limit as "0.6189": four decimals, rounded down, so the limit shown is never above the one sent. With two,
+ * a limit of 0.548138 and a refused average of 0.552544 would both read 0.55.
+ */
+export function formatPriceLimit(micro: number): string {
+  const tenThousandths = Math.floor(micro / 100);
+  return `${Math.floor(tenThousandths / 10_000)}.${String(tenThousandths % 10_000).padStart(4, "0")}`;
+}
+
 /** Shares in micro-units with two decimals, rounded down, so what is shown is never more than what is held: "48.95". */
 export function formatShares(micro: number): string {
   const hundredths = Math.floor(micro / 10_000);

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { Link, useLocation, useParams } from "react-router";
 import { useApi } from "../../api/ApiContext";
 import { ApiError } from "../../api/errors";
@@ -6,18 +7,48 @@ import { getMarket } from "../../api/markets";
 import type { Market } from "../../api/markets";
 import { useAuth } from "../../auth/AuthContext";
 import { useBalanceSignal } from "../../components/BalanceContext";
+import { Icon } from "../../components/Icon";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
+import { Stat } from "../../components/Stat";
 import { StatusMessage } from "../../components/StatusMessage";
 import { Time } from "../../components/Time";
-import { formatCredits } from "../../lib/format";
+import { formatCredits, formatRelative } from "../../lib/format";
+import { isUuid } from "../../lib/ids";
 import { formatStartingPrice, noStartingPrice } from "../../lib/units";
 import { AdminActions } from "./AdminActions";
 import { BuyForm } from "./BuyForm";
-import { marketStatusText } from "./wording";
+import { marketStatusClass, OddsBar } from "./MarketVisuals";
+import { marketStatusText, tradingEnded } from "./wording";
 
-/** While trading funds a market (202, "opening") the page reads it again this often, at most this many times (a minute). */
+/**
+ * While trading funds a market (202, "opening") the page reads it again this often for the first minute, then every
+ * 15 seconds until the funding is decided: the page tells the admin that it checks by itself.
+ */
 export const OPENING_POLL_MS = 2000;
-export const OPENING_POLL_MAX = 30;
+export const OPENING_FAST_READS = 30;
+export const OPENING_SLOW_POLL_MS = 15_000;
+
+/** Why a trader cannot buy any more; winnings go into the balance, which the portfolio shows. */
+function traderNotice(market: Market, ended: boolean): ReactNode {
+  if (ended) {
+    return "Trading ended at the close time, so nothing more can be bought. A tenant admin closes and resolves the market next; each winning share then pays one credit into your balance.";
+  }
+  if (market.status === "closed") {
+    return (
+      <>
+        Trading has ended. Once the market is resolved, each winning share pays one credit into your balance; what you hold is in <Link to="/portfolio">your portfolio</Link>.
+      </>
+    );
+  }
+  if (market.status === "resolved") {
+    return (
+      <>
+        Trading has ended. Each {market.outcome ?? "winning"} share pays one credit into your balance, shown in <Link to="/portfolio">your portfolio</Link>.
+      </>
+    );
+  }
+  return null;
+}
 
 interface Loaded {
   market: Market | null;
@@ -35,12 +66,15 @@ export function MarketPage() {
   const [loaded, setLoaded] = useState<Loaded>({ market: null, error: null, loading: true });
   const [round, setRound] = useState(0);
   const openingReads = useRef(0);
+  const noticeRef = useRef<HTMLParagraphElement>(null);
   const reload = useCallback(() => {
     setLoaded((previous) => ({ ...previous, loading: true }));
     setRound((value) => value + 1);
   }, []);
 
   useEffect(() => {
+    // A cut-off or mistyped link: markets would answer 400, and asking again never helps.
+    if (!isUuid(marketId)) return;
     const controller = new AbortController();
     getMarket(api, marketId, controller.signal).then(
       (market) => {
@@ -61,29 +95,48 @@ export function MarketPage() {
     lastStatus.current = status;
   }, [status, refresh]);
 
+  // Keyed on the error as well: a failed read changes nothing else, and the next read must still come.
   useEffect(() => {
     if (status !== "opening") {
       openingReads.current = 0;
       return;
     }
-    if (openingReads.current >= OPENING_POLL_MAX) return;
+    const pause = openingReads.current < OPENING_FAST_READS ? OPENING_POLL_MS : OPENING_SLOW_POLL_MS;
     const timer = setTimeout(() => {
       openingReads.current += 1;
       reload();
-    }, OPENING_POLL_MS);
+    }, pause);
     return () => clearTimeout(timer);
-  }, [status, loaded.market, reload]);
+  }, [status, loaded.market, loaded.error, reload]);
 
   const { market, error, loading } = loaded;
-  if (!market) {
-    if (loading) return <StatusMessage>Loading the market...</StatusMessage>;
-    if (error instanceof ApiError && error.status === 404) {
+  const isAdmin = user?.roles.includes("tenant-admin") ?? false;
+  const isTrader = user?.roles.includes("trader") ?? false;
+  // Trading refuses buys from the close time on, even before an admin closes the market.
+  const ended = market !== null && tradingEnded(market);
+  const buying = market !== null && isTrader && market.status === "open" && !ended;
+
+  // When trading reports the market closed, the buy form goes and its focus with it; the notice that replaces it takes
+  // the focus, so a screen reader says why. Focus elsewhere on the page stays where it is.
+  const wasBuying = useRef(buying);
+  useEffect(() => {
+    if (wasBuying.current && !buying && document.activeElement === document.body) noticeRef.current?.focus();
+    wasBuying.current = buying;
+  }, [buying]);
+
+  const malformed = !isUuid(marketId);
+  if (!market || malformed) {
+    if (loading && !malformed) return <StatusMessage>Loading the market...</StatusMessage>;
+    if (malformed || (error instanceof ApiError && (error.status === 404 || (error.status === 400 && error.code === "validation_failed")))) {
       return (
         <section>
           <h1>Market not found</h1>
           <p>There is no such market in your organization, or it is not open yet.</p>
           <p>
-            <Link to="/markets">All markets</Link>
+            <Link className="back-link" to="/markets">
+              <Icon name="back" />
+              All markets
+            </Link>
           </p>
         </section>
       );
@@ -99,68 +152,78 @@ export function MarketPage() {
     );
   }
 
-  const isAdmin = user?.roles.includes("tenant-admin") ?? false;
-  const isTrader = user?.roles.includes("trader") ?? false;
+  const notice = isTrader ? traderNotice(market, ended) : null;
   return (
     <section aria-busy={loading}>
-      <p>
-        <Link to="/markets">All markets</Link>
-      </p>
-      <h1>{market.question}</h1>
+      <Link className="back-link" to="/markets">
+        <Icon name="back" />
+        All markets
+      </Link>
+      <div className="market-header">
+        <h1>{market.question}</h1>
+        {market.description ? <p className="market-description">{market.description}</p> : null}
+        {market.status === "open" || market.status === "draft" ? (
+          <p className="market-meta">
+            <Icon name="clock" />
+            {ended ? "Trading ended" : "Closes"} {formatRelative(market.closeTime)}
+          </p>
+        ) : null}
+        {/* Only the starting price is known; next to a closed or resolved market it would read as live odds. */}
+        {market.status === "draft" || market.status === "opening" || market.status === "open" ? <OddsBar startingPrice={market.startingPrice} /> : null}
+      </div>
       {created && market.status === "draft" ? (
         <p className="success" role="status">
           The market is a draft. Open it to fund it from your balance and let the members trade.
         </p>
       ) : null}
-      {market.description ? <p className="market-description">{market.description}</p> : null}
-      <dl className="details">
-        <dt>Status</dt>
-        <dd>{marketStatusText(market)}</dd>
-        <dt>Trading closes</dt>
-        <dd>
-          <Time value={market.closeTime} />
-        </dd>
-        <dt>Starting price</dt>
-        <dd>
-          YES {formatStartingPrice(market.startingPrice)}, NO {formatStartingPrice(noStartingPrice(market.startingPrice))}
-        </dd>
-        <dt>Funding</dt>
-        <dd>{formatCredits(market.fundingAmount)}</dd>
-        {market.openedAt ? (
-          <>
-            <dt>Opened</dt>
-            <dd>
-              <Time value={market.openedAt} />
-            </dd>
-          </>
-        ) : null}
-        {market.closedAt ? (
-          <>
-            <dt>Closed</dt>
-            <dd>
-              <Time value={market.closedAt} />
-            </dd>
-          </>
-        ) : null}
-        {market.resolvedAt ? (
-          <>
-            <dt>Resolved</dt>
-            <dd>
-              <Time value={market.resolvedAt} />
-            </dd>
-          </>
-        ) : null}
-      </dl>
       {error ? <ProblemDisplay error={error} heading="Could not read the market again" /> : null}
-      {isTrader && market.status === "open" ? <BuyForm marketId={market.id} onMarketChanged={reload} /> : null}
-      {isTrader && (market.status === "closed" || market.status === "resolved") ? (
-        <p>
-          Trading has ended. What you hold and what it paid out are in <Link to="/portfolio">your portfolio</Link>.
-        </p>
-      ) : null}
-      {isAdmin && user ? (
-        <AdminActions market={market} userId={user.id} onChange={(next) => setLoaded({ market: next, error: null, loading: false })} onStale={reload} />
-      ) : null}
+      <div className={buying ? "market-layout market-layout-buying" : "market-layout"}>
+        <div className="market-main">
+          <dl className="stats">
+            <Stat label="Status" valueClassName={marketStatusClass(market)}>
+              {marketStatusText(market)}
+            </Stat>
+            <Stat label="Trading closes">
+              <Time value={market.closeTime} />
+            </Stat>
+            <Stat label="Starting price">
+              YES {formatStartingPrice(market.startingPrice)}, NO {formatStartingPrice(noStartingPrice(market.startingPrice))}
+            </Stat>
+            <Stat label="Funding">{formatCredits(market.fundingAmount)}</Stat>
+            {market.openedAt ? (
+              <Stat label="Opened">
+                <Time value={market.openedAt} />
+              </Stat>
+            ) : null}
+            {market.closedAt ? (
+              <Stat label="Closed">
+                <Time value={market.closedAt} />
+              </Stat>
+            ) : null}
+            {market.resolvedAt ? (
+              <Stat label="Resolved">
+                <Time value={market.resolvedAt} />
+              </Stat>
+            ) : null}
+          </dl>
+          {notice ? (
+            <p className="notice-box" ref={noticeRef} tabIndex={-1}>
+              {notice}
+            </p>
+          ) : null}
+          {isAdmin && !isTrader && market.status === "open" && !ended ? (
+            <p className="notice">Tenant admins run the organization's markets and do not trade in them.</p>
+          ) : null}
+          {isAdmin && user ? (
+            <AdminActions market={market} userId={user.id} onChange={(next) => setLoaded({ market: next, error: null, loading: false })} onStale={reload} />
+          ) : null}
+        </div>
+        {buying ? (
+          <div className="market-side">
+            <BuyForm marketId={market.id} onMarketChanged={reload} />
+          </div>
+        ) : null}
+      </div>
     </section>
   );
 }

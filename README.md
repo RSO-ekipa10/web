@@ -64,8 +64,9 @@ test compares each copy with the service's file when that repository sits next t
 - the access token as a Bearer header, a new `X-Correlation-Id` per request, no cookies and no cached answers;
 - a 401 renews the session once and sends the request again; a second 401 ends the session;
 - an answer that is no success becomes an `ApiError` with the RFC 9457 problem's title, detail, code, fields at fault,
-  `Retry-After` and correlation id; an answer without a problem (a gateway's error page) gets words by its status;
-  `ProblemDisplay` shows it, never raw JSON;
+  `Retry-After`, correlation id and the members a service adds to the problem (`extensions`, such as trading's
+  `maxAmount`); an answer without a problem (a gateway's error page) gets words by its status; `ProblemDisplay` shows
+  it, never raw JSON;
 - deposits and withdrawals send an `Idempotency-Key`; the forms that send one (deposit, withdraw) get it from
   `useIdempotencyKey(scope)`;
 - `request()` also returns the status and the headers, e.g. the `Location` of a `202`.
@@ -93,6 +94,9 @@ is secret. When one is missing or wrong, the app stops and names it.
   settings and checks the challenge.
 - **Return addresses.** `<origin>/auth/callback` after the login, `<origin>/` after the logout; the realm allows
   `${CHANCE_WEB_URL}/*`. The page to return to travels in the login state, so only a path of this app is accepted.
+  Back from the app can return to the identity provider, which then sends its spent callback again; a callback that
+  fails while the stored session is still valid is therefore no error: the app goes on with that session, to the page
+  the tab's latest sign-in was headed for.
 - **Where the tokens live.** In `sessionStorage`, the library's user and its short-lived login state alike; never in
   `localStorage`. A lint rule forbids the name and a test checks where the library writes. The access token lives five
   minutes, and `AuthProvider` renews it with the refresh token when the library says it is about to run out. The realm
@@ -105,19 +109,30 @@ is secret. When one is missing or wrong, the app stops and names it.
   `realm_access.roles`; a realm role named `trader` or `tenant-admin` counts for nothing. The browser does not check the
   signature: what it reads only shapes the menu, and every service verifies the token itself. A new user has **no app
   role until the first invite code is accepted**; the join page is open to everyone except a platform admin, because an
-  invite adds a further organization. The first sign-in asks for the plain scope `chance-organization`, so Keycloak lets
-  a member of several organizations pick one.
+  invite adds a further organization. The first sign-in asks for the plain scope `chance-organization`. The realm asks
+  for the password before the organization, so the first token of a member of several organizations names none; the app
+  then signs in once more in the same session, and Keycloak shows its picker without asking for the password again. It
+  asks once per user and tab (`auth/organization-picker.ts`), so coming back without a choice does not loop: the
+  header's select then says "Choose an organization". Signing out forgets that it asked.
 - **After joining.** The database knows the new membership at once, the identity provider a moment later (tenants
   writes it there in the background), and the token only after a renewal. The profile page therefore waits while
   `GET /v1/me` says `identityPending`, then renews the session once if `tokenNeedsRefresh`; it never renews in a loop.
+  After a join or a new organization the token still names the old organization (or none), so as soon as the list of
+  memberships has the new one and no longer says `identityPending`, the profile signs in again for it and comes back.
+  tenants answers an invite of an organization the user is in already exactly like a join; the join page tells the two
+  apart from the memberships it knew before, and then only offers the switch.
 - **Organizations and the switcher.** A user can belong to several organizations, with a different role in each.
   `OrganizationsProvider` in the signed-in layout reads every page of `GET /v1/me/organizations` once, again after a
-  join or a new organization, and every 5 s (about 2 minutes at most) while it says `identityPending`. The header names
-  the session's organization, or offers a select of every membership with its role; the profile lists them with role,
-  status and the date joined, and a Switch button for each other one. Switching signs in again with the scope
+  join or a new organization, and while it says `identityPending` every 5 s (about 2 minutes at most), every second for
+  the first five reads after a join or a new organization. The header names the session's organization, or offers a
+  select of every membership with its role; the profile lists them with role, status and the date joined, and a Switch
+  button for each other one. Switching signs in again with the scope
   `chance-organization:<alias>`, so the token names that one; Keycloak's session answers without a form and the browser
-  comes back to the same page. The refresh token keeps the scope it was granted, so the choice survives the renewals.
-  While the identity provider lacks a membership, signing in to it would fail, so every switch waits.
+  comes back to the same page, or to its list from the page of one market or the return page of a deposit, which the
+  other organization does not have. The refresh token keeps the scope it was granted, so the choice survives the
+  renewals. While the identity provider lacks a membership, signing in to it would fail, so every switch waits. A
+  suspended organization is offered too, marked as suspended: its members still read and withdraw there (ADR-066), and
+  the session never moves into one by itself after a join.
 
 ## Routes and access
 
@@ -137,25 +152,31 @@ tenant). The API stays the real check.
 
 `/` leads to the first page that fits: the tenants for a platform admin, `/join` before joining, `/markets` otherwise.
 
+The menu shows a user's entries in groups, in this order: Trading (markets, portfolio, market data, wallet), Organization
+(members, invites, audit log), Platform (tenants) and Account (profile, join, new organization). On a wide screen it is
+a sidebar; on a narrow one it folds behind a button, and closes on any move to another page or on Escape.
+
 ## Pages
 
 How the pages of the tenants, payments, trading, markets and audit services work: each reads and writes through the API client,
 shows a failure with `ProblemDisplay`, checks a form against the contract's limits before sending it, and keeps its
-buttons off while a request runs.
+buttons off while a request runs. A form or a question that takes the place of a button takes the focus and gives it
+back on Cancel, Escape or the answer (the row's or the section's own control when that button is gone), so the keyboard
+never falls back to the start of the page (`lib/focus.ts`).
 
 | Page | Address | What it does |
 |---|---|---|
-| Profile | `/profile` | Name, user id, the session's organization (name, slug, id) and role from `GET /v1/me`; "Your organizations": every membership with its role, status, date joined, "Current" or a Switch button; after a join or a new organization, a button that switches to it once the identity provider has it; waits while the identity provider catches up (every 5 s, about 2 minutes), then renews the session once; offers "Check again" and "Refresh your session" when the wait runs out or the token still differs |
-| Join | `/join` | `POST /v1/invites/{code}/accept` with the code a tenant admin handed over (16 to 128 characters, checked first); says what to do after a 404 or 410, then opens the profile |
+| Profile | `/profile` | Name, user id, the session's organization (name, slug, id) and role from `GET /v1/me`; "Your organizations": every membership with its role, status, date joined, "Current" or a Switch button (a suspended one included); after a join or a new organization, a line with its name and the role, and the session moves into it once the identity provider has it (a Switch button instead for a suspended one, after an invite of an organization the user was in already, when the memberships could not be read before the join, when the sign-in does not start, or when the page comes back through Back after the move); a token without an organization still shows the one of the database by name, and a platform admin, who can neither join nor create one, is told so instead of being offered both; waits while the identity provider catches up (every 5 s, about 2 minutes), then renews the session once; offers "Check again" and "Refresh your session" when the wait runs out or the token still differs |
+| Join | `/join` | `POST /v1/invites/{code}/accept` with the code a tenant admin handed over (16 to 128 characters, checked first); the Join button waits until the memberships are read, so a repeated join is told apart; a refusal shows the service's detail without the status' bare reason phrase, and what to do after a 404, a 410 or for a suspended organization; a join opens the profile, which moves the session into the organization |
 | New organization | `/organizations/new` | `POST /v1/tenants`: name (1 to 100 characters) and a slug proposed from it (editable, checked first); the creator is its tenant admin, so the profile then waits for the identity provider as after a join; refusals in the service's words with what to do (verify the address, the limit of organizations, a taken slug, the wait of a 429 or 503) |
 | Tenants | `/platform/tenants` | All tenants or those of one status, oldest first, 20 per page with "Load more tenants", each with its creator, member count and status; Suspend asks for a reason (1 to 500 characters) and `POST /v1/tenants/{id}/suspend`s it, Reactivate sends `POST /v1/tenants/{id}/reactivate`; the row shows the answer |
-| Invites | `/admin/invites` | Creates an invite for the own tenant (role, 1 to 100 people, 1 to 720 hours; a trader for a week by default) and shows its code once, with a copy button |
-| Wallet | `/wallet` | The balance and what may be withdrawn (read again as a withdrawal moves on); deposit and withdraw, an amount in credits (1 to 1,000,000) with its value in euros under the field; a withdrawal above the withdrawable credits is refused before it is sent |
-| Portfolio | `/portfolio` | The balance, what may be withdrawn, "Your markets" (question linked to its page, YES and NO shares, status, close time; the market id while trading does not know the question) and, for a tenant admin, "Markets you funded" (funding, what came back), all from trading's portfolio; amounts in micro-units printed exactly; no prices yet |
-| Markets | `/markets` | The organization's markets from `GET /v1/markets`, newest first, 20 per page with "Load more markets": question (linked to its page), status, close time, and for a tenant admin the funding and the drafts; a tenant admin's "Make a market" opens the draft form (question 10 to 200 characters, description up to 2,000, close time at least 5 minutes and at most 366 days ahead in the browser's own zone, starting price of YES 0.01 to 0.99, funding 100 to 100,000 credits), checked first; `POST /v1/markets` then opens the draft's page; the service's field errors show under their fields |
-| Market | `/markets/:marketId` | One market from `GET /v1/markets/{id}`: question, description, status (with the outcome once resolved), close time, starting prices of YES and NO, funding and the dates; a trader gets "Market not found" for a draft, buys shares while it is open and is sent to the portfolio once trading has ended. A tenant admin runs it, each step confirmed first: Open (only the draft's creator, whose credits fund it; a 202 "opening" is read again every 2 s, at most a minute), Close trading, Resolve as YES or NO; refusals with what to do (too few credits, with a link to the wallet; a funding trading refused; a changed state, after which the page reads the market again; a suspended organization) |
+| Invites | `/admin/invites` | Names the session's organization under the heading and creates an invite for it (role, 1 to 100 people, 1 to 720 hours; a trader for a week by default) and shows its code once, with a copy button; a refusal for a stale session (403, 404) points to the profile; off, with a note, while the organization is suspended |
+| Wallet | `/wallet` | The balance and what may be withdrawn (read again as a withdrawal moves on); deposit and withdraw, an amount in credits (1 to 1,000,000) with its value in euros under the field; a withdrawal above the withdrawable credits is refused before it is sent, one withdrawal runs at a time and each one stays listed; no deposit while the organization is suspended |
+| Portfolio | `/portfolio` | The balance, what may be withdrawn, "Your markets" (question linked to its page, YES and NO shares, status, close time; the market id while trading does not know the question) and, for a tenant admin, "Markets you funded" (funding, what came back), all from trading's portfolio; amounts and shares with two decimals, rounded down, and what may be withdrawn printed like the balance; no prices yet |
+| Markets | `/markets` | The markets of the session's organization, named under the heading, from `GET /v1/markets`, newest first, 20 per page with "Load more markets": question (linked to its page), status ("Trading ended" for an open market past its close time), close time, and for a tenant admin the funding and the drafts; a tenant admin's "Make a market" opens the draft form (question 10 to 200 characters, description up to 2,000, close time at least 5 minutes and at most 366 days ahead in the browser's own zone, starting price of YES 0.01 to 0.99, funding 100 to 100,000 credits), checked first; `POST /v1/markets` then opens the draft's page; the service's field errors show under their fields; Cancel or Escape closes the form and puts the focus back on its button; while the organization is suspended the button is off, with a note |
+| Market | `/markets/:marketId` | One market from `GET /v1/markets/{id}`: question, description, status (with the outcome once resolved), close time, starting prices of YES and NO (also as a bar until the market closes), funding and the dates; a link with an id that is no UUID gets "Market not found" without a request, and a trader gets it for a draft and buys shares while it is open and before its close time. Past the close time trading takes no buys although markets still says "open": the page shows "Trading ended", hides the buy form (also after a `409 market_not_open`, when it reads the market again and the notice in its place takes the focus) and tells the trader that a tenant admin closes and resolves it next; once it is closed or resolved, that each winning share pays one credit into the balance. A tenant admin, who does not trade, is told so on an open market and runs it, each step confirmed first: Open (only the draft's creator, whose credits fund it; a 202 "opening" is read again every 2 s for a minute, then every 15 s, also after a failed read), Close trading, Resolve as YES or NO (past the close time with a hint to close it, then resolve it); refusals with what to do (too few credits, with a link to the wallet; a funding trading refused; a changed state, after which the page reads the market again; a suspended organization); while the organization is suspended the actions are off, with a note |
 | Deposit return | the two return paths of the configuration | Where the payment provider sends the buyer back; reads the deposit every 2 s until it succeeded or failed, and offers "Check again" after 2 minutes |
-| Members | `/admin/members` | The members of the own tenant page by page, the user marked; a role change per row, with the service's reason when it refuses; the only tenant admin's own picker is disabled with a note (asked with `role=tenant-admin&limit=2`, again after every change) |
+| Members | `/admin/members` | The members of the own tenant page by page, the user marked; a role change per row, with the service's reason when it refuses; the only tenant admin's own picker is disabled with a note (asked with `role=tenant-admin&limit=2`, again after every change); no role change, with a note, while the organization is suspended |
 
 An invite code comes back from the service once and is stored only as a hash, so `OneTimeCode` shows it with a copy
 button until the user closes it. Lists follow the cursor the service hands out (`lib/use-paged-list.ts`): reloading
@@ -164,11 +185,15 @@ or leaving the page cancels the page still on its way, so a late answer never la
 **Deposit.** `POST /v1/deposits` answers with the provider's payment page; the deposit id is kept in the tab's
 `sessionStorage` and the browser goes to the page (only an `http` or `https` address is opened). The webhook settles the
 deposit a little after the payment, so the return page reads it until it is final. An answer without a payment page yet
-keeps the key, so the next press finishes the same deposit; Back from the provider makes the form usable again.
+keeps the key, so the next press finishes the same deposit; Back from the provider makes the form usable again. While
+the session's organization is suspended the form is off: the banner promises reading and withdrawing only.
 
 **Withdrawal.** `POST /v1/withdrawals` answers `202` while under way and the form follows the status every 2 s until it
-is paid out, rejected or refunded (a failed payout is refunded, so it is not final). A `409 insufficient_credits` or a
-`503 trading_unavailable` is stored by the service as a rejected withdrawal, so the next try gets a new key.
+is paid out, rejected or refunded (a failed payout is refunded, so it is not final). One at a time: the button waits
+until the page no longer follows the last one (it is final, or its reads stopped; a read tried again after a `503` still
+counts as following), the amount empties after each accepted one, and every withdrawal of the visit stays listed. A
+`409 insufficient_credits` or a `503 trading_unavailable` is stored by the service as a rejected withdrawal, so the
+next try gets a new key; after a `409` the balance is read again, since it moved elsewhere.
 
 **One key per attempt.** The key stays while the same request is sent again after no answer, a `503` or a `429`, so the
 service finishes the first try instead of making a second deposit or withdrawal; any other answer, or another amount,
@@ -177,18 +202,25 @@ longer; any other failure (a `404`) stops the reading.
 
 **Balance.** A trader or tenant admin sees the balance of the session's organization in the header, from
 `GET /v1/trading/portfolio?limit=1` (the header shows no lists). It is read again on every move to another page and
-whenever a page reports that credits moved (`components/BalanceContext.tsx`): when the return page sees a deposit
-succeed and at every status of a withdrawal. Trading credits a deposit from the payments event a moment after the
-webhook, so the header may catch up only on the next page. Amounts arrive in micro-units (1 credit is 1,000,000) and
-are printed with integer arithmetic, never through a float.
+whenever a page reports that credits moved (`components/BalanceContext.tsx`): at every status of a withdrawal and after
+a withdrawal refused for too few credits. Trading credits a deposit from the payments event, and funds or settles a
+market from the markets events, a moment after those services answered; so after a deposit succeeded, a market was
+opened or resolved, the balance is read again at 0, 0.5, 1.5, 3.5, 7.5 and 15 s until it differs from the one shown.
+Amounts arrive in micro-units (1 credit is 1,000,000) and are printed with two decimals, rounded down so nothing shows
+more than is held, with integer arithmetic, never through a float.
 
-**Buying.** A trader picks YES or NO and whole credits (1 to 1,000,000) and asks for a quote (`GET /v1/trading/quote`:
-shares, average price, cost); the quote holds only for that side and amount. Buy sends `POST /v1/trading/orders` with
-an `Idempotency-Key` (kept while the same order is sent again after no answer, a `503` or a `429`) and
-`maxAveragePriceMicro`, the quoted average plus 1 % rounded up, so trading refuses instead of charging more when the
-offers moved; the form then shows the new quote to buy at. Too few credits, too little liquidity, a market that is no
-longer open (the page reads it again) and a suspended organization are explained. After a buy the new balance and
-position show and the header reads the balance again. Shares print rounded down to two decimals, prices to the cent.
+**Buying.** A trader picks YES or NO and whole credits (1 to 1,000,000; 10, 20, 30 and 50 are one tap away, as the
+market maker's offers on a market funded with 1,000 credits take about 60 a side) and asks for a quote
+(`GET /v1/trading/quote`: shares, average price, cost, and what the shares pay if the side wins); the quote holds only
+for that side and amount. Buy sends `POST /v1/trading/orders` with an `Idempotency-Key` (kept while the same order is
+sent again after no answer, a `503` or a `429`, so the quote stays for that) and `maxAveragePriceMicro`, the quoted
+average plus 1 % rounded up, so trading refuses instead of charging more when the offers moved; the form then shows the
+new quote to buy at. Any other refusal removes the quote. Too few credits, a market that is no longer open (the page
+reads it again) and a suspended organization are explained; for too little liquidity the form names the `maxAmount`
+trading sends ("At most 62 credits can be bought right now") and quotes that amount on request. While the organization
+is suspended quotes still work but Buy is off. After a buy the new balance and position show and the header reads the
+balance again. Shares print rounded down to two decimals, prices to the cent, the price limit to four decimals rounded
+down, so it never reads higher than the limit sent.
 
 Polling is tested with fake `setTimeout` (`tests/support/clock.ts`), so no test waits for real seconds.
 
@@ -201,11 +233,11 @@ Polling is tested with fake `setTimeout` (`tests/support/clock.ts`), so no test 
 | `auth/` | OIDC client settings, auth context, reading the token, access rules |
 | `routes/` | route table, router, guard |
 | `api/` | the API client, its typed errors, the context that hands it to the pages; `tenants.ts`, `payments.ts`, `trading.ts`, `markets.ts` |
-| `organizations/` | the user's memberships for the signed-in frame (`OrganizationsProvider`, `useOrganizations`) |
-| `components/` | the signed-in layout with the organization switcher and the balance in the header, its refresh signal and the banner of a suspended organization, the frame without a session, the status line, the problem display, form fields, the one-time code, times, the "load more" footer |
-| `pages/` | the shell's own pages, the placeholder, the profile with its membership list, join and new-organization pages, the portfolio hook; `admin/` (invites, members), `platform/` (tenants), `wallet/` (balance, deposit, withdrawal, return pages), `markets/` (list, draft form, one market and its admin actions, portfolio) |
-| `lib/` | the tab title hook, ids, the formatting of amounts (micro-units exactly), prices (`units.ts`), waits and moments, whole numbers of a form field, the paged list, `usePolling`, `useIdempotencyKey`, the payment page jump |
-| `styles.css` | all styling, light and dark, phone width; no inline styles |
+| `organizations/` | the user's memberships for the signed-in frame (`OrganizationsProvider`, `useOrganizations`, `useCurrentSuspended`), the page a switch comes back to |
+| `components/` | the signed-in layout (a sidebar on wide screens, a top bar with a menu button on phones) with the organization switcher, the balance and the menu grouped by section, its refresh signal and the banner of a suspended organization, the frame without a session, the icons and the logo, stat tiles, the status line, the problem display, form fields, the one-time code, times, the "load more" footer |
+| `pages/` | the shell's own pages, the sign-in page, the placeholder, the profile with its membership list, join and new-organization pages, the portfolio hook; `admin/` (invites, members), `platform/` (tenants), `wallet/` (balance, deposit, withdrawal, return pages), `markets/` (list, draft form, one market with its starting-price bar, the buy form and the admin actions, portfolio) |
+| `lib/` | the tab title hook, ids and the UUID check, the formatting of amounts (micro-units with two decimals, rounded down), prices (`units.ts`), waits, moments and how far away they are (calendar days from a day on), initials, whole numbers of a form field, the paged list, `usePolling`, `useIdempotencyKey`, the payment page jump |
+| `styles.css`, `pages.css` | all styling, light and dark, from phone width up: the colours, the frame and the shared parts, then the pages (on phones a table's rows become cards); no inline styles |
 
 Outside `src`: `nginx/` (server, headers, the start script that builds the policy), `helm/` (the chart) and
 `compose.yaml` (the image on its own).

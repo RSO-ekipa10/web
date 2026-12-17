@@ -3,7 +3,21 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Invite } from "../src/api/tenants";
 import { contractHandler, problem, reply, unavailable } from "./support/contract";
-import { INVITE_CODE, member, OTHER_TENANT_ID, platformAdminOidc, quietHandlers, tenant, tenantAdminOidc, TENANT_ID, tenantRow, traderOidc, USER_ID } from "./support/fixtures";
+import {
+  INVITE_CODE,
+  member,
+  organization,
+  OTHER_TENANT_ID,
+  otherOrganization,
+  platformAdminOidc,
+  quietHandlers,
+  tenant,
+  tenantAdminOidc,
+  TENANT_ID,
+  tenantRow,
+  traderOidc,
+  USER_ID,
+} from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
@@ -25,13 +39,15 @@ describe("tenants, for a platform admin", () => {
     renderApp({ user: platformAdminOidc() });
 
     const table = await screen.findByRole("table", { name: "Tenants, oldest first" });
-    expect(within(table).getByRole("rowheader", { name: "Acme Traders" })).toBeInTheDocument();
+    expect(within(table).getByRole("rowheader", { name: "Acme Traders acme-traders" })).toBeInTheDocument();
     expect(within(table).getByText("Active")).toBeInTheDocument();
     expect(within(table).getByText("3")).toBeInTheDocument();
-    expect(within(table).getByText(USER_ID)).toBeInTheDocument();
+    // The creator by the start of the id, which is whole in the title.
+    expect(within(table).getByText(USER_ID.slice(0, 8))).toHaveAttribute("title", USER_ID);
+    expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Name", "Members", "Created", "Status", "Action"]);
     await typing().click(screen.getByRole("button", { name: "Load more tenants" }));
 
-    expect(await within(table).findByRole("rowheader", { name: "Globex" })).toBeInTheDocument();
+    expect(await within(table).findByRole("rowheader", { name: /^Globex / })).toBeInTheDocument();
     expect(within(table).getByText("Suspended (Spam)")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Load more tenants" })).not.toBeInTheDocument();
     expect(cursors).toEqual([null, "c-2"]);
@@ -51,12 +67,12 @@ describe("tenants, for a platform admin", () => {
       }),
     );
     renderApp({ user: platformAdminOidc(), path: "/platform/tenants" });
-    await screen.findByRole("rowheader", { name: "Acme Traders" });
+    await screen.findByRole("rowheader", { name: "Acme Traders acme-traders" });
 
     await typing().selectOptions(screen.getByLabelText("Show"), "Suspended");
 
-    expect(await screen.findByRole("rowheader", { name: "Globex" })).toBeInTheDocument();
-    expect(screen.queryByRole("rowheader", { name: "Acme Traders" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("rowheader", { name: /^Globex / })).toBeInTheDocument();
+    expect(screen.queryByRole("rowheader", { name: "Acme Traders acme-traders" })).not.toBeInTheDocument();
     expect(statuses).toEqual([null, "suspended"]);
   });
 
@@ -82,7 +98,8 @@ describe("tenants, for a platform admin", () => {
 
     expect(await screen.findByText("Suspended (Spam wave)")).toBeInTheDocument();
     expect(sent).toEqual({ id: TENANT_ID, body: { reason: "Spam wave" } });
-    expect(screen.getByRole("button", { name: "Reactivate Acme Traders" })).toBeInTheDocument();
+    // The form and its button are gone; the focus stays in the row.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reactivate Acme Traders" })).toHaveFocus());
     expect(within(screen.getByRole("table")).getByText("3")).toBeInTheDocument();
   });
 
@@ -113,6 +130,26 @@ describe("tenants, for a platform admin", () => {
     expect(screen.queryByLabelText("Reason")).not.toBeInTheDocument();
   });
 
+  it("puts the focus in the reason, and back on the row's button on Cancel or Escape", async () => {
+    const suspended = vi.fn(() => reply(200, tenant({ status: "suspended" })));
+    server.use(contractHandler("listTenants", () => page([tenantRow()])), contractHandler("suspendTenant", suspended));
+    renderApp({ user: platformAdminOidc(), path: "/platform/tenants" });
+    const user = typing();
+    const suspend = await screen.findByRole("button", { name: "Suspend Acme Traders" });
+
+    await user.click(suspend);
+    expect(screen.getByLabelText("Reason")).toHaveFocus();
+    expect(suspend).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(suspend).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    await user.type(screen.getByLabelText("Reason"), "Spam{Escape}");
+    expect(screen.queryByLabelText("Reason")).not.toBeInTheDocument();
+    expect(suspend).toHaveFocus();
+    expect(suspended).not.toHaveBeenCalled();
+  });
+
   it("shows a 503 with its wait when the list does not load, and loads it on request", async () => {
     let down = true;
     server.use(contractHandler("listTenants", () => (down ? unavailable("identity_provider_unavailable", 11) : page([tenantRow()]))));
@@ -123,7 +160,7 @@ describe("tenants, for a platform admin", () => {
     expect(alert).toHaveTextContent("Try again in about 11 seconds.");
     down = false;
     await typing().click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("rowheader", { name: "Acme Traders" })).toBeInTheDocument();
+    expect(await screen.findByRole("rowheader", { name: "Acme Traders acme-traders" })).toBeInTheDocument();
   });
 
   it("keeps the rows when a later page fails, and lets the user ask again", async () => {
@@ -134,7 +171,7 @@ describe("tenants, for a platform admin", () => {
     await typing().click(await screen.findByRole("button", { name: "Load more tenants" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load more tenants");
-    expect(screen.getByRole("rowheader", { name: "Acme Traders" })).toBeInTheDocument();
+    expect(screen.getByRole("rowheader", { name: "Acme Traders acme-traders" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Load more tenants" })).toBeEnabled();
   });
 });
@@ -162,6 +199,19 @@ describe("invites, for a tenant admin", () => {
 
     await typing().click(screen.getByRole("button", { name: "I have saved it" }));
     expect(screen.queryByTestId("one-time-code")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create invite" })).toHaveFocus();
+  });
+
+  it("names the organization of the session, the one the code lets people into", async () => {
+    server.use(
+      contractHandler("listMyOrganizations", () =>
+        reply(200, { items: [otherOrganization({ role: "trader" }), organization({ role: "tenant-admin" })], nextCursor: null, identityPending: false }),
+      ),
+    );
+    renderApp({ user: tenantAdminOidc(), path: "/admin/invites" });
+
+    expect(await screen.findByText("For Acme Traders")).toBeInTheDocument();
+    expect(screen.queryByText("For Globex")).not.toBeInTheDocument();
   });
 
   it("copies the code, and asks for a manual copy when the browser refuses the clipboard", async () => {
@@ -218,7 +268,6 @@ describe("invites, for a tenant admin", () => {
   });
 
   it.each([
-    [400, "Invalid invite"],
     [403, "Forbidden"],
     [404, "Tenant not found"],
   ])("shows a %i and how to recover from a stale session", async (status, title) => {
@@ -232,6 +281,27 @@ describe("invites, for a tenant admin", () => {
     expect(alert).toHaveTextContent(title);
     expect(screen.getByRole("link", { name: "profile" })).toHaveAttribute("href", "/profile");
     expect(screen.queryByTestId("one-time-code")).not.toBeInTheDocument();
+  });
+
+  it("shows a 400 in the service's words, without the advice about the session", async () => {
+    server.use(contractHandler("createInvite", () => reply(400, problem(400, "Invalid invite", { detail: "Said by the service." }))));
+    renderApp({ user: tenantAdminOidc(), path: "/admin/invites" });
+    await screen.findByRole("heading", { name: "Invites" });
+    await create();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Said by the service.");
+    expect(screen.queryByRole("link", { name: "profile" })).not.toBeInTheDocument();
+  });
+
+  it("explains a refusal for a suspended organization, without the advice about the session", async () => {
+    server.use(contractHandler("createInvite", () => reply(403, problem(403, "Forbidden", { code: "tenant_suspended", detail: "The organization is suspended" }))));
+    renderApp({ user: tenantAdminOidc(), path: "/admin/invites" });
+    await screen.findByRole("heading", { name: "Invites" });
+    await create();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The organization is suspended");
+    expect(screen.getByText("Your organization is suspended: no invites until the platform operator reactivates it.")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "profile" })).not.toBeInTheDocument();
   });
 
   it("shows a 503 with its wait", async () => {
@@ -289,6 +359,10 @@ describe("members, for a tenant admin", () => {
     expect(sent).toEqual({ params: { id: TENANT_ID, userId }, body: { role: "tenant-admin" } });
     expect(screen.getByRole("cell", { name: "Tenant admin" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: `Save the role of ${userId}` })).toBeDisabled();
+    // The button that had the focus is disabled now; the row keeps it.
+    expect(screen.getByLabelText(`Role for ${userId}`)).toHaveFocus();
+    // On a phone the rows are boxes; the note is part of the member's, not a box of its own.
+    expect(screen.getByText(/Saved: Tenant admin/).closest("tr")).toHaveClass("row-note");
   });
 
   it("explains in the service's words why the last tenant admin stays, and resets the picker", async () => {
@@ -384,7 +458,9 @@ describe("a suspended organization", () => {
     server.use(organizations("suspended"));
     renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
     expect(await screen.findByText("This organization is suspended")).toBeInTheDocument();
-    expect(screen.getByText(/withdraw your credits/)).toBeInTheDocument();
+    expect(screen.getByText("This organization is suspended").closest("p")?.textContent).toBe(
+      "This organization is suspended by the platform operator. Until it is reactivated you can only read everything and withdraw your credits; deposits, buying and every other change are paused.",
+    );
   });
 
   it.each([
@@ -395,5 +471,25 @@ describe("a suspended organization", () => {
     renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
     expect(await screen.findByText("Nobody belongs to the tenant yet.")).toBeInTheDocument();
     expect(screen.queryByText("This organization is suspended")).not.toBeInTheDocument();
+  });
+
+  it("creates no invite while it is suspended, and says why", async () => {
+    const created = vi.fn(() => reply(201, invite()));
+    server.use(organizations("suspended"), contractHandler("createInvite", created));
+    renderApp({ user: tenantAdminOidc(), path: "/admin/invites" });
+
+    expect(await screen.findByText("No new invites while the organization is suspended.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create invite" })).toBeDisabled();
+    await typing().type(screen.getByLabelText("Number of people"), "{Enter}");
+    expect(created).not.toHaveBeenCalled();
+  });
+
+  it("changes no role while it is suspended, and says why", async () => {
+    server.use(organizations("suspended"), contractHandler("listMembers", () => page([member({ userId: USER_ID, role: "tenant-admin" }), member()])));
+    renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
+
+    expect(await screen.findByText("No role changes while the organization is suspended.")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Role for member-1")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save the role of member-1" })).toBeDisabled();
   });
 });

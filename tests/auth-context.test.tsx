@@ -5,6 +5,7 @@ import { StrictMode, useState } from "react";
 import { MemoryRouter, useLocation } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { AuthProvider, useAuth } from "../src/auth/AuthContext";
+import { pickerAskedFor, rememberPickerAsked } from "../src/auth/organization-picker";
 import { createFakeOidc, oidcUser } from "./support/fake-oidc";
 import type { FakeOidc } from "./support/fake-oidc";
 
@@ -153,6 +154,48 @@ describe("back from the identity provider", () => {
     expect(read("error")).toBe("access_denied");
   });
 
+  it("goes on to the page of the latest sign-in when an old callback fails but the session is still valid", async () => {
+    const oidc = createFakeOidc(oidcUser({ roles: ["trader"], organization: ["acme"] }));
+    const first = mount(oidc);
+    await settled("authenticated");
+    await press("log in to the wallet");
+    first.unmount();
+
+    // Back after signing in: the identity provider sends the spent callback again.
+    oidc.signinCallback.mockRejectedValue(new Error("No matching state found in storage"));
+    mount(oidc, { path: "/auth/callback?error=temporarily_unavailable&state=spent" });
+
+    await settled("authenticated");
+    await waitFor(() => expect(read("path")).toBe("/wallet"));
+    expect(read("user")).toBe("Ana Novak / trader / acme");
+    expect(read("error")).toBe("");
+  });
+
+  it("goes on to the start page when no sign-in of this tab named a page", async () => {
+    const oidc = createFakeOidc(oidcUser());
+    oidc.signinCallback.mockRejectedValue(new Error("No matching state found in storage"));
+    mount(oidc, { path: "/auth/callback?error=temporarily_unavailable&state=spent" });
+    await settled("authenticated");
+    await waitFor(() => expect(read("path")).toBe("/"));
+  });
+
+  it("reports a failed callback when the stored session has run out", async () => {
+    const oidc = createFakeOidc(oidcUser({ expired: true }));
+    oidc.signinCallback.mockRejectedValue(new Error("No matching state found in storage"));
+    mount(oidc, { path: "/auth/callback?error=temporarily_unavailable&state=spent" });
+    await settled("error");
+    expect(read("error")).toBe("No matching state found in storage");
+  });
+
+  it("reports a failed callback when the stored session cannot be read either", async () => {
+    const oidc = createFakeOidc(oidcUser());
+    oidc.signinCallback.mockRejectedValue(new Error("No matching state found in storage"));
+    oidc.getUser.mockRejectedValue(new Error("storage unavailable"));
+    mount(oidc, { path: "/auth/callback?state=spent" });
+    await settled("error");
+    expect(read("error")).toBe("No matching state found in storage");
+  });
+
   it("stays signed out when the callback brings no user", async () => {
     const oidc = createFakeOidc();
     oidc.signinCallback.mockResolvedValue(undefined);
@@ -187,11 +230,14 @@ describe("login and logout", () => {
 
   it("ends the session at the identity provider", async () => {
     const oidc = createFakeOidc(oidcUser());
+    rememberPickerAsked("ana");
     mount(oidc);
     await settled("authenticated");
     await press("log out");
     expect(oidc.signoutRedirect).toHaveBeenCalledOnce();
     expect(oidc.removeUser).not.toHaveBeenCalled();
+    // The next sign-in of this tab asks for the organization again.
+    expect(pickerAskedFor("ana")).toBe(false);
   });
 
   it("still signs this tab out when the end-session request cannot start", async () => {

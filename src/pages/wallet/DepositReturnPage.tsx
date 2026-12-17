@@ -42,12 +42,12 @@ function DepositOutcome({ heading, variant, depositId }: { heading: string; vari
   // Busy only while the page still waits with nothing but "processing" to show.
   const waiting = !poll.done && !poll.timedOut && !poll.error;
   const succeeded = deposit?.status === "succeeded";
-  const { refresh } = useBalanceSignal();
+  const { refreshUntilChanged } = useBalanceSignal();
 
-  // Trading credits the deposit from the payments event, a moment after this; the next page reads it again anyway.
+  // Trading credits the deposit from the payments event, often a moment after payments says it succeeded.
   useEffect(() => {
-    if (succeeded) refresh();
-  }, [succeeded, refresh]);
+    if (succeeded) refreshUntilChanged();
+  }, [succeeded, refreshUntilChanged]);
 
   return (
     <section aria-busy={waiting}>

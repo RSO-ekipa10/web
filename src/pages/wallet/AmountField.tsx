@@ -21,7 +21,8 @@ interface AmountFieldProps {
 /** Credits with their value in euros right under the field, so nobody pays a hundred times more than meant. */
 export function AmountField({ id, label, value, error, disabled, onChange }: AmountFieldProps) {
   const amount = parseAmount(value);
-  const hint = amount === null ? `${AMOUNT_RULE} ${RATE}` : `${formatAmount(amount)}. ${RATE}`;
+  // The error, when there is one, already states the rule.
+  const hint = amount !== null ? `${formatAmount(amount)}. ${RATE}` : error ? RATE : `${AMOUNT_RULE} ${RATE}`;
   return (
     <Field id={id} label={label} hint={hint} error={error}>
       {(control) => (

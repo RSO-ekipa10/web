@@ -1,5 +1,5 @@
-import { useState } from "react";
-import type { FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { FormEvent, KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
 import { useApi } from "../../api/ApiContext";
 import { ApiError } from "../../api/errors";
@@ -86,15 +86,19 @@ function adviceFor(error: unknown): string | null {
 
 /**
  * A tenant admin makes a market in draft (POST /v1/markets) and lands on its page, where it is opened: opening takes the
- * funding from the admin's credits, so nothing is paid here.
+ * funding from the admin's credits, so nothing is paid here. Cancel or Escape closes the form, unless it is sending.
  */
-export function CreateMarketForm() {
+export function CreateMarketForm({ onCancel }: { onCancel: () => void }) {
   const api = useApi();
   const navigate = useNavigate();
   const [values, setValues] = useState<Values>(() => ({ question: "", description: "", closeTime: proposedCloseTime(new Date()), startingPrice: "0.50", fundingAmount: "1000" }));
   const [errors, setErrors] = useState<FieldErrors>({});
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
+  const questionInput = useRef<HTMLInputElement>(null);
+
+  // The form takes the place of the button that opened it, which had the focus.
+  useEffect(() => questionInput.current?.focus(), []);
 
   const set = (name: FieldName) => (value: string) => setValues((previous) => ({ ...previous, [name]: value }));
   const yesPrice = parseStartingPrice(values.startingPrice);
@@ -118,12 +122,18 @@ export function CreateMarketForm() {
     }
   }
 
+  const escape = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || busy) return;
+    event.preventDefault();
+    onCancel();
+  };
+
   const advice = adviceFor(failure);
   return (
-    <form className="card create-market" noValidate aria-labelledby="create-market-heading" aria-busy={busy} onSubmit={(event) => void submit(event)}>
+    <form className="card create-market" noValidate aria-labelledby="create-market-heading" aria-busy={busy} onSubmit={(event) => void submit(event)} onKeyDown={escape}>
       <h2 id="create-market-heading">New market</h2>
       <Field id="market-question" label="Question" hint="A yes-or-no question about something nobody in the organization can decide." error={errors.question}>
-        {(control) => <input {...control} type="text" maxLength={QUESTION_MAX} value={values.question} onChange={(event) => set("question")(event.target.value)} />}
+        {(control) => <input {...control} ref={questionInput} type="text" maxLength={QUESTION_MAX} value={values.question} onChange={(event) => set("question")(event.target.value)} />}
       </Field>
       <Field id="market-description" label="Description (optional)" hint="How the question will be decided, and from which source." error={errors.description}>
         {(control) => <textarea {...control} rows={3} maxLength={DESCRIPTION_MAX} value={values.description} onChange={(event) => set("description")(event.target.value)} />}
@@ -147,9 +157,14 @@ export function CreateMarketForm() {
       >
         {(control) => <input {...control} type="text" inputMode="numeric" value={values.fundingAmount} onChange={(event) => set("fundingAmount")(event.target.value)} />}
       </Field>
-      <button type="submit" className="button" disabled={busy}>
-        Make the draft
-      </button>
+      <div className="actions">
+        <button type="submit" className="button" disabled={busy}>
+          Make the draft
+        </button>
+        <button type="button" className="button button-quiet" disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
       {busy ? <StatusMessage>Making the market...</StatusMessage> : null}
       {failure ? <ProblemDisplay error={failure} heading="The market was not made" /> : null}
       {advice ? <p>{advice}</p> : null}

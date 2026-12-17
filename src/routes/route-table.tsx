@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
 import type { RouteAccess } from "../auth/access";
+import type { IconName } from "../components/Icon";
 import type { AppConfig } from "../config/types";
 import { InvitesPage } from "../pages/admin/InvitesPage";
 import { MembersPage } from "../pages/admin/MembersPage";
@@ -14,14 +15,24 @@ import { ProfilePage } from "../pages/ProfilePage";
 import { DepositReturnPage } from "../pages/wallet/DepositReturnPage";
 import { WalletPage } from "../pages/wallet/WalletPage";
 
+/** The menu's groups, in the order they are shown. */
+export const NAV_SECTIONS = [
+  { id: "trading", label: "Trading" },
+  { id: "organization", label: "Organization" },
+  { id: "platform", label: "Platform" },
+  { id: "account", label: "Account" },
+] as const;
+
+export type NavSection = (typeof NAV_SECTIONS)[number]["id"];
+
 export interface AppRoute {
   path: string;
   /** The tab title, "<title> - Chance". */
   title: string;
   /** The same rule hides the menu entry and guards the address. */
   access: RouteAccess;
-  /** Only routes with a menu entry have it; entries are sorted by order. */
-  nav?: { label: string; order: number };
+  /** Only routes with a menu entry have it; entries are grouped by section, then sorted by order. */
+  nav?: { label: string; order: number; section: NavSection; icon: IconName };
   element: ReactElement;
 }
 
@@ -29,7 +40,7 @@ const TRADING: RouteAccess = { roles: ["trader", "tenant-admin"], tenant: "requi
 const TENANT_ADMIN: RouteAccess = { roles: ["tenant-admin"], tenant: "required" };
 const PLATFORM_ADMIN: RouteAccess = { roles: ["platform-admin"] };
 
-const placeholder = (title: string, services: string) => <OwnedElsewherePage title={title} services={services} />;
+const placeholder = (title: string, coming: string) => <OwnedElsewherePage title={title} coming={coming} />;
 
 /**
  * Every page and who may open it: the router, the menu and the guard all read this one list. The deposit return paths
@@ -39,39 +50,81 @@ export function buildRoutes(config: AppConfig): AppRoute[] {
   return [
     // Every signed-in user. An invite or a new organization adds a further one, so members may join or create again; a
     // platform admin, who runs the platform, does neither.
-    { path: "/profile", title: "Profile", access: {}, nav: { label: "Profile", order: 10 }, element: <ProfilePage /> },
+    { path: "/profile", title: "Profile", access: {}, nav: { label: "Profile", order: 10, section: "account", icon: "profile" }, element: <ProfilePage /> },
     {
       path: "/join",
       title: "Join an organization",
       access: { notRoles: ["platform-admin"] },
-      nav: { label: "Join an organization", order: 20 },
+      nav: { label: "Join an organization", order: 20, section: "account", icon: "join" },
       element: <JoinPage />,
     },
     {
       path: "/organizations/new",
       title: "New organization",
       access: { notRoles: ["platform-admin"] },
-      nav: { label: "New organization", order: 25 },
+      nav: { label: "New organization", order: 25, section: "account", icon: "plus" },
       element: <CreateOrganizationPage />,
     },
 
     // Trading, inside a tenant.
-    { path: "/markets", title: "Markets", access: TRADING, nav: { label: "Markets", order: 30 }, element: <MarketsPage /> },
+    {
+      path: "/markets",
+      title: "Markets",
+      access: TRADING,
+      nav: { label: "Markets", order: 30, section: "trading", icon: "markets" },
+      element: <MarketsPage />,
+    },
     { path: "/markets/:marketId", title: "Market", access: TRADING, element: <MarketPage /> },
-    { path: "/portfolio", title: "Portfolio", access: TRADING, nav: { label: "Portfolio", order: 40 }, element: <PortfolioPage /> },
-    { path: "/market-data", title: "Market data", access: TRADING, nav: { label: "Market data", order: 50 }, element: placeholder("Market data", "market-data") },
+    {
+      path: "/portfolio",
+      title: "Portfolio",
+      access: TRADING,
+      nav: { label: "Portfolio", order: 40, section: "trading", icon: "portfolio" },
+      element: <PortfolioPage />,
+    },
+    {
+      path: "/market-data",
+      title: "Market data",
+      access: TRADING,
+      nav: { label: "Market data", order: 50, section: "trading", icon: "market-data" },
+      element: placeholder("Market data", "Price history and charts of the markets"),
+    },
 
     // The wallet and the two pages the payment provider sends the buyer back to.
-    { path: "/wallet", title: "Wallet", access: TRADING, nav: { label: "Wallet", order: 60 }, element: <WalletPage /> },
+    { path: "/wallet", title: "Wallet", access: TRADING, nav: { label: "Wallet", order: 60, section: "trading", icon: "wallet" }, element: <WalletPage /> },
     { path: config.depositSuccessPath, title: "Deposit", access: TRADING, element: <DepositReturnPage variant="success" /> },
     { path: config.depositCancelPath, title: "Deposit cancelled", access: TRADING, element: <DepositReturnPage variant="cancelled" /> },
 
     // Running a tenant.
-    { path: "/admin/members", title: "Members", access: TENANT_ADMIN, nav: { label: "Members", order: 70 }, element: <MembersPage /> },
-    { path: "/admin/invites", title: "Invites", access: TENANT_ADMIN, nav: { label: "Invites", order: 80 }, element: <InvitesPage /> },
-    { path: "/audit", title: "Audit log", access: TENANT_ADMIN, nav: { label: "Audit log", order: 90 }, element: placeholder("Audit log", "audit") },
+    {
+      path: "/admin/members",
+      title: "Members",
+      access: TENANT_ADMIN,
+      nav: { label: "Members", order: 70, section: "organization", icon: "members" },
+      element: <MembersPage />,
+    },
+    {
+      path: "/admin/invites",
+      title: "Invites",
+      access: TENANT_ADMIN,
+      nav: { label: "Invites", order: 80, section: "organization", icon: "invites" },
+      element: <InvitesPage />,
+    },
+    {
+      path: "/audit",
+      title: "Audit log",
+      access: TENANT_ADMIN,
+      nav: { label: "Audit log", order: 90, section: "organization", icon: "audit" },
+      element: placeholder("Audit log", "A record of who changed what in the organization"),
+    },
 
     // Running the platform.
-    { path: "/platform/tenants", title: "Tenants", access: PLATFORM_ADMIN, nav: { label: "Tenants", order: 100 }, element: <PlatformTenantsPage /> },
+    {
+      path: "/platform/tenants",
+      title: "Tenants",
+      access: PLATFORM_ADMIN,
+      nav: { label: "Tenants", order: 100, section: "platform", icon: "tenants" },
+      element: <PlatformTenantsPage />,
+    },
   ];
 }

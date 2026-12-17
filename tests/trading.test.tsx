@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Market } from "../src/api/markets";
 import type { Order, OrderRequest, Quote } from "../src/api/trading";
 import { contractHandler, problem, reply, unavailable } from "./support/contract";
-import { market, MARKET_ID, portfolio, quietHandlers, tenantAdminOidc, traderOidc } from "./support/fixtures";
+import { market, MARKET_ID, organization, portfolio, quietHandlers, tenantAdminOidc, traderOidc } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
@@ -84,15 +84,40 @@ describe("buying shares", () => {
     const user = await askQuote("YES", "30");
     expect(await screen.findByText("48.95 YES")).toBeInTheDocument();
     expect(screen.getByText("0.61", { selector: "dd" })).toBeInTheDocument();
-    expect(screen.getByText("30 credits", { selector: "dd" })).toBeInTheDocument();
-    expect(screen.getByText("The buy goes through only at an average price of at most 0.62.")).toBeInTheDocument();
+    expect(screen.getByText("30.00 credits", { selector: "dd" })).toBeInTheDocument();
+    // The limit sent, 618,999, rounded down: two decimals would round it up to a price trading refuses.
+    expect(screen.getByText("The buy goes through only at an average price of at most 0.6189.")).toBeInTheDocument();
 
     const before = portfolioReads;
     await user.click(screen.getByRole("button", { name: "Buy YES for 30 credits" }));
-    expect(await screen.findByText(/You bought 48.95 YES shares for 30 credits, 0.61 each on average/)).toBeInTheDocument();
-    expect(screen.getByText(/You now hold 48.95 YES and 0.00 NO/)).toBeInTheDocument();
+    expect(await screen.findByText(/You bought 48.95 YES shares for 30.00 credits, 0.61 each on average/)).toBeInTheDocument();
+    expect(screen.getByText(/You now hold 48.95 YES and 0.00 NO; your balance is 2,470.00 credits \(EUR 24.70\)\./)).toBeInTheDocument();
     expect(orders).toEqual([{ body: { marketId: MARKET_ID, side: "YES", amount: 30, maxAveragePriceMicro: 618_999 }, key: expect.stringMatching(/.{8,}/) }]);
     await vi.waitFor(() => expect(portfolioReads).toBeGreaterThan(before));
+  });
+
+  it("takes a quick amount and says what the shares pay if the side wins", async () => {
+    showMarket(market());
+    server.use(
+      contractHandler("getQuote", ({ query }) => {
+        expect(Object.fromEntries(query)).toEqual({ marketId: MARKET_ID, side: "NO", amount: "50" });
+        return reply(200, quote({ side: "NO", amount: 50, sharesMicro: 131_578_947, costMicro: 50_000_000, averagePriceMicro: 380_000, worstPriceMicro: 390_000 }));
+      }),
+    );
+    renderApp({ user: traderOidc(), path: PATH });
+
+    const user = typing();
+    const region = await form();
+    await user.click(within(region).getByRole("radio", { name: "NO" }));
+    // A market funded with 1,000 credits takes about 60 a side, so every shortcut fits it.
+    expect(within(screen.getByRole("group", { name: "Quick amounts" })).getAllByRole("button").map((chip) => chip.textContent)).toEqual(["10", "20", "30", "50"]);
+    await user.click(within(region).getByRole("button", { name: "50" }));
+    expect(within(region).getByLabelText("Credits to spend")).toHaveValue("50");
+    await user.click(within(region).getByRole("button", { name: "Get a quote" }));
+    // A winning share pays one credit, so the payout is the shares, rounded down as they are.
+    expect(await screen.findByText("If NO wins", { selector: "dt" })).toBeInTheDocument();
+    expect(screen.getByText("131.57 credits", { selector: "dd" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Buy NO for 50 credits" })).toBeInTheDocument();
   });
 
   it("checks the amount before asking for a quote", async () => {
@@ -104,6 +129,18 @@ describe("buying shares", () => {
     await askQuote("YES", "2.5");
     expect(screen.getByText("Enter a whole number of credits from 1 to 1,000,000.")).toBeInTheDocument();
     expect(quotes).toBe(0);
+  });
+
+  it("drops the amount's error once another amount is picked, and states the rule once", async () => {
+    showMarket(market());
+    renderApp({ user: traderOidc(), path: PATH });
+
+    const user = await askQuote("YES", "0");
+    const field = screen.getByLabelText("Credits to spend");
+    expect(field).toHaveAccessibleDescription("1 credit is 1 euro cent. Enter a whole number of credits from 1 to 1,000,000.");
+    await user.click(within(screen.getByRole("group", { name: "Quick amounts" })).getByRole("button", { name: "20" }));
+    expect(field).not.toHaveAttribute("aria-invalid");
+    expect(field).toHaveAccessibleDescription("20 credits (EUR 0.20). 1 credit is 1 euro cent.");
   });
 
   it("hides a quote once the side or the amount changes", async () => {
@@ -186,6 +223,49 @@ describe("buying shares", () => {
     await user.click(await screen.findByRole("button", { name: "Buy YES for 30 credits" }));
     expect(await screen.findByText("Nothing was bought")).toBeInTheDocument();
     expect(screen.getByText(new RegExp(advice.replace(/\./g, "\\.")))).toBeInTheDocument();
+    // The refused quote goes with its button: buying it again would only be refused again.
+    expect(screen.queryByRole("button", { name: /^Buy / })).not.toBeInTheDocument();
+    expect(screen.queryByText("Average price", { selector: "dt" })).not.toBeInTheDocument();
+  });
+
+  it("says how much the offers can take, and quotes that amount on request", async () => {
+    const asked: string[] = [];
+    showMarket(market());
+    server.use(
+      contractHandler("getQuote", ({ query }) => {
+        asked.push(`${query.get("side")} ${query.get("amount")}`);
+        return query.get("amount") === "100"
+          ? reply(409, { ...problem(409, "Conflict", { code: "insufficient_liquidity", detail: "The offers of the market maker cannot fill this amount now" }), maxAmount: 62 })
+          : reply(200, quote({ side: "NO", amount: 62, costMicro: 62_000_000, sharesMicro: 101_639_344 }));
+      }),
+    );
+    renderApp({ user: traderOidc(), path: PATH });
+
+    const user = await askQuote("NO", "100");
+    expect(await screen.findByText("No quote")).toBeInTheDocument();
+    expect(screen.getByText("At most 62 credits can be bought right now.")).toBeInTheDocument();
+    expect(screen.queryByText(/Try a smaller amount/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Get a quote for 62 credits" }));
+    expect(await screen.findByRole("button", { name: "Buy NO for 62 credits" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Credits to spend")).toHaveValue("62");
+    expect(screen.getByRole("radio", { name: "NO" })).toBeChecked();
+    expect(screen.queryByText("No quote")).not.toBeInTheDocument();
+    expect(asked).toEqual(["NO 100", "NO 62"]);
+  });
+
+  it("says so when the offers can take nothing at all", async () => {
+    showMarket(market());
+    server.use(
+      contractHandler("getQuote", () => reply(200, quote())),
+      contractHandler("placeOrder", () => reply(409, { ...problem(409, "Conflict", { code: "insufficient_liquidity", detail: "No offers" }), maxAmount: 0 })),
+    );
+    renderApp({ user: traderOidc(), path: PATH });
+
+    const user = await askQuote("YES", "30");
+    await user.click(await screen.findByRole("button", { name: "Buy YES for 30 credits" }));
+    expect(await screen.findByText("The offers cannot take any credits right now. Try again in a moment.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Get a quote for / })).not.toBeInTheDocument();
   });
 
   it("explains a suspended organization", async () => {
@@ -206,9 +286,48 @@ describe("buying shares", () => {
     renderApp({ user: traderOidc(), path: PATH });
 
     await askQuote("NO", "10");
-    expect(await screen.findByText(/Trading has ended/)).toBeInTheDocument();
+    const notice = await screen.findByText(/Trading has ended/);
     expect(screen.queryByRole("region", { name: "Buy shares" })).not.toBeInTheDocument();
     expect(reads()).toBe(2);
+    // The form held the focus; the notice in its place takes it, so it is read out.
+    expect(notice).toHaveFocus();
+  });
+
+  it("hides the form once trading says the close time has passed, though markets still says open", async () => {
+    // Only Date is faked: the page compares the close time with the clock as it renders.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2030-06-01T11:00:00Z"));
+    const reads = showMarket(market({ closeTime: "2030-06-01T12:00:00Z" }));
+    server.use(
+      contractHandler("getQuote", () =>
+        reply(409, { ...problem(409, "Conflict", { code: "market_not_open", detail: "The market is past its close time" }), marketStatus: "open" }),
+      ),
+    );
+    renderApp({ user: traderOidc(), path: PATH });
+
+    await form();
+    vi.setSystemTime(new Date("2030-06-01T13:00:00Z"));
+    await askQuote("YES", "10");
+    expect(await screen.findByText(/^Trading ended at the close time/)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Buy shares" })).not.toBeInTheDocument();
+    expect(screen.getByText("Trading ended", { selector: "dd" })).toBeInTheDocument();
+    expect(reads()).toBe(2);
+  });
+
+  it("quotes but does not buy while the organization is suspended", async () => {
+    let orders = 0;
+    showMarket(market());
+    server.use(
+      contractHandler("listMyOrganizations", () => reply(200, { items: [organization({ status: "suspended" })], nextCursor: null, identityPending: false })),
+      contractHandler("getQuote", () => reply(200, quote())),
+      contractHandler("placeOrder", () => (orders++, reply(201, order()))),
+    );
+    renderApp({ user: traderOidc(), path: PATH });
+
+    expect(await screen.findByText("No buying while the organization is suspended. Quotes still work.")).toBeInTheDocument();
+    await askQuote("YES", "30");
+    expect(await screen.findByRole("button", { name: "Buy YES for 30 credits" })).toBeDisabled();
+    expect(orders).toBe(0);
   });
 
   it("offers no buying to a tenant admin, who runs the market instead", async () => {

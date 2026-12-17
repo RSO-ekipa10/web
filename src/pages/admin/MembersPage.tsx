@@ -6,16 +6,19 @@ import { ListFooter } from "../../components/ListFooter";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
 import { usePagedList } from "../../lib/use-paged-list";
+import { useCurrentSuspended } from "../../organizations/OrganizationsContext";
 import { MemberRow } from "./MemberRow";
 
 /** A tenant admin sees who belongs to the tenant and changes roles. The service knows user ids only, no names. */
 export function MembersPage() {
   const { user } = useAuth();
+  const suspended = useCurrentSuspended();
   return (
     <section>
       <h1>Members</h1>
       <p>Pick a new role and save it. An organization always keeps at least one tenant admin.</p>
-      {user?.tenantId ? <MemberTable tenantId={user.tenantId} selfId={user.id} /> : null}
+      {suspended ? <p className="hint">No role changes while the organization is suspended.</p> : null}
+      {user?.tenantId ? <MemberTable tenantId={user.tenantId} selfId={user.id} locked={suspended} /> : null}
     </section>
   );
 }
@@ -41,7 +44,7 @@ function useOnlyAdmin(tenantId: string, selfId: string): [boolean, () => void] {
   return [onlyAdmin, useCallback(() => setRound((value) => value + 1), [])];
 }
 
-function MemberTable({ tenantId, selfId }: { tenantId: string; selfId: string }) {
+function MemberTable({ tenantId, selfId, locked }: { tenantId: string; selfId: string; locked: boolean }) {
   const api = useApi();
   const fetchPage = useCallback((cursor: string | null, signal: AbortSignal) => listMembers(api, tenantId, cursor, signal), [api, tenantId]);
   const list = usePagedList(fetchPage);
@@ -80,6 +83,7 @@ function MemberTable({ tenantId, selfId }: { tenantId: string; selfId: string })
                 member={member}
                 isSelf={member.userId === selfId}
                 onlyAdmin={onlyAdmin && member.userId === selfId}
+                locked={locked}
                 onChanged={(changed) => {
                   list.replaceItem((item) => item.userId === changed.userId, { ...member, role: changed.role });
                   recheckAdmins();

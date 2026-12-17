@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { isFinalDeposit, isFinalWithdrawal, PENDING_DEPOSIT_KEY, recallDeposit, rememberDeposit } from "../src/api/payments";
-import { formatAmount, formatCredits, formatDateTime, formatEuro } from "../src/lib/format";
+import { formatAmount, formatCredits, formatDateTime, formatEuro, formatRelative, initialsOf } from "../src/lib/format";
+import { isUuid } from "../src/lib/ids";
 import { isSafeCheckoutUrl } from "../src/lib/navigation";
 import { parseWholeNumber } from "../src/lib/numbers";
+import { pathAfterSwitch } from "../src/organizations/return-path";
+import { marketStatusText, tradingEnded } from "../src/pages/markets/wording";
 import { depositFailureText } from "../src/pages/wallet/wording";
 import { deposit, withdrawal } from "./support/fixtures";
 
@@ -44,6 +47,70 @@ describe("amounts and moments", () => {
     expect(formatDateTime("2026-11-11T10:00:00Z")).toMatch(/2026/);
     expect(formatDateTime("not a date")).toBe("not a date");
   });
+
+  // Days count by the calendar in the reader's zone, so the moments are made in local time: the test holds in any zone.
+  const local = (month: number, day: number, hour: number, minute = 0, second = 0, year = 2026) => new Date(year, month - 1, day, hour, minute, second);
+  const iso = (...at: Parameters<typeof local>) => local(...at).toISOString();
+
+  it("say how far a moment is from now in the largest unit that fits", () => {
+    const now = local(12, 14, 12).getTime();
+    expect(formatRelative(iso(12, 14, 12), now)).toBe("now");
+    expect(formatRelative(iso(12, 14, 12, 0, 20), now)).toBe("in 20 seconds");
+    expect(formatRelative(iso(12, 14, 12, 12), now)).toBe("in 12 minutes");
+    expect(formatRelative(iso(12, 14, 9), now)).toBe("3 hours ago");
+    expect(formatRelative(iso(12, 15, 12), now)).toBe("tomorrow");
+    expect(formatRelative(iso(12, 12, 12), now)).toBe("2 days ago");
+    expect(formatRelative(iso(12, 17, 8), now)).toBe("in 3 days");
+    expect(formatRelative(iso(12, 23, 12), now)).toBe("in 1 week");
+    expect(formatRelative(iso(1, 11, 12, 0, 0, 2027), now)).toBe("in 4 weeks");
+    expect(formatRelative(iso(3, 14, 12, 0, 0, 2027), now)).toBe("in 3 months");
+    expect(formatRelative(iso(12, 14, 12, 0, 0, 2028), now)).toBe("in 2 years");
+    expect(formatRelative("not a date", now)).toBe("not a date");
+  });
+
+  it("name tomorrow and the days after by the calendar, not by blocks of 24 hours", () => {
+    // Wednesday 23:00 to Friday 08:00 is 33 hours, but two days on.
+    expect(formatRelative(iso(12, 18, 8), local(12, 16, 23).getTime())).toBe("in 2 days");
+    // Wednesday 00:30 to Thursday 23:30 is 47 hours, but tomorrow.
+    expect(formatRelative(iso(12, 17, 23, 30), local(12, 16, 0, 30).getTime())).toBe("tomorrow");
+    expect(formatRelative(iso(12, 15, 23, 30), local(12, 17, 0, 30).getTime())).toBe("2 days ago");
+    expect(formatRelative(iso(12, 16, 1), local(12, 15, 23).getTime())).toBe("in 2 hours");
+  });
+
+  it("round before choosing the unit, so an amount never reaches the next unit's size", () => {
+    const now = local(12, 16, 12).getTime();
+    expect(formatRelative(iso(12, 16, 12, 59, 40), now)).toBe("in 1 hour");
+    expect(formatRelative(new Date(now + 59_600).toISOString(), now)).toBe("in 1 minute");
+    expect(formatRelative(iso(12, 17, 11, 40), now)).toBe("tomorrow");
+    expect(formatRelative(iso(12, 16, 11, 0, 31), now)).toBe("59 minutes ago");
+    expect(formatRelative(iso(12, 30, 12), now)).toBe("in 2 weeks");
+    expect(formatRelative(iso(12, 10, 12, 0, 0, 2027), now)).toBe("in 1 year");
+  });
+
+  it("make initials for an avatar", () => {
+    expect(initialsOf("Ana Novak")).toBe("AN");
+    expect(initialsOf("  ana  maria novak ")).toBe("AN");
+    expect(initialsOf("Platform")).toBe("P");
+    expect(initialsOf("Željko")).toBe("Ž");
+    expect(initialsOf("")).toBe("?");
+  });
+});
+
+describe("a market past its close time", () => {
+  const now = Date.parse("2026-12-14T12:00:00Z");
+
+  it("counts an open market as ended from its close time on", () => {
+    expect(tradingEnded({ status: "open", closeTime: "2026-12-14T12:00:00Z" }, now)).toBe(true);
+    expect(tradingEnded({ status: "open", closeTime: "2026-12-14T12:00:01Z" }, now)).toBe(false);
+    expect(tradingEnded({ status: "closed", closeTime: "2026-12-01T12:00:00Z" }, now)).toBe(false);
+    expect(tradingEnded({ status: "open", closeTime: null }, now)).toBe(false);
+  });
+
+  it("names it apart from an open one", () => {
+    expect(marketStatusText({ status: "open", outcome: null, closeTime: "2026-12-01T12:00:00Z" }, now)).toBe("Trading ended");
+    expect(marketStatusText({ status: "open", outcome: null, closeTime: "2026-12-20T12:00:00Z" }, now)).toBe("Open");
+    expect(marketStatusText({ status: "resolved", outcome: "YES", closeTime: "2026-12-01T12:00:00Z" }, now)).toBe("Resolved: YES");
+  });
 });
 
 describe("payment page addresses", () => {
@@ -57,6 +124,27 @@ describe("payment page addresses", () => {
     ["", false],
   ])("%j may be opened: %s", (address, safe) => {
     expect(isSafeCheckoutUrl(address)).toBe(safe);
+  });
+});
+
+describe("ids and addresses", () => {
+  it("tell a UUID from a cut-off or mistyped id", () => {
+    expect(isUuid("01a26a69-2efe-7383-b628-b1be3d4091ac")).toBe(true);
+    expect(isUuid("3F2C1D3E-8A7B-4C1D-9E2F-5A6B7C8D9E0F")).toBe(true);
+    expect(isUuid("not-a-uuid")).toBe(false);
+    expect(isUuid("01a26a69-2efe-7383-b628-b1be3d4091a")).toBe(false);
+    expect(isUuid(" 01a26a69-2efe-7383-b628-b1be3d4091ac")).toBe(false);
+    expect(isUuid("")).toBe(false);
+  });
+
+  it("send a switch of organization from a page of the old one to its list, and any other page back to itself", () => {
+    const config = { depositSuccessPath: "/deposits/success", depositCancelPath: "/deposits/cancelled" };
+    expect(pathAfterSwitch("/markets/01a26a69-2efe-7383-b628-b1be3d4091ac", "", config)).toBe("/markets");
+    expect(pathAfterSwitch("/deposits/success", "?session_id=cs_1", config)).toBe("/wallet");
+    expect(pathAfterSwitch("/deposits/cancelled", "", config)).toBe("/wallet");
+    expect(pathAfterSwitch("/markets", "", config)).toBe("/markets");
+    expect(pathAfterSwitch("/wallet", "?tab=withdraw", config)).toBe("/wallet?tab=withdraw");
+    expect(pathAfterSwitch("/profile", "", config)).toBe("/profile");
   });
 });
 

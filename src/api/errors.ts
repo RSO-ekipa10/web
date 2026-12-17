@@ -10,6 +10,7 @@ export interface ApiErrorInit {
   fieldErrors?: FieldError[];
   retryAfterSeconds?: number | null;
   correlationId?: string | null;
+  extensions?: Readonly<Record<string, unknown>>;
 }
 
 /** An answer that is no success, typed. Pages show its title and detail, never the raw body. */
@@ -25,6 +26,8 @@ export class ApiError extends Error {
   /** From the Retry-After header; null without one. */
   readonly retryAfterSeconds: number | null;
   readonly correlationId: string | null;
+  /** The problem's members beyond RFC 9457's own, such as trading's maxAmount, as sent: their types are not checked. */
+  readonly extensions: Readonly<Record<string, unknown>>;
 
   constructor(init: ApiErrorInit) {
     super(init.detail ? `${init.title}: ${init.detail}` : init.title);
@@ -38,6 +41,7 @@ export class ApiError extends Error {
     this.fieldErrors = init.fieldErrors ?? [];
     this.retryAfterSeconds = init.retryAfterSeconds ?? null;
     this.correlationId = init.correlationId ?? null;
+    this.extensions = init.extensions ?? {};
   }
 
   /** No answer at all: the network is down or the server out of reach. */
@@ -58,6 +62,14 @@ export function parseRetryAfter(value: string | null, now: number = Date.now()):
   if (/^\d+$/.test(text)) return Number(text);
   const date = Date.parse(text);
   return Number.isNaN(date) ? null : Math.max(0, Math.ceil((date - now) / 1000));
+}
+
+const STANDARD_MEMBERS = new Set(["type", "title", "status", "detail", "instance", "code", "errors"]);
+
+/** What a problem body holds besides the members every service sends. */
+function extensionsOf(body: unknown): Record<string, unknown> {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return {};
+  return Object.fromEntries(Object.entries(body).filter(([name]) => !STANDARD_MEMBERS.has(name)));
 }
 
 const textOf = (value: unknown): string | undefined => (typeof value === "string" && value.trim() !== "" ? value : undefined);
@@ -113,6 +125,7 @@ export async function apiErrorFromResponse(response: Response, correlationId: st
     fieldErrors: problem?.errors ?? [],
     retryAfterSeconds: parseRetryAfter(response.headers.get("Retry-After")),
     correlationId,
+    extensions: problem ? extensionsOf(body) : {},
   });
 }
 

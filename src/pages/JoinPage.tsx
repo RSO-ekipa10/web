@@ -8,10 +8,12 @@ import { Field } from "../components/Field";
 import { ProblemDisplay } from "../components/ProblemDisplay";
 import { StatusMessage } from "../components/StatusMessage";
 import { useOrganizations } from "../organizations/OrganizationsContext";
+import type { JoinedState } from "./ProfilePage";
 
 /** What the user can do about a refusal; the service's own words say what happened. */
 function adviceFor(error: unknown): string | null {
   if (!(error instanceof ApiError)) return null;
+  if (error.code === "tenant_suspended") return "Invites to a suspended organization work again once the platform operator reactivates it.";
   if (error.status === 404) return "Check the code for typing mistakes, or ask the admin of the organization to send it again.";
   if (error.status === 410) return "Ask the admin of the organization for a new invite code.";
   return null;
@@ -21,7 +23,7 @@ function adviceFor(error: unknown): string | null {
 export function JoinPage() {
   const api = useApi();
   const navigate = useNavigate();
-  const { reload } = useOrganizations();
+  const { organizations, loading, error: listError, reload } = useOrganizations();
   const [code, setCode] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
@@ -37,12 +39,16 @@ export function JoinPage() {
     }
     setFieldError(null);
     setBusy(true);
+    // tenants answers a repeated accept exactly like a join, so only the memberships known before tell them apart; a list
+    // that could not be read tells nothing, and the profile then neither says "joined" nor moves the session.
+    const memberOf = listError ? null : new Set(organizations.map((organization) => organization.tenantId));
     try {
-      const joined = await acceptInvite(api, trimmed);
-      // The token carries the organization only once the identity provider has it; the profile page waits for that,
-      // and the list of memberships learns the new one now.
+      const { role, tenantId } = await acceptInvite(api, trimmed);
+      // The token carries the organization only once the identity provider has it; the profile page waits for that and
+      // then moves the session, and the list of memberships learns the new one now.
       reload();
-      void navigate("/profile", { state: { joined: { role: joined.role, tenantId: joined.tenantId } } });
+      const joined: JoinedState = { role, tenantId, already: memberOf ? memberOf.has(tenantId) : undefined };
+      void navigate("/profile", { state: { joined } });
     } catch (error) {
       setFailure(error);
       setBusy(false);
@@ -54,7 +60,7 @@ export function JoinPage() {
     <section className="content-narrow">
       <h1>Join an organization</h1>
       <p>Enter the invite code a tenant admin gave you.</p>
-      <form onSubmit={(event) => void submit(event)} noValidate aria-busy={busy}>
+      <form onSubmit={(event) => void submit(event)} noValidate aria-busy={busy || loading}>
         <Field id="invite-code" label="Invite code" error={fieldError}>
           {(control) => (
             <input
@@ -69,12 +75,13 @@ export function JoinPage() {
             />
           )}
         </Field>
-        <button type="submit" className="button" disabled={busy}>
+        {/* Held until the memberships are read: before that a repeated join looks like a new one. */}
+        <button type="submit" className="button" disabled={busy || loading}>
           Join
         </button>
       </form>
       {busy ? <StatusMessage>Joining...</StatusMessage> : null}
-      {failure ? <ProblemDisplay error={failure} heading="You could not join" /> : null}
+      {failure ? <ProblemDisplay error={failure} heading="You could not join" showTitle={false} /> : null}
       {advice ? <p>{advice}</p> : null}
     </section>
   );

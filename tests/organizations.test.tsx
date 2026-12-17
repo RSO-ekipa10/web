@@ -1,12 +1,17 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { NavigateFunction } from "react-router";
 import type { MyOrganization } from "../src/api/tenants";
-import { ORGANIZATIONS_PENDING_WAIT_MS } from "../src/organizations/OrganizationsContext";
+import { forgetPickerAsked, pickerAskedFor, rememberPickerAsked } from "../src/auth/organization-picker";
+import { ORGANIZATIONS_PENDING_LIMIT_MS, ORGANIZATIONS_PENDING_WAIT_MS, ORGANIZATIONS_SOON_WAIT_MS, ORGANIZATIONS_SOON_WAITS } from "../src/organizations/OrganizationsContext";
 import { useFakeClock } from "./support/clock";
 import { contractHandler, reply, unavailable } from "./support/contract";
+import { createFakeOidc } from "./support/fake-oidc";
 import {
   INVITE_CODE,
+  market,
+  MARKET_ID,
   me,
   OTHER_TENANT_ID,
   newcomerOidc,
@@ -22,6 +27,12 @@ import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
 const typing = () => userEvent.setup({ delay: null });
+const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+const THIRD_TENANT_ID = "9c8b7a6d-5e4f-4a3b-9c2d-1e0f2a3b4c5d";
+
+/** The sign-in for Globex that comes back to the profile. */
+const intoGlobex = { state: { returnTo: "/profile" }, scope: `openid profile email chance-organization:${OTHER_TENANT_ID}` };
 
 beforeEach(() => server.use(...quietHandlers()));
 
@@ -64,6 +75,30 @@ describe("the organization in the header", () => {
     expect(cursors).toEqual([null, "p-1"]);
   });
 
+  it("lets the user pick a suspended organization, where its members still read and withdraw", async () => {
+    memberships([organization(), otherOrganization({ status: "suspended" })]);
+    const oidc = renderApp({ user: traderOidc(), path: "/wallet" });
+
+    const select = await switcher();
+    expect(within(select).getByRole("option", { name: "Globex · Tenant admin (suspended)" })).toBeEnabled();
+    await typing().selectOptions(select, "Globex · Tenant admin (suspended)");
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith({ state: { returnTo: "/wallet" }, scope: `openid profile email chance-organization:${OTHER_TENANT_ID}` });
+  });
+
+  it.each([
+    ["a market's page", `/markets/${MARKET_ID}`, "/markets"],
+    ["the page after a deposit", "/deposits/success?session_id=cs_test_1", "/wallet"],
+    ["the page after a cancelled deposit", "/deposits/cancelled", "/wallet"],
+  ])("comes back from %s to its list, which the other organization has too", async (_page, path, returnTo) => {
+    memberships([organization(), otherOrganization()]);
+    // No deposit is remembered, so the return pages read none.
+    server.use(contractHandler("getMarket", () => reply(200, market())));
+    const oidc = renderApp({ user: traderOidc(), path });
+
+    await typing().selectOptions(await switcher(), "Globex · Tenant admin");
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith({ state: { returnTo }, scope: `openid profile email chance-organization:${OTHER_TENANT_ID}` });
+  });
+
   it("switches by signing in for the chosen organization and coming back to the same page", async () => {
     memberships([organization(), otherOrganization()]);
     const oidc = renderApp({ user: traderOidc(), path: "/wallet?tab=withdraw" });
@@ -76,10 +111,41 @@ describe("the organization in the header", () => {
     });
   });
 
-  it("asks to choose when the token names none of the memberships", async () => {
+  it("asks the identity provider once more when the token names none of several memberships", async () => {
     memberships([organization(), otherOrganization()]);
-    renderApp({ user: newcomerOidc(), path: "/profile" });
+    let navigate!: NavigateFunction;
+    const oidc = renderApp({ user: newcomerOidc(), path: "/wallet?tab=withdraw", onNavigate: (to) => (navigate = to) });
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledTimes(1));
+    expect(oidc.signinRedirect).toHaveBeenCalledWith({ state: { returnTo: "/wallet?tab=withdraw" } });
+
+    // Once per user and tab: another page does not ask again.
+    await act(() => navigate("/profile"));
+    await screen.findByRole("heading", { level: 1, name: "Profile" });
+    expect(oidc.signinRedirect).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not ask for a single membership, which the first token already names", async () => {
+    memberships([organization()]);
+    const oidc = renderApp({ user: newcomerOidc(), path: "/profile" });
+    await switcher();
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+  });
+
+  it("does not ask while the identity provider lacks a membership, whose sign-in would fail", async () => {
+    server.use(
+      contractHandler("listMyOrganizations", () => reply(200, { items: [organization(), otherOrganization()], nextCursor: null, identityPending: true })),
+    );
+    const oidc = renderApp({ user: newcomerOidc(), path: "/profile" });
+    expect(await switcher()).toBeDisabled();
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+  });
+
+  it("asks to choose when the identity provider was asked already", async () => {
+    rememberPickerAsked(USER_ID);
+    memberships([organization(), otherOrganization()]);
+    const oidc = renderApp({ user: newcomerOidc(), path: "/profile" });
     const select = await switcher();
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
     expect(select).toHaveValue("");
     expect(within(select).getByRole("option", { name: "Choose an organization" })).toBeDisabled();
   });
@@ -113,9 +179,46 @@ describe("the organization in the header", () => {
     expect(select).toBeDisabled();
     expect(select).toHaveAttribute("title", "Your newest organization is still being set up");
 
-    await act(() => vi.advanceTimersByTimeAsync(ORGANIZATIONS_PENDING_WAIT_MS));
+    // Without a join or a new organization in this tab nothing hurries.
+    await advance(ORGANIZATIONS_SOON_WAIT_MS);
+    expect(reads).toBe(1);
+    await advance(ORGANIZATIONS_PENDING_WAIT_MS - ORGANIZATIONS_SOON_WAIT_MS);
     await waitFor(() => expect(select).toBeEnabled());
     expect(reads).toBe(2);
+  });
+});
+
+describe("remembering that the identity provider was asked for the organization", () => {
+  it("keeps it for one user of the tab until it is forgotten", () => {
+    expect(pickerAskedFor(USER_ID)).toBe(false);
+    rememberPickerAsked(USER_ID);
+    expect(pickerAskedFor(USER_ID)).toBe(true);
+    expect(pickerAskedFor("someone-else")).toBe(false);
+    forgetPickerAsked();
+    expect(pickerAskedFor(USER_ID)).toBe(false);
+  });
+
+  it("forgets it once a token names an organization, so the next sign-in without one asks again", async () => {
+    rememberPickerAsked(USER_ID);
+    memberships([organization(), otherOrganization()]);
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await switcher();
+    await waitFor(() => expect(pickerAskedFor(USER_ID)).toBe(false));
+  });
+
+  it("never asks when the tab's storage cannot be used, or every page load would ask again", () => {
+    const refuse = () => {
+      throw new DOMException("The operation is insecure", "SecurityError");
+    };
+    const spies = [vi.spyOn(Storage.prototype, "getItem"), vi.spyOn(Storage.prototype, "setItem"), vi.spyOn(Storage.prototype, "removeItem")];
+    spies.forEach((spy) => spy.mockImplementation(refuse));
+    try {
+      expect(() => rememberPickerAsked(USER_ID)).not.toThrow();
+      expect(() => forgetPickerAsked()).not.toThrow();
+      expect(pickerAskedFor(USER_ID)).toBe(true);
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
   });
 });
 
@@ -185,15 +288,18 @@ describe("the memberships on the profile", () => {
     expect(details).toHaveTextContent(`Acme Traders acme-traders ${organization().tenantId}`);
   });
 
-  it("gives every organization its own role, marks a suspended one and offers a switch to the others", async () => {
-    memberships([organization(), otherOrganization({ status: "suspended" })]);
+  it("gives every organization its own role, marks a suspended one and offers a switch to every other", async () => {
+    const initech = organization({ alias: THIRD_TENANT_ID, tenantId: THIRD_TENANT_ID, name: "Initech", slug: "initech" });
+    memberships([organization(), otherOrganization({ status: "suspended" }), initech]);
     renderApp({ user: traderOidc(), path: "/profile" });
 
     expect(await rows()).toEqual([
       ["Acme Traders acme-traders", "Trader", "Active", expect.any(String), "Current"],
       ["Globex globex", "Tenant admin", "Suspended", expect.any(String), "Switch"],
+      ["Initech initech", "Trader", "Active", expect.any(String), "Switch"],
     ]);
     expect(screen.queryByRole("button", { name: "Switch to Acme Traders" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Switch to Globex" })).toBeEnabled();
   });
 
   it("switches by signing in for the organization and coming back to the profile", async () => {
@@ -208,6 +314,15 @@ describe("the memberships on the profile", () => {
     });
   });
 
+  it("names the organization from the list when the token has none but the database has one", async () => {
+    memberships([organization(), otherOrganization()]);
+    server.use(contractHandler("getMe", () => reply(200, me({ tokenTenantId: null }))));
+    renderApp({ user: newcomerOidc(), path: "/profile" });
+
+    await table();
+    expect(screen.getByText("Organization", { selector: "dt" }).nextElementSibling).toHaveTextContent(`Acme Traders acme-traders ${organization().tenantId}`);
+  });
+
   it("lets a session without an organization pick one of the memberships", async () => {
     memberships([organization(), otherOrganization()]);
     server.use(contractHandler("getMe", () => reply(200, me({ tenantId: null, role: null, tokenTenantId: null }))));
@@ -216,6 +331,19 @@ describe("the memberships on the profile", () => {
     expect(await screen.findByRole("button", { name: "Switch to Acme Traders" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Switch to Globex" })).toBeEnabled();
     expect(screen.getByText("Organization", { selector: "dt" }).nextElementSibling).toHaveTextContent("None in this session.");
+  });
+
+  it("lets a session without an organization switch into a suspended one, which members can still read", async () => {
+    memberships([otherOrganization({ status: "suspended" })]);
+    server.use(contractHandler("getMe", () => reply(200, me({ tenantId: null, role: null, tokenTenantId: null }))));
+    const oidc = renderApp({ user: newcomerOidc(), path: "/profile" });
+
+    const button = await screen.findByRole("button", { name: "Switch to Globex" });
+    expect(screen.getByText("Organization", { selector: "dt" }).nextElementSibling).toHaveTextContent(
+      "None in this session. Switch to one of your organizations below.",
+    );
+    await typing().click(button);
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith(intoGlobex);
   });
 
   it("holds the switches while the identity provider lacks a membership", async () => {
@@ -243,7 +371,237 @@ describe("the memberships on the profile", () => {
     expect(await table()).toBeInTheDocument();
   });
 
-  it("offers the new organization after creating it, once the identity provider has it", async () => {
+  it("offers nothing more when the session is already in the organization just joined", async () => {
+    server.use(contractHandler("acceptInvite", () => reply(200, { tenantId: organization().tenantId, role: "trader" })));
+    memberships([organization()]);
+    const oidc = renderApp({ user: traderOidc(), path: "/join" });
+    await inHeader((h) => h.getByText("Acme Traders"));
+
+    await join();
+
+    expect(await screen.findByText("You are already a member of Acme Traders (Trader); nothing changed.")).toBeInTheDocument();
+    expect(await table()).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Switch to/ })).not.toBeInTheDocument();
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+  });
+});
+
+/** Types the code and joins as soon as the page lets: it waits for the memberships first. */
+async function join() {
+  const user = typing();
+  await user.type(await screen.findByLabelText("Invite code"), INVITE_CODE);
+  const button = screen.getByRole("button", { name: "Join" });
+  await waitFor(() => expect(button).toBeEnabled());
+  await user.click(button);
+}
+
+/** The joined state the join page hands to the profile, for an entry opened directly. */
+const joinedGlobex = { joined: { tenantId: OTHER_TENANT_ID, role: "trader", already: false } };
+
+/**
+ * The memberships before the join, and Globex from the accept on; the identity provider lacks Globex for the first
+ * `pending` reads after the join. Returns how often the list was read since the join.
+ */
+function joining({ before = [organization()], pending = 0 }: { before?: MyOrganization[]; pending?: number } = {}) {
+  let joined = false;
+  let reads = 0;
+  server.use(
+    contractHandler("listMyOrganizations", () => {
+      if (joined) reads += 1;
+      const items = joined ? [...before, otherOrganization({ role: "trader" })] : before;
+      return reply(200, { items, nextCursor: null, identityPending: joined && reads <= pending });
+    }),
+    contractHandler("acceptInvite", () => {
+      joined = true;
+      return reply(200, { tenantId: OTHER_TENANT_ID, role: "trader" });
+    }),
+  );
+  return () => reads;
+}
+
+describe("moving the session into the organization just joined or created", () => {
+  it("signs a trader in for the organization just joined and comes back to the profile", async () => {
+    joining();
+    const oidc = renderApp({ user: traderOidc(), path: "/join" });
+
+    await join();
+
+    expect(await screen.findByText("You joined Globex as Trader.")).toBeInTheDocument();
+    expect(await screen.findByText("Moving you into Globex...")).toBeInTheDocument();
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledOnce());
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith(intoGlobex);
+  });
+
+  it("signs in only once when StrictMode runs the effects of a profile that can move at once", async () => {
+    // The list already has Globex when the profile opens (it was read again while the accept was under way), so the
+    // move starts in the effects of the first render, which StrictMode runs twice.
+    memberships([organization(), otherOrganization({ role: "trader" })]);
+    let navigate!: NavigateFunction;
+    const oidc = renderApp({ user: traderOidc(), path: "/wallet", strict: true, onNavigate: (to) => (navigate = to) });
+    await switcher();
+
+    await act(() => navigate("/profile", { state: joinedGlobex }));
+
+    expect(await screen.findByText("Moving you into Globex...")).toBeInTheDocument();
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledOnce());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(oidc.signinRedirect).toHaveBeenCalledOnce();
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith(intoGlobex);
+  });
+
+  it("does not move into a suspended organization by itself, but offers the switch", async () => {
+    memberships([organization(), otherOrganization({ role: "trader", status: "suspended" })]);
+    let navigate!: NavigateFunction;
+    const oidc = renderApp({ user: traderOidc(), path: "/wallet", onNavigate: (to) => (navigate = to) });
+    await switcher();
+
+    await act(() => navigate("/profile", { state: joinedGlobex }));
+
+    expect(await screen.findByText("You joined Globex as Trader.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Switch to Globex" })).toHaveLength(2));
+    expect(screen.queryByText("Moving you into Globex...")).not.toBeInTheDocument();
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+  });
+
+  it("does not move again when the profile comes back from the history", async () => {
+    joining();
+    let navigate!: NavigateFunction;
+    const oidc = renderApp({ user: traderOidc(), path: "/join", onNavigate: (to) => (navigate = to) });
+    await join();
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledOnce());
+
+    // The user switched back to Acme since, and returns to the profile with Back.
+    await act(() => navigate("/wallet"));
+    await screen.findByRole("heading", { level: 1, name: "Wallet" });
+    await act(() => navigate(-1));
+
+    expect(await screen.findByText("You joined Globex as Trader.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Switch to Globex" })).toHaveLength(2));
+    expect(screen.queryByText("Moving you into Globex...")).not.toBeInTheDocument();
+    expect(oidc.signinRedirect).toHaveBeenCalledOnce();
+  });
+
+  it("offers the switch when the page comes back from the back-forward cache in the middle of a move", async () => {
+    joining();
+    const oidc = renderApp({ user: traderOidc(), path: "/join" });
+    await join();
+    expect(await screen.findByText("Moving you into Globex...")).toBeInTheDocument();
+
+    act(() => void window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+
+    expect(await screen.findAllByRole("button", { name: "Switch to Globex" })).toHaveLength(2);
+    expect(screen.queryByText("Moving you into Globex...")).not.toBeInTheDocument();
+    expect(oidc.signinRedirect).toHaveBeenCalledOnce();
+  });
+
+  it("signs a newcomer in for the first organization", async () => {
+    joining({ before: [] });
+    server.use(contractHandler("getMe", () => reply(200, me({ tenantId: null, role: null, tokenTenantId: null }))));
+    const oidc = renderApp({ user: newcomerOidc(), path: "/join" });
+
+    await join();
+
+    expect(await screen.findByText("Moving you into Globex...")).toBeInTheDocument();
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledOnce());
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith(intoGlobex);
+  });
+
+  it("waits while the identity provider lacks the membership, then moves within about a second", async () => {
+    useFakeClock();
+    joining({ pending: 1 });
+    const oidc = renderApp({ user: traderOidc(), path: "/join" });
+
+    await join();
+
+    expect(await screen.findByText(/Globex is still being set up at the identity provider/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Switch to Globex" })).toBeDisabled();
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+
+    await advance(ORGANIZATIONS_SOON_WAIT_MS);
+    expect(await screen.findByText("Moving you into Globex...")).toBeInTheDocument();
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledOnce());
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith(intoGlobex);
+  });
+
+  it("only offers the switch when the invite was for an organization the user is in already", async () => {
+    memberships([organization(), otherOrganization({ role: "trader" })]);
+    server.use(contractHandler("acceptInvite", () => reply(200, { tenantId: OTHER_TENANT_ID, role: "trader" })));
+    const oidc = renderApp({ user: traderOidc(), path: "/join" });
+    await switcher();
+
+    await join();
+
+    expect(await screen.findByText("You are already a member of Globex (Trader); nothing changed.")).toBeInTheDocument();
+    // The offer under the message, and the row of the table.
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Switch to Globex" })).toHaveLength(2));
+    expect(screen.queryByText("Moving you into Globex...")).not.toBeInTheDocument();
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+
+    await typing().click(screen.getAllByRole("button", { name: "Switch to Globex" })[0]!);
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith(intoGlobex);
+  });
+
+  it("holds the join until the memberships are read, so a repeated join is told apart", async () => {
+    let release!: () => void;
+    const listed = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      contractHandler("listMyOrganizations", async () => {
+        await listed;
+        return reply(200, { items: [organization(), otherOrganization({ role: "trader" })], nextCursor: null, identityPending: false });
+      }),
+      contractHandler("acceptInvite", () => reply(200, { tenantId: OTHER_TENANT_ID, role: "trader" })),
+    );
+    const oidc = renderApp({ user: traderOidc(), path: "/join" });
+    await typing().type(await screen.findByLabelText("Invite code"), INVITE_CODE);
+    expect(screen.getByRole("button", { name: "Join" })).toBeDisabled();
+
+    release();
+    await join();
+
+    expect(await screen.findByText("You are already a member of Globex (Trader); nothing changed.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Switch to Globex" })).toHaveLength(2));
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+  });
+
+  it("neither says joined nor moves when the memberships could not be read before the join", async () => {
+    let accepted = false;
+    server.use(
+      contractHandler("listMyOrganizations", () =>
+        accepted
+          ? reply(200, { items: [organization(), otherOrganization({ role: "trader" })], nextCursor: null, identityPending: false })
+          : unavailable("database_unavailable"),
+      ),
+      contractHandler("acceptInvite", () => {
+        accepted = true;
+        return reply(200, { tenantId: OTHER_TENANT_ID, role: "trader" });
+      }),
+    );
+    const oidc = renderApp({ user: traderOidc(), path: "/join" });
+
+    await join();
+
+    expect(await screen.findByText("You are a member of Globex as Trader.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Switch to Globex" })).toHaveLength(2));
+    expect(screen.queryByText("Moving you into Globex...")).not.toBeInTheDocument();
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the switch when the sign-in does not start", async () => {
+    joining();
+    const oidc = createFakeOidc(traderOidc());
+    oidc.signinRedirect.mockRejectedValueOnce(new Error("The identity provider does not answer"));
+    renderApp({ oidc, path: "/join" });
+
+    await join();
+
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Switch to Globex" })).toHaveLength(2));
+    expect(screen.queryByText("Moving you into Globex...")).not.toBeInTheDocument();
+    await typing().click(screen.getAllByRole("button", { name: "Switch to Globex" })[0]!);
+    expect(oidc.signinRedirect).toHaveBeenCalledTimes(2);
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith(intoGlobex);
+  });
+
+  it("moves into a new organization once the identity provider has it", async () => {
     useFakeClock();
     let created = false;
     let reads = 0;
@@ -267,31 +625,50 @@ describe("the memberships on the profile", () => {
     await user.type(await screen.findByLabelText("Name"), "Globex");
     await user.click(screen.getByRole("button", { name: "Create organization" }));
 
+    expect(await screen.findByText("You created Globex and are its tenant admin.")).toBeInTheDocument();
     expect(await screen.findByText(/Globex is still being set up at the identity provider/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Switch to Globex" })).toBeDisabled();
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
 
-    await act(() => vi.advanceTimersByTimeAsync(ORGANIZATIONS_PENDING_WAIT_MS));
-    // The offer under the message, and the row of the table.
-    const offers = await screen.findAllByRole("button", { name: "Switch to Globex" });
-    expect(offers).toHaveLength(2);
-    await user.click(offers[0]!);
-    expect(oidc.signinRedirect).toHaveBeenLastCalledWith({
-      state: { returnTo: "/profile" },
-      scope: `openid profile email chance-organization:${OTHER_TENANT_ID}`,
-    });
+    await advance(ORGANIZATIONS_SOON_WAIT_MS);
+    expect(await screen.findByText("Moving you into Globex...")).toBeInTheDocument();
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledOnce());
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith(intoGlobex);
   });
 
-  it("offers nothing more when the session is already in the organization just joined", async () => {
-    server.use(contractHandler("acceptInvite", () => reply(200, { tenantId: organization().tenantId, role: "trader" })));
-    memberships([organization()]);
+  it("reads the list again every second right after the join, then every few seconds", async () => {
+    useFakeClock();
+    const reads = joining({ pending: Number.POSITIVE_INFINITY });
+    const oidc = renderApp({ user: traderOidc(), path: "/join" });
+
+    await join();
+    await screen.findByText(/Globex is still being set up at the identity provider/);
+    expect(reads()).toBe(1);
+
+    for (let wait = 1; wait <= ORGANIZATIONS_SOON_WAITS; wait++) {
+      await advance(ORGANIZATIONS_SOON_WAIT_MS);
+      expect(reads()).toBe(1 + wait);
+    }
+    await advance(ORGANIZATIONS_PENDING_WAIT_MS - ORGANIZATIONS_SOON_WAIT_MS);
+    expect(reads()).toBe(1 + ORGANIZATIONS_SOON_WAITS);
+    await advance(ORGANIZATIONS_SOON_WAIT_MS);
+    expect(reads()).toBe(2 + ORGANIZATIONS_SOON_WAITS);
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+  });
+
+  it("gives up after about 2 minutes of waits in all, the short ones after the join included", async () => {
+    useFakeClock();
+    const reads = joining({ pending: Number.POSITIVE_INFINITY });
     renderApp({ user: traderOidc(), path: "/join" });
+    await join();
+    await screen.findByText(/Globex is still being set up at the identity provider/);
 
-    const user = typing();
-    await user.type(await screen.findByLabelText("Invite code"), INVITE_CODE);
-    await user.click(screen.getByRole("button", { name: "Join" }));
+    let waited = 0;
+    for (let wait = 1; wait <= ORGANIZATIONS_SOON_WAITS; wait++, waited += ORGANIZATIONS_SOON_WAIT_MS) await advance(ORGANIZATIONS_SOON_WAIT_MS);
+    for (; waited < ORGANIZATIONS_PENDING_LIMIT_MS; waited += ORGANIZATIONS_PENDING_WAIT_MS) await advance(ORGANIZATIONS_PENDING_WAIT_MS);
+    const longWaits = (ORGANIZATIONS_PENDING_LIMIT_MS - ORGANIZATIONS_SOON_WAITS * ORGANIZATIONS_SOON_WAIT_MS) / ORGANIZATIONS_PENDING_WAIT_MS;
+    expect(reads()).toBe(1 + ORGANIZATIONS_SOON_WAITS + longWaits);
 
-    expect(await screen.findByText("You joined the organization as trader.")).toBeInTheDocument();
-    expect(await table()).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Switch to/ })).not.toBeInTheDocument();
+    await advance(3 * ORGANIZATIONS_PENDING_WAIT_MS);
+    expect(reads()).toBe(1 + ORGANIZATIONS_SOON_WAITS + longWaits);
   });
 });

@@ -1,193 +1,679 @@
-/* Forms, tables and the pages of the tenants, payments and audit services. The colours come from styles.css. */
+/* Tables, lists of details and the pages of the tenants, markets, trading and payments services. The colours, the
+   frame and the shared parts come from styles.css. */
 
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
+/* A page's heading with its main action on the right. */
+
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  margin-bottom: 1.25rem;
 }
 
-h2 {
-  font-size: 1.15rem;
-  margin: 1.5rem 0 0.75rem;
-}
-
-.card {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 1rem 1.25rem;
-}
-
-.card h2:first-child {
-  margin-top: 0;
-}
-
-.card + .card,
-.card + h2 {
-  margin-top: 1.25rem;
-}
-
-.field {
-  display: grid;
-  gap: 0.35rem;
-  margin-bottom: 1rem;
-}
-
-.field label {
-  font-weight: 600;
-}
-
-input[type="text"],
-input[type="number"],
-input[type="datetime-local"],
-textarea,
-select {
-  font: inherit;
-  color: var(--ink);
-  background: var(--page);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 0.5rem 0.6rem;
-  max-width: 100%;
-}
-
-input[aria-invalid="true"] {
-  border-color: var(--error-line);
-}
-
-.hint {
+.page-header h1 {
   margin: 0;
+}
+
+.page-lede {
+  max-width: 44rem;
+  margin: -0.75rem 0 1.25rem;
   color: var(--ink-soft);
-  font-size: 0.9rem;
 }
 
-.field-error {
-  margin: 0;
-  color: var(--error-ink);
-  font-weight: 600;
-}
-
-.button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.actions,
-.inline-form {
+.page-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
-  align-items: center;
-  margin: 0.75rem 0;
 }
 
-.inline-form select {
-  padding: 0.3rem 0.5rem;
+.empty {
+  padding: 2rem 1.25rem;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-lg);
+  color: var(--ink-soft);
+  text-align: center;
 }
 
-/* A wide table scrolls inside its own box, never the page. */
+.empty p {
+  margin: 0;
+}
+
+/* Tables: a bordered box that scrolls sideways inside itself, never the page. Positioned, so that hidden labels
+   (.sr-only is absolute) stay inside the box instead of widening the page. */
+
 .table-wrap {
+  position: relative;
   overflow-x: auto;
   margin: 0.75rem 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
 }
 
 table {
-  border-collapse: collapse;
   width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
 }
 
 th,
 td {
-  text-align: left;
-  padding: 0.5rem 0.75rem;
+  padding: 0.6rem 0.9rem;
   border-bottom: 1px solid var(--line);
-  vertical-align: top;
+  text-align: left;
+  vertical-align: middle;
+}
+
+tbody tr:last-child > * {
+  border-bottom: 0;
 }
 
 thead th {
-  font-size: 0.85rem;
+  background: var(--panel-soft);
   color: var(--ink-soft);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 tbody th {
-  font-weight: 400;
+  font-weight: 500;
 }
 
-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.9em;
-  overflow-wrap: anywhere;
+tbody tr:hover {
+  background: var(--panel-soft);
 }
 
-/* A one-time code: large, selectable as a whole. */
-.code-value {
+td time {
+  white-space: nowrap;
+}
+
+/* Ids break at their hyphens, slugs not at all. */
+td code {
+  overflow-wrap: normal;
+}
+
+/* A suspension reason can be long. */
+td .pill {
+  white-space: normal;
+}
+
+.market-link {
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.market-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.cell-note {
   display: block;
-  font-size: 1.1rem;
-  padding: 0.6rem 0.75rem;
-  background: var(--page);
-  border: 1px dashed var(--line);
-  border-radius: var(--radius);
-  user-select: all;
+  color: var(--ink-soft);
+  font-size: 0.8125rem;
 }
+
+.shares-yes {
+  color: var(--yes);
+  font-weight: 600;
+}
+
+.shares-no {
+  color: var(--no);
+  font-weight: 600;
+}
+
+.shares-none {
+  color: var(--ink-soft);
+}
+
+/* Narrow screens: each row is a box with its column names beside the values. WebKit then no longer reads the cells as
+   a table, which is the price for not scrolling sideways on a phone. */
+@media (max-width: 40rem) {
+  .table-wrap {
+    overflow: visible;
+    border: 0;
+    background: transparent;
+  }
+
+  .table-wrap thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .table-wrap tbody {
+    display: grid;
+    gap: 0.5rem;
+  }
+
+  .table-wrap tr {
+    display: grid;
+    gap: 0.4rem;
+    padding: 0.8rem 0.9rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+  }
+
+  .table-wrap tbody tr:hover {
+    background: var(--panel);
+  }
+
+  .table-wrap th,
+  .table-wrap td {
+    padding: 0;
+    border: 0;
+  }
+
+  .table-wrap td[data-label] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.25rem 1rem;
+  }
+
+  .table-wrap td[data-label]::before {
+    color: var(--ink-soft);
+    content: attr(data-label);
+    font-size: 0.8125rem;
+  }
+
+  .table-wrap td[data-label] .cell-note {
+    flex-basis: 100%;
+    text-align: right;
+  }
+
+  /* A message row under a row (a role saved, a suspension to confirm) has no box of its own: it sits close under the
+     box of its row, so it does not read as one more entry. */
+  .table-wrap td[colspan] {
+    display: block;
+  }
+
+  .table-wrap tbody tr.row-note,
+  .table-wrap tbody tr.row-note:hover {
+    margin-top: -0.5rem;
+    padding: 0.4rem 0.9rem 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .table-wrap tr.row-note td > :first-child {
+    margin-top: 0;
+  }
+}
+
+/* Lists of details: term beside value on wide screens. */
 
 .details {
   display: grid;
   grid-template-columns: max-content 1fr;
-  gap: 0.4rem 1.25rem;
+  gap: 0.45rem 1.5rem;
   margin: 1rem 0;
 }
 
 .details dt {
-  font-weight: 600;
+  color: var(--ink-soft);
 }
 
 .details dd {
   margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Figures: a <dl> of <Stat> entries in one bordered box, label over value. */
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(10rem, 45%), 1fr));
+  gap: 1rem 1.5rem;
+  margin: 0 0 1.5rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+}
+
+.stat dt {
+  color: var(--ink-soft);
+  font-size: 0.8125rem;
+}
+
+.stat dd {
+  margin: 0.15rem 0 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+.stat dd.pill {
+  font-size: 0.75rem;
+}
+
+.stat-feature dd {
+  font-size: 1.5rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+@media (min-width: 48rem) {
+  .stat-feature {
+    grid-column: span 2;
+  }
+}
+
+/* In the buy form: a receipt, one figure per line. */
+.stats-compact {
+  grid-template-columns: 1fr;
+  gap: 0;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  border: 0;
+}
+
+.stats-compact .stat {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.3rem 0;
+}
+
+.stats-compact .stat dd {
+  margin: 0;
+}
+
+.stats-compact .stat-payout {
+  margin-top: 0.3rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--line);
+}
+
+.stats-compact .stat-payout dt {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+/* Status labels */
+
+.pill-open,
+.pill-active,
+.pill-resolved.pill-yes {
+  background: var(--yes-soft);
+  color: var(--yes);
+}
+
+.pill-draft,
+.pill-opening {
+  background: var(--draft-soft);
+  color: var(--draft);
+}
+
+.pill-resolved,
+.pill-current {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.pill-resolved.pill-no,
+.pill-suspended {
+  background: var(--no-soft);
+  color: var(--no);
+}
+
+/* An open market past its close time looks closed: neither takes buys. */
+.pill-closed,
+.pill-ended {
+  background: var(--panel-soft);
+  color: var(--ink-soft);
+}
+
+/* Markets */
+
+.create-market {
+  margin-bottom: 1.5rem;
+}
+
+/*
+ * Close time, starting price and funding side by side where they fit. A datetime-local input keeps its own width of
+ * about 15 rem whatever its column, so a column never gets narrower than 16 rem and the row folds instead.
+ */
+@media (min-width: 48rem) {
+  .create-market {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+    column-gap: 1rem;
+  }
+
+  .create-market > h2,
+  .create-market > .field:nth-of-type(-n + 2),
+  .create-market > :is(.actions, p, .problem) {
+    grid-column: 1 / -1;
+  }
+}
+
+.create-market input,
+.create-market textarea {
+  width: 100%;
+}
+
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-bottom: 1rem;
+  color: var(--ink-soft);
+  font-size: 0.875rem;
+  text-decoration: none;
+}
+
+.back-link:hover {
+  color: var(--ink);
+}
+
+.market-header {
+  margin-bottom: 1.5rem;
+}
+
+.market-header h1 {
+  max-width: 48rem;
+  margin-bottom: 0.4rem;
+}
+
+.market-description {
+  max-width: 48rem;
+  margin: 0 0 0.4rem;
+  color: var(--ink-soft);
+}
+
+.market-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.875rem;
+}
+
+.odds {
+  max-width: 28rem;
+  margin-top: 1rem;
+}
+
+.odds-labels {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.3rem;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.odds-yes {
+  color: var(--yes);
+}
+
+.odds-no {
+  color: var(--no);
+}
+
+.odds-caption {
+  color: var(--ink-soft);
+  font-weight: 400;
+}
+
+.odds-bar {
+  display: block;
+  width: 100%;
+  height: 0.375rem;
+  border-radius: 3px;
+}
+
+.odds-bar-yes {
+  fill: var(--yes);
+}
+
+.odds-bar-no {
+  fill: var(--no);
+}
+
+.market-layout {
+  display: grid;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+@media (min-width: 64rem) {
+  .market-layout-buying {
+    grid-template-columns: minmax(0, 1fr) 20rem;
+  }
+
+  .market-side {
+    position: sticky;
+    top: 2rem;
+  }
+}
+
+/* The buy form */
+
+.ticket h2 {
+  margin-bottom: 1rem;
+}
+
+.side-choice {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  border: 0;
+}
+
+.side-choice legend {
+  margin-bottom: 0.3rem;
+  padding: 0;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.side {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 2.5rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* The radio stays in the page for the keyboard and screen readers; the label is what shows. */
+.side input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.side-yes {
+  color: var(--yes);
+}
+
+.side-no {
+  color: var(--no);
+}
+
+.side:hover {
+  background: var(--panel-soft);
+}
+
+.side-yes:has(input:checked) {
+  border-color: var(--yes);
+  background: var(--yes-soft);
+  box-shadow: inset 0 0 0 1px var(--yes);
+}
+
+.side-no:has(input:checked) {
+  border-color: var(--no);
+  background: var(--no-soft);
+  box-shadow: inset 0 0 0 1px var(--no);
+}
+
+.side:has(input:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.side:has(input:disabled) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ticket input[type="text"] {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.quick-amounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: -0.4rem 0 1rem;
+}
+
+.chip {
+  min-height: 1.875rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.chip:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.chip-active {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.quote {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.quote .hint {
+  margin-bottom: 0.75rem;
+}
+
+.quote-yes .stat-payout dd {
+  color: var(--yes);
+  font-weight: 600;
+}
+
+.quote-no .stat-payout dd {
+  color: var(--no);
+  font-weight: 600;
+}
+
+.confirm {
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-soft);
+}
+
+.confirm p {
+  margin-top: 0;
+}
+
+/* Profile */
+
+.profile-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1rem 1.25rem;
+}
+
+.profile-card .details {
+  flex: 1 1 20rem;
+  margin: 0;
+}
+
+.avatar-large {
+  width: 3rem;
+  height: 3rem;
+  font-size: 1rem;
+}
+
+/* Sign-in */
+
+.sign-in {
+  max-width: 26rem;
+  margin: 3rem auto 0;
+  padding: 1.75rem;
+}
+
+.sign-in h1 {
+  margin-bottom: 0.5rem;
+  font-size: 1.25rem;
+}
+
+.sign-in p {
+  margin: 0 0 1.25rem;
+  color: var(--ink-soft);
+}
+
+/* One-time codes, payloads and the rest */
+
+/* A one-time code: large, selectable as a whole. */
+.code-value {
+  display: block;
+  padding: 0.6rem 0.75rem;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel-soft);
+  font-size: 1.05rem;
+  user-select: all;
 }
 
 .payload {
   max-height: 16rem;
   overflow: auto;
-  background: var(--page);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
   padding: 0.5rem;
-  font-size: 0.85rem;
-}
-
-.success {
-  border-left: 4px solid var(--accent);
-  background: var(--panel);
-  padding: 0.6rem 0.9rem;
-  border-radius: var(--radius);
-}
-
-.notice-box {
   border: 1px solid var(--line);
-  background: var(--panel);
-  padding: 0.75rem 1rem;
   border-radius: var(--radius);
-  margin: 1rem 0;
-}
-
-.badge {
-  display: inline-block;
-  padding: 0.1rem 0.5rem;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  font-size: 0.85rem;
+  background: var(--panel-soft);
+  font-size: 0.8125rem;
 }
 
 .two-columns {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1.25rem;
+  align-items: start;
+}
+
+.two-columns > .card + .card {
+  margin-top: 0;
 }
 
 .filter-grid {
@@ -198,8 +684,8 @@ code {
 
 .list-footer {
   display: flex;
-  gap: 1rem;
   align-items: center;
+  gap: 1rem;
   margin: 0.75rem 0;
   color: var(--ink-soft);
 }
@@ -222,32 +708,10 @@ details summary {
 
   .details {
     grid-template-columns: 1fr;
+    gap: 0.1rem;
   }
 
   .details dd {
-    margin-bottom: 0.5rem;
+    margin-bottom: 0.6rem;
   }
-}
-
-/* A membership in a suspended organization can be read, not traded in. */
-.status-suspended {
-  color: var(--error-line);
-}
-
-/* YES or NO, side by side above the amount. */
-.side-choice {
-  display: flex;
-  gap: 1.5rem;
-  border: 0;
-  padding: 0;
-  margin: 0 0 1rem;
-}
-
-.side-choice legend {
-  font-weight: 600;
-  margin-bottom: 0.4rem;
-}
-
-.quote {
-  margin-top: 1rem;
 }

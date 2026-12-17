@@ -2,22 +2,27 @@ import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Market } from "../src/api/markets";
-import { OPENING_POLL_MS } from "../src/pages/markets/MarketPage";
+import { BALANCE_RECHECK_PAUSES_MS } from "../src/components/BalanceContext";
+import { OPENING_FAST_READS, OPENING_POLL_MS, OPENING_SLOW_POLL_MS } from "../src/pages/markets/MarketPage";
 import { useFakeClock } from "./support/clock";
 import { contractHandler, problem, reply, unavailable } from "./support/contract";
-import { market, MARKET_ID, portfolio, quietHandlers, tenantAdminOidc, traderOidc } from "./support/fixtures";
+import { market, MARKET_ID, organization, portfolio, quietHandlers, tenantAdminOidc, traderOidc } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
 const typing = () => userEvent.setup({ delay: null });
 const PATH = `/markets/${MARKET_ID}`;
 const OTHER_ADMIN = "b1c2d3e4-0000-4000-8000-000000000099";
+// Long gone: markets keeps such a market "open" until an admin closes it, but trading takes no buys any more.
+const PAST = "2020-01-01T12:00:00Z";
 
 beforeEach(() => server.use(...quietHandlers()));
 
 const draft = (overrides: Partial<Market> = {}) => market({ status: "draft", version: 1, openedAt: null, ...overrides });
 const details = (term: string) => screen.getByText(term, { selector: "dt" }).nextElementSibling?.textContent;
 const actions = () => screen.findByRole("region", { name: "Run the market" });
+// The bar over the details; aria-hidden, since the details say the same in words.
+const oddsBar = () => screen.queryByText("Starting price", { selector: ".odds-caption" });
 
 /** GET /v1/markets/{id} answering these, one per read, the last one again and again. */
 function marketReads(...answers: (Market | (() => Response))[]) {
@@ -43,6 +48,31 @@ describe("the market page", () => {
     expect(details("Funding")).toBe("1,000 credits");
     expect(screen.getByRole("link", { name: "All markets" })).toHaveAttribute("href", "/markets");
     expect(screen.queryByRole("region", { name: "Run the market" })).not.toBeInTheDocument();
+    expect(screen.getByText(/^Closes in /)).toBeInTheDocument();
+    expect(oddsBar()).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Buy shares" })).toBeInTheDocument();
+  });
+
+  it("tells a tenant admin why an open market has no buy form", async () => {
+    marketReads(market());
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    expect(await screen.findByText("Tenant admins run the organization's markets and do not trade in them.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Buy shares" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["closed", market({ status: "closed", closedAt: "2027-03-31T12:00:00Z", version: 3 }), "Trading has ended. Once the market is resolved, each winning share pays one credit into your balance"],
+    [
+      "resolved",
+      market({ status: "resolved", outcome: "NO", closedAt: "2027-03-31T12:00:00Z", resolvedAt: "2027-04-01T09:00:00Z", version: 4 }),
+      "Trading has ended. Each NO share pays one credit into your balance",
+    ],
+  ])("tells a trader where the payout of a %s market goes", async (_status, ended, text) => {
+    marketReads(ended);
+    renderApp({ user: traderOidc(), path: PATH });
+    const notice = await screen.findByText(new RegExp(`^${text}`));
+    expect(within(notice).getByRole("link", { name: "your portfolio" })).toHaveAttribute("href", "/portfolio");
+    expect(screen.queryByRole("heading", { name: "Buy shares" })).not.toBeInTheDocument();
   });
 
   it("names the outcome and the dates of a resolved market", async () => {
@@ -52,6 +82,16 @@ describe("the market page", () => {
     expect(screen.getByText("Closed", { selector: "dt" })).toBeInTheDocument();
     expect(screen.getByText("Resolved", { selector: "dt" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Run the market" })).not.toBeInTheDocument();
+    // The starting price bar would read as odds still in play.
+    expect(oddsBar()).not.toBeInTheDocument();
+    expect(details("Starting price")).toBe("YES 0.50, NO 0.50");
+  });
+
+  it("shows no starting price bar over a closed market either", async () => {
+    marketReads(market({ status: "closed", closedAt: "2027-03-31T12:00:00Z", version: 3 }));
+    renderApp({ user: traderOidc(), path: PATH });
+    expect(await screen.findByText("Closed", { selector: "dd" })).toBeInTheDocument();
+    expect(oddsBar()).not.toBeInTheDocument();
   });
 
   it("tells a trader that a draft is not there yet", async () => {
@@ -60,12 +100,64 @@ describe("the market page", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Market not found" })).toBeInTheDocument();
   });
 
+  it("takes a malformed link for a market that is not there, without asking markets", async () => {
+    const reads = marketReads(market());
+    renderApp({ user: traderOidc(), path: "/markets/not-a-uuid" });
+    expect(await screen.findByRole("heading", { level: 1, name: "Market not found" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "All markets" })).toHaveAttribute("href", "/markets");
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    expect(reads()).toBe(0);
+  });
+
+  it("takes an id that markets refuses as malformed for a market that is not there", async () => {
+    marketReads(() => reply(400, problem(400, "Bad Request", { code: "validation_failed", detail: "The request is invalid", errors: [{ field: "id", message: "must match format \"uuid\"" }] })));
+    renderApp({ user: traderOidc(), path: PATH });
+    expect(await screen.findByRole("heading", { level: 1, name: "Market not found" })).toBeInTheDocument();
+    expect(screen.queryByText(/must match format/)).not.toBeInTheDocument();
+  });
+
   it("offers to read it again when it cannot be read", async () => {
     marketReads(() => unavailable("database_unavailable"), market());
     renderApp({ user: traderOidc(), path: PATH });
     expect(await screen.findByText("Could not load the market")).toBeInTheDocument();
     await typing().click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("heading", { level: 1, name: market().question })).toBeInTheDocument();
+  });
+});
+
+describe("an open market past its close time", () => {
+  it("shows a trader that trading ended, and no buy form", async () => {
+    marketReads(market({ closeTime: PAST }));
+    renderApp({ user: traderOidc(), path: PATH });
+
+    expect(await screen.findByRole("heading", { level: 1, name: market().question })).toBeInTheDocument();
+    expect(details("Status")).toBe("Trading ended");
+    expect(screen.getByText("Trading ended", { selector: "dd" })).toHaveClass("pill", "pill-ended");
+    expect(screen.getByText(/^Trading ended .+ ago$/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Closes /)).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Buy shares" })).not.toBeInTheDocument();
+    expect(screen.getByText(/^Trading ended at the close time, so nothing more can be bought\. A tenant admin closes and resolves the market next/)).toBeInTheDocument();
+  });
+
+  it("asks a tenant admin to close it and then resolve it", async () => {
+    marketReads(market({ closeTime: PAST }));
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+
+    const region = await actions();
+    expect(within(region).getByText("The close time has passed, so nobody can buy any more. Close the market, then resolve it.")).toBeInTheDocument();
+    expect(within(region).getByRole("button", { name: "Close trading" })).toBeInTheDocument();
+    expect(details("Status")).toBe("Trading ended");
+    expect(screen.queryByText(/do not trade in them/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Trading ended at the close time/)).not.toBeInTheDocument();
+  });
+
+  it("gives the hint only while the market is open", async () => {
+    marketReads(market({ closeTime: PAST, status: "closed", closedAt: "2020-01-01T12:05:00Z", version: 3 }));
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+
+    expect(within(await actions()).getByRole("button", { name: "Resolve as YES" })).toBeInTheDocument();
+    expect(details("Status")).toBe("Closed");
+    expect(screen.queryByText(/The close time has passed/)).not.toBeInTheDocument();
   });
 });
 
@@ -120,6 +212,35 @@ describe("running a market", () => {
     expect(reads()).toBe(3);
   });
 
+  it("keeps checking an opening that takes long, more slowly after the first minute, also after a failed read", async () => {
+    useFakeClock();
+    let failNext = false;
+    const reads = marketReads(() => {
+      if (!failNext) return reply(200, market({ status: "opening" }));
+      failNext = false;
+      return unavailable("database_unavailable");
+    });
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    expect(await screen.findByText(/This page checks again by itself/)).toBeInTheDocument();
+
+    for (let read = 1; read <= OPENING_FAST_READS; read += 1) {
+      await act(() => vi.advanceTimersByTimeAsync(OPENING_POLL_MS));
+      await vi.waitFor(() => expect(reads()).toBe(read + 1));
+    }
+    // From now on a read every OPENING_SLOW_POLL_MS: none after the short pause, one after the long one.
+    await act(() => vi.advanceTimersByTimeAsync(OPENING_POLL_MS));
+    expect(reads()).toBe(OPENING_FAST_READS + 1);
+    failNext = true;
+    await act(() => vi.advanceTimersByTimeAsync(OPENING_SLOW_POLL_MS));
+    expect(await screen.findByText("Could not read the market again")).toBeInTheDocument();
+    expect(reads()).toBe(OPENING_FAST_READS + 2);
+
+    await act(() => vi.advanceTimersByTimeAsync(OPENING_SLOW_POLL_MS));
+    await vi.waitFor(() => expect(reads()).toBe(OPENING_FAST_READS + 3));
+    expect(screen.queryByText("Could not read the market again")).not.toBeInTheDocument();
+    expect(screen.getByText(/This page checks again by itself/)).toBeInTheDocument();
+  });
+
   it("explains a draft its creator cannot fund, and shows it as a draft again", async () => {
     const reads = marketReads(draft());
     server.use(
@@ -164,6 +285,63 @@ describe("running a market", () => {
     expect(screen.queryByRole("region", { name: "Run the market" })).not.toBeInTheDocument();
   });
 
+  it("moves the focus into the question, back to its button on Cancel or Escape, and to the heading once the market moved on", async () => {
+    marketReads(market());
+    server.use(contractHandler("closeMarket", () => reply(200, market({ status: "closed", closedAt: "2027-03-31T12:00:00Z", version: 3 }))));
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    const user = typing();
+    const close = within(await actions()).getByRole("button", { name: "Close trading" });
+
+    await user.click(close);
+    expect(screen.getByRole("button", { name: "Close it" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    const again = screen.getByRole("button", { name: "Close trading" });
+    expect(again).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("group", { name: "Confirm" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("group", { name: "Confirm" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close trading" })).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText("Closed", { selector: "dd" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Run the market" })).toHaveFocus();
+  });
+
+  it("reads the balance after a resolution until trading has paid out, then stops", async () => {
+    useFakeClock();
+    const closed = market({ status: "closed", closedAt: "2027-03-31T12:00:00Z", version: 3 });
+    let readsSinceResolved: number | null = null;
+    marketReads(closed);
+    server.use(
+      contractHandler("resolveMarket", () => {
+        readsSinceResolved = 0;
+        return reply(200, market({ status: "resolved", outcome: "YES", closedAt: "2027-03-31T12:00:00Z", resolvedAt: "2027-04-01T09:00:00Z", version: 4 }));
+      }),
+      contractHandler("getPortfolio", () => {
+        if (readsSinceResolved !== null) readsSinceResolved += 1;
+        // Trading settles from the MarketResolved event, after markets has answered.
+        return reply(200, portfolio({ balanceMicro: readsSinceResolved !== null && readsSinceResolved >= 2 ? 918_225_347 : 900_000_000 }));
+      }),
+    );
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    expect(await screen.findByRole("link", { name: "Balance: 900.00 credits" })).toBeInTheDocument();
+    const user = typing();
+
+    await user.click(within(await actions()).getByRole("button", { name: "Resolve as YES" }));
+    await user.click(within(screen.getByRole("group", { name: "Confirm" })).getByRole("button", { name: "Resolve as YES" }));
+    expect(await screen.findByText("Resolved: YES")).toBeInTheDocument();
+    await vi.waitFor(() => expect(readsSinceResolved).toBe(1));
+    expect(screen.getByRole("link", { name: "Balance: 900.00 credits" })).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(BALANCE_RECHECK_PAUSES_MS[0] ?? 0));
+    expect(await screen.findByRole("link", { name: "Balance: 918.22 credits" })).toBeInTheDocument();
+
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(readsSinceResolved).toBe(2);
+  });
+
   it.each([
     ["invalid_state", 409, "The market changed meanwhile; the page now shows where it stands."],
     ["tenant_suspended", 403, "Your organization is suspended: its markets can be read but not changed until the platform operator reactivates it."],
@@ -177,6 +355,43 @@ describe("running a market", () => {
     await user.click(screen.getByRole("button", { name: "Close it" }));
     expect(await screen.findByText("The market was not closed")).toBeInTheDocument();
     expect(screen.getByText(advice)).toBeInTheDocument();
+  });
+
+  it("offers no change while the organization is suspended, and says why", async () => {
+    let closed = 0;
+    marketReads(market());
+    server.use(
+      contractHandler("listMyOrganizations", () => reply(200, { items: [organization({ role: "tenant-admin", status: "suspended" })], nextCursor: null, identityPending: false })),
+      contractHandler("closeMarket", () => (closed++, reply(200, market({ status: "closed", closedAt: "2027-03-31T12:00:00Z", version: 3 })))),
+    );
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+
+    const region = await actions();
+    expect(await within(region).findByText("No changes to the market while the organization is suspended.")).toBeInTheDocument();
+    expect(within(region).getByRole("button", { name: "Close trading" })).toBeDisabled();
+    expect(closed).toBe(0);
+  });
+
+  it.each([
+    ["opening a draft", draft(), ["Open the market"]],
+    ["resolving a closed market", market({ status: "closed", closedAt: "2027-03-31T12:00:00Z", version: 3 }), ["Resolve as YES", "Resolve as NO"]],
+  ])("disables %s too while the organization is suspended", async (_case, shown, names) => {
+    server.use(contractHandler("listMyOrganizations", () => reply(200, { items: [organization({ role: "tenant-admin", status: "suspended" })], nextCursor: null, identityPending: false })));
+    marketReads(shown);
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    const region = await actions();
+    await within(region).findByText("No changes to the market while the organization is suspended.");
+    for (const name of names) expect(within(region).getByRole("button", { name })).toBeDisabled();
+  });
+
+  it("leaves the note out where a suspended organization's admin has nothing to press", async () => {
+    server.use(contractHandler("listMyOrganizations", () => reply(200, { items: [organization({ role: "tenant-admin", status: "suspended" })], nextCursor: null, identityPending: false })));
+    marketReads(draft({ createdBy: OTHER_ADMIN }));
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    const region = await actions();
+    expect(within(region).getByText(/Only the tenant admin who made this draft can open it/)).toBeInTheDocument();
+    await screen.findByText("This organization is suspended");
+    expect(within(region).queryByText(/No changes to the market/)).not.toBeInTheDocument();
   });
 
   it("explains a funding that trading refused", async () => {

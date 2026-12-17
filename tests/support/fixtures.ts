@@ -97,7 +97,8 @@ export const market = (overrides: Partial<Market> = {}): Market => ({
   tenantId: TENANT_ID,
   question: "Will the ECB cut its interest rates by 31 March 2027?",
   description: "",
-  closeTime: "2027-03-31T12:00:00Z",
+  // Far ahead: past its close time an open market takes no buys, and the tests must not depend on the day they run.
+  closeTime: "2099-03-31T12:00:00Z",
   startingPrice: 0.5,
   fundingAmount: 1000,
   status: "open",

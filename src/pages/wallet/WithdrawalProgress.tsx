@@ -4,14 +4,20 @@ import { getWithdrawal, isFinalWithdrawal } from "../../api/payments";
 import type { Withdrawal } from "../../api/payments";
 import { useBalanceSignal } from "../../components/BalanceContext";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
-import { usePolling } from "../../lib/use-polling";
+import { mayPass, usePolling } from "../../lib/use-polling";
 import { withdrawalStatusText } from "./wording";
 
 export const WITHDRAWAL_POLL_MS = 2000;
 export const WITHDRAWAL_POLL_MAX = 60;
 
+interface WithdrawalProgressProps {
+  initial: Withdrawal;
+  /** Told whether the page still follows the withdrawal: false once it is final, or the reads gave up. */
+  onUnderWay?: (id: string, underWay: boolean) => void;
+}
+
 /** Follows a withdrawal (GET /v1/withdrawals/{id}) until it is paid out, rejected or refunded. */
-export function WithdrawalProgress({ initial }: { initial: Withdrawal }) {
+export function WithdrawalProgress({ initial, onUnderWay }: WithdrawalProgressProps) {
   const api = useApi();
   const load = useCallback((signal: AbortSignal) => getWithdrawal(api, initial.id, signal), [api, initial.id]);
   const poll = usePolling({ load, isDone: isFinalWithdrawal, intervalMs: WITHDRAWAL_POLL_MS, maxAttempts: WITHDRAWAL_POLL_MAX, enabled: !isFinalWithdrawal(initial) });
@@ -20,6 +26,11 @@ export function WithdrawalProgress({ initial }: { initial: Withdrawal }) {
 
   // Every status may move credits: taken when debited, back when refunded.
   useEffect(() => refresh(), [withdrawal.status, refresh]);
+
+  // A read that failed but is tried again (a 503, no answer) still follows the withdrawal.
+  const gaveUp = poll.timedOut || (Boolean(poll.error) && !mayPass(poll.error));
+  const underWay = !isFinalWithdrawal(withdrawal) && !gaveUp;
+  useEffect(() => onUnderWay?.(initial.id, underWay), [onUnderWay, initial.id, underWay]);
 
   return (
     <div className="withdrawal-progress">

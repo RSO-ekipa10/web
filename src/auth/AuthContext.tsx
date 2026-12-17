@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { User } from "oidc-client-ts";
 import { useLocation, useNavigate } from "react-router";
 import { CALLBACK_PATH, scopeFor } from "./oidc";
+import { forgetPickerAsked } from "./organization-picker";
 import type { OidcClient } from "./oidc";
 import { safeReturnTo } from "./return-to";
 import { userFromTokens } from "./token";
@@ -35,6 +36,25 @@ export interface AuthContextValue {
 type Session = Pick<AuthContextValue, "status" | "user" | "error" | "notice">;
 
 const SESSION_ENDED = "Your session has ended. Sign in again to continue.";
+
+/** The page the latest sign-in of this tab was headed for; the login state that also has it is gone after a callback. */
+const RETURN_TO_KEY = "chance.return-to";
+
+function rememberReturnTo(path: string): void {
+  try {
+    sessionStorage.setItem(RETURN_TO_KEY, path);
+  } catch {
+    // Storage turned off: a failed callback with a valid session goes to the start page instead.
+  }
+}
+
+function recallReturnTo(): string | null {
+  try {
+    return sessionStorage.getItem(RETURN_TO_KEY);
+  } catch {
+    return null;
+  }
+}
 
 const LOADING: Session = { status: "loading", user: null, error: null, notice: null };
 
@@ -90,7 +110,18 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
     started.current ??= (async () => {
       const opened = openedAt.current;
       if (opened.pathname === CALLBACK_PATH) {
-        const user = await manager.signinCallback(`${window.location.origin}${opened.pathname}${opened.search}`);
+        let user: User | undefined;
+        try {
+          user = await manager.signinCallback(`${window.location.origin}${opened.pathname}${opened.search}`);
+        } catch (error) {
+          // Back from the app returns to the identity provider, which sends its old callback again, and its state is
+          // spent ("No matching state found in storage"). With a session that is still valid nothing is wrong.
+          const stored = await manager.getUser().catch(() => null);
+          if (!stored || stored.expired) throw error;
+          setSession(sessionOf(stored));
+          void navigate(safeReturnTo(recallReturnTo()), { replace: true });
+          return;
+        }
         setSession(sessionOf(user));
         const state = user?.state as { returnTo?: unknown } | undefined;
         void navigate(safeReturnTo(state?.returnTo), { replace: true });
@@ -122,12 +153,14 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
   const login = useCallback(
     async (returnTo = "/", { organization = null }: { organization?: string | null } = {}) => {
       const state = { returnTo: safeReturnTo(returnTo) };
+      rememberReturnTo(state.returnTo);
       await manager.signinRedirect(organization ? { state, scope: scopeFor(organization) } : { state });
     },
     [manager],
   );
 
   const logout = useCallback(async () => {
+    forgetPickerAsked();
     try {
       await manager.signoutRedirect();
     } catch {
