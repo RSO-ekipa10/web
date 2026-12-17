@@ -13,6 +13,7 @@ import { Stat } from "../../components/Stat";
 import { StatusMessage } from "../../components/StatusMessage";
 import { Time } from "../../components/Time";
 import { formatCredits, formatRelative } from "../../lib/format";
+import { isUuid } from "../../lib/ids";
 import { formatStartingPrice, noStartingPrice } from "../../lib/units";
 import { AdminActions } from "./AdminActions";
 import { BuyForm } from "./BuyForm";
@@ -68,6 +69,8 @@ export function MarketPage() {
   }, []);
 
   useEffect(() => {
+    // A cut-off or mistyped link: markets would answer 400, and asking again never helps.
+    if (!isUuid(marketId)) return;
     const controller = new AbortController();
     getMarket(api, marketId, controller.signal).then(
       (market) => {
@@ -116,9 +119,10 @@ export function MarketPage() {
     wasBuying.current = buying;
   }, [buying]);
 
-  if (!market) {
-    if (loading) return <StatusMessage>Loading the market...</StatusMessage>;
-    if (error instanceof ApiError && error.status === 404) {
+  const malformed = !isUuid(marketId);
+  if (!market || malformed) {
+    if (loading && !malformed) return <StatusMessage>Loading the market...</StatusMessage>;
+    if (malformed || (error instanceof ApiError && (error.status === 404 || (error.status === 400 && error.code === "validation_failed")))) {
       return (
         <section>
           <h1>Market not found</h1>

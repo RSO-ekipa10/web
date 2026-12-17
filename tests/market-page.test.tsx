@@ -100,6 +100,22 @@ describe("the market page", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Market not found" })).toBeInTheDocument();
   });
 
+  it("takes a malformed link for a market that is not there, without asking markets", async () => {
+    const reads = marketReads(market());
+    renderApp({ user: traderOidc(), path: "/markets/not-a-uuid" });
+    expect(await screen.findByRole("heading", { level: 1, name: "Market not found" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "All markets" })).toHaveAttribute("href", "/markets");
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    expect(reads()).toBe(0);
+  });
+
+  it("takes an id that markets refuses as malformed for a market that is not there", async () => {
+    marketReads(() => reply(400, problem(400, "Bad Request", { code: "validation_failed", detail: "The request is invalid", errors: [{ field: "id", message: "must match format \"uuid\"" }] })));
+    renderApp({ user: traderOidc(), path: PATH });
+    expect(await screen.findByRole("heading", { level: 1, name: "Market not found" })).toBeInTheDocument();
+    expect(screen.queryByText(/must match format/)).not.toBeInTheDocument();
+  });
+
   it("offers to read it again when it cannot be read", async () => {
     marketReads(() => unavailable("database_unavailable"), market());
     renderApp({ user: traderOidc(), path: PATH });

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { isFinalDeposit, isFinalWithdrawal, PENDING_DEPOSIT_KEY, recallDeposit, rememberDeposit } from "../src/api/payments";
 import { formatAmount, formatCredits, formatDateTime, formatEuro, formatRelative, initialsOf } from "../src/lib/format";
+import { isUuid } from "../src/lib/ids";
 import { isSafeCheckoutUrl } from "../src/lib/navigation";
 import { parseWholeNumber } from "../src/lib/numbers";
 import { pathAfterSwitch } from "../src/organizations/return-path";
@@ -127,6 +128,15 @@ describe("payment page addresses", () => {
 });
 
 describe("ids and addresses", () => {
+  it("tell a UUID from a cut-off or mistyped id", () => {
+    expect(isUuid("01a26a69-2efe-7383-b628-b1be3d4091ac")).toBe(true);
+    expect(isUuid("3F2C1D3E-8A7B-4C1D-9E2F-5A6B7C8D9E0F")).toBe(true);
+    expect(isUuid("not-a-uuid")).toBe(false);
+    expect(isUuid("01a26a69-2efe-7383-b628-b1be3d4091a")).toBe(false);
+    expect(isUuid(" 01a26a69-2efe-7383-b628-b1be3d4091ac")).toBe(false);
+    expect(isUuid("")).toBe(false);
+  });
+
   it("send a switch of organization from a page of the old one to its list, and any other page back to itself", () => {
     const config = { depositSuccessPath: "/deposits/success", depositCancelPath: "/deposits/cancelled" };
     expect(pathAfterSwitch("/markets/01a26a69-2efe-7383-b628-b1be3d4091ac", "", config)).toBe("/markets");
