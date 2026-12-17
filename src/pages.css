@@ -1,5 +1,5 @@
-/* Tables, lists of details and the pages of the tenants, markets, trading and payments services. The colours, the
-   frame and the shared parts come from styles.css. */
+/* Tables, lists of details and the pages of the tenants, markets, trading, payments and audit services. The colours,
+   the frame and the shared parts come from styles.css. */
 
 /* A page's heading with its main action on the right. */
 
@@ -668,14 +668,16 @@ td .pill {
   user-select: all;
 }
 
+/* An event's data as indented JSON. Long values wrap, so the block never scrolls inside its table. */
 .payload {
-  max-height: 16rem;
-  overflow: auto;
+  margin: 0;
   padding: 0.5rem;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--panel-soft);
   font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .two-columns {
@@ -689,10 +691,15 @@ td .pill {
   margin-top: 0;
 }
 
+/* A datetime-local input keeps its own width of about 15 rem, so no column is narrower than 16 rem. */
 .filter-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr));
   gap: 0 1rem;
+}
+
+.audit-filter input {
+  width: 100%;
 }
 
 .list-footer {

@@ -2,7 +2,7 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { CreateMarketRequest } from "../src/api/markets";
-import { closeTimeFrom, localFieldValue } from "../src/pages/markets/CreateMarketForm";
+import { localFieldValue } from "../src/lib/local-time";
 import { contractHandler, problem, reply, unavailable } from "./support/contract";
 import { market, MARKET_ID, organization, otherOrganization, quietHandlers, tenantAdminOidc, traderOidc } from "./support/fixtures";
 import { renderApp } from "./support/render";
@@ -176,7 +176,8 @@ describe("making a market", () => {
       {
         question: "Will the ECB cut its interest rates by 31 March 2027?",
         description: "Decided by the ECB's press release.",
-        closeTime: closeTimeFrom(closes),
+        // The field's local time as the instant.
+        closeTime: new Date(closes).toISOString(),
         startingPrice: 0.35,
         fundingAmount: 1500,
       },
@@ -235,13 +236,5 @@ describe("making a market", () => {
 
     expect(await screen.findByText("No new markets while the organization is suspended.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Make a market" })).toBeDisabled();
-  });
-});
-
-describe("the form's time and price helpers", () => {
-  it("reads only a whole datetime-local value", () => {
-    expect(closeTimeFrom("2027-01-15T12:00")).toBe(new Date("2027-01-15T12:00").toISOString());
-    expect(closeTimeFrom("2027-01-15")).toBeNull();
-    expect(closeTimeFrom("2027-13-45T99:99")).toBeNull();
   });
 });

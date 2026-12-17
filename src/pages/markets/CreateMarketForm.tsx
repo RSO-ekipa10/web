@@ -9,6 +9,7 @@ import { Field } from "../../components/Field";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
 import { formatCredits } from "../../lib/format";
+import { localFieldMoment, localFieldValue } from "../../lib/local-time";
 import { parseWholeNumber } from "../../lib/numbers";
 import { formatStartingPrice, noStartingPrice, parseStartingPrice } from "../../lib/units";
 
@@ -17,19 +18,6 @@ type FieldErrors = Partial<Record<FieldName, string>>;
 const FIELDS: readonly FieldName[] = ["question", "description", "closeTime", "startingPrice", "fundingAmount"];
 
 const MINUTE = 60_000;
-const pad = (value: number) => String(value).padStart(2, "0");
-
-/** The value of a datetime-local field for a moment, in the browser's own zone: "2026-12-31T12:00". */
-export function localFieldValue(date: Date): string {
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-/** A datetime-local value, which has no zone and means the browser's local time, as the instant markets wants; null for no date. */
-export function closeTimeFrom(local: string): string | null {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(local)) return null;
-  const date = new Date(local);
-  return Number.isNaN(date.getTime()) ? null : date.toISOString();
-}
 
 /** A week ahead at the full hour: a close time the form proposes. */
 function proposedCloseTime(now: Date): string {
@@ -54,7 +42,8 @@ function check(values: Values, now: number): { request: CreateMarketRequest | nu
   if (questionLength < QUESTION_MIN || questionLength > QUESTION_MAX) errors.question = `Ask in ${QUESTION_MIN} to ${QUESTION_MAX} characters.`;
   const description = values.description.trim();
   if (Array.from(description).length > DESCRIPTION_MAX) errors.description = `Keep it to ${DESCRIPTION_MAX.toLocaleString("en-US")} characters.`;
-  const closeTime = closeTimeFrom(values.closeTime);
+  // markets wants the instant; the field holds the browser's local time.
+  const closeTime = localFieldMoment(values.closeTime)?.toISOString() ?? null;
   const closesAt = closeTime === null ? Number.NaN : Date.parse(closeTime);
   if (closeTime === null) errors.closeTime = "Pick a date and a time.";
   else if (closesAt <= now + CLOSE_LEAD_MINUTES * MINUTE) errors.closeTime = `Pick a time at least ${CLOSE_LEAD_MINUTES} minutes from now.`;

@@ -4,6 +4,7 @@ import type { IconName } from "../components/Icon";
 import type { AppConfig } from "../config/types";
 import { InvitesPage } from "../pages/admin/InvitesPage";
 import { MembersPage } from "../pages/admin/MembersPage";
+import { AuditPage } from "../pages/audit/AuditPage";
 import { CreateOrganizationPage } from "../pages/CreateOrganizationPage";
 import { JoinPage } from "../pages/JoinPage";
 import { MarketPage } from "../pages/markets/MarketPage";
@@ -115,7 +116,7 @@ export function buildRoutes(config: AppConfig): AppRoute[] {
       title: "Audit log",
       access: TENANT_ADMIN,
       nav: { label: "Audit log", order: 90, section: "organization", icon: "audit" },
-      element: placeholder("Audit log", "A record of who changed what in the organization"),
+      element: <AuditPage />,
     },
 
     // Running the platform.
