@@ -40,6 +40,46 @@ describe("without a session", () => {
     await titled("Sign in");
   });
 
+  it("offers a new account next to the sign-in, through the identity provider's sign-up form", async () => {
+    const oidc = renderApp({ path: "/wallet?tab=deposit" });
+    const create = await screen.findByRole("button", { name: "Create account" });
+    // A screen reader hears what comes after the form together with the button.
+    expect(create).toHaveAccessibleDescription(
+      "A new account gets a mail with a link to confirm its e-mail address. After that it can create an organization or join one with an invite code.",
+    );
+
+    await userEvent.setup().click(create);
+    expect(oidc.signinRedirect).toHaveBeenCalledOnce();
+    expect(oidc.signinRedirect).toHaveBeenCalledWith({ state: { returnTo: "/wallet?tab=deposit" }, prompt: "create" });
+  });
+
+  it("reaches both ways in with the keyboard, the sign-in first", async () => {
+    const oidc = renderApp({ path: "/profile" });
+    const user = userEvent.setup();
+    const signIn = await screen.findByRole("button", { name: "Sign in" });
+
+    await user.tab();
+    expect(signIn).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Create account" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith({ state: { returnTo: "/profile" }, prompt: "create" });
+
+    await user.tab({ shift: true });
+    await user.keyboard(" ");
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith({ state: { returnTo: "/profile" } });
+    expect(oidc.signinRedirect).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps both ways in when the session ended, under the reason", async () => {
+    const oidc = renderApp({ user: traderOidc() });
+    await menu();
+    act(() => oidc.emit.expired());
+    expect(await screen.findByRole("status")).toHaveTextContent("Your session has ended.");
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create account" })).toBeInTheDocument();
+  });
+
   it("says why when the session ended", async () => {
     const oidc = renderApp({ user: traderOidc() });
     await menu();

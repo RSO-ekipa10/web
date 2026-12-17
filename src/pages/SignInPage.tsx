@@ -2,11 +2,15 @@ import { useLocation } from "react-router";
 import { useAuth } from "../auth/AuthContext";
 import { useDocumentTitle } from "../lib/use-document-title";
 
-/** Without a session. The login comes back to the address that was asked for. */
+/**
+ * Without a session: sign in, or create an account at the identity provider. Either way the browser comes back to the
+ * address that was asked for.
+ */
 export function SignInPage() {
   useDocumentTitle("Sign in");
   const { login, notice } = useAuth();
   const { pathname, search } = useLocation();
+  const returnTo = pathname + search;
   return (
     <section className="card sign-in">
       <h1>Sign in to Chance</h1>
@@ -16,9 +20,17 @@ export function SignInPage() {
           {notice}
         </p>
       )}
-      <button type="button" className="button button-block" onClick={() => void login(pathname + search)}>
-        Sign in
-      </button>
+      <div className="actions">
+        <button type="button" className="button" onClick={() => void login(returnTo)}>
+          Sign in
+        </button>
+        <button type="button" className="button button-quiet" aria-describedby="sign-up-note" onClick={() => void login(returnTo, { create: true })}>
+          Create account
+        </button>
+      </div>
+      <p id="sign-up-note" className="hint">
+        A new account gets a mail with a link to confirm its e-mail address. After that it can create an organization or join one with an invite code.
+      </p>
     </section>
   );
 }

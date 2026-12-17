@@ -2,12 +2,19 @@ import { createContext, use, useCallback, useEffect, useMemo, useRef, useState }
 import type { ReactNode } from "react";
 import type { User } from "oidc-client-ts";
 import { useLocation, useNavigate } from "react-router";
-import { CALLBACK_PATH, scopeFor } from "./oidc";
+import { CALLBACK_PATH, scopeFor, SIGN_UP_PROMPT } from "./oidc";
 import { forgetPickerAsked } from "./organization-picker";
 import type { OidcClient } from "./oidc";
 import { safeReturnTo } from "./return-to";
 import { userFromTokens } from "./token";
 import type { AuthStatus, AuthUser } from "./types";
+
+export interface LoginOptions {
+  /** The alias of the organization the token is to name: a switch. */
+  organization?: string | null;
+  /** Opens the identity provider's sign-up form instead of its login form; a new account has no organization yet. */
+  create?: boolean;
+}
 
 export interface AuthContextValue {
   status: AuthStatus;
@@ -20,9 +27,10 @@ export interface AuthContextValue {
   /**
    * Off to the identity provider; back at returnTo afterwards (a path of this app, fragment included). With an
    * organization the token is for that one: a switch, which the identity provider's session answers without a form.
-   * Without it a member of several picks one there.
+   * Without it a member of several picks one there. With create the identity provider shows its sign-up form, and the
+   * new user comes back through the same callback as after a login.
    */
-  login: (returnTo?: string, options?: { organization?: string | null }) => Promise<void>;
+  login: (returnTo?: string, options?: LoginOptions) => Promise<void>;
   /** Ends the session at the identity provider, which sends the browser back to the start page. */
   logout: () => Promise<void>;
   /** An access token for the API, renewed first when it has run out; null without a session. */
@@ -151,10 +159,14 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
 
   // The refresh token keeps the scope it was granted, so a switch survives the silent renewals.
   const login = useCallback(
-    async (returnTo = "/", { organization = null }: { organization?: string | null } = {}) => {
+    async (returnTo = "/", { organization = null, create = false }: LoginOptions = {}) => {
       const state = { returnTo: safeReturnTo(returnTo) };
       rememberReturnTo(state.returnTo);
-      await manager.signinRedirect(organization ? { state, scope: scopeFor(organization) } : { state });
+      await manager.signinRedirect({
+        state,
+        ...(organization ? { scope: scopeFor(organization) } : {}),
+        ...(create ? { prompt: SIGN_UP_PROMPT } : {}),
+      });
     },
     [manager],
   );
