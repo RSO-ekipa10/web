@@ -4,14 +4,19 @@ import type { User } from "oidc-client-ts";
 import { useLocation, useNavigate } from "react-router";
 import { CALLBACK_PATH, isEndedSigninStep, isMissingSigninState, scopeFor, SIGN_UP_PROMPT } from "./oidc";
 import { forgetPickerAsked } from "./organization-picker";
+import { refusedSwitchIn, refusedSwitchState, switchTargetOf } from "./organization-switch";
+import type { SwitchTarget } from "./organization-switch";
 import type { OidcClient } from "./oidc";
 import { safeReturnTo } from "./return-to";
 import { userFromTokens } from "./token";
 import type { AuthStatus, AuthUser } from "./types";
 
 export interface LoginOptions {
-  /** The alias of the organization the token is to name: a switch. */
-  organization?: string | null;
+  /**
+   * The organization the token is to name: a switch. Its name goes along in the login state, for the line the page
+   * shows when the identity provider refuses the switch.
+   */
+  organization?: SwitchTarget | null;
   /** Opens the identity provider's sign-up form instead of its login form; a new account has no organization yet. */
   create?: boolean;
 }
@@ -27,8 +32,9 @@ export interface AuthContextValue {
   /**
    * Off to the identity provider; back at returnTo afterwards (a path of this app, fragment included). With an
    * organization the token is for that one: a switch, which the identity provider's session answers without a form.
-   * Without it a member of several picks one there. With create the identity provider shows its sign-up form, and the
-   * new user comes back through the same callback as after a login.
+   * A refused switch comes back to returnTo in the session from before, and the page says so. Without an organization
+   * a member of several picks one there. With create the identity provider shows its sign-up form, and the new user
+   * comes back through the same callback as after a login.
    */
   login: (returnTo?: string, options?: LoginOptions) => Promise<void>;
   /** Ends the session at the identity provider, which sends the browser back to the start page. */
@@ -130,11 +136,13 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
   // The refresh token keeps the scope it was granted, so a switch survives the silent renewals.
   const login = useCallback(
     async (returnTo = "/", { organization = null, create = false }: LoginOptions = {}) => {
-      const state = { returnTo: safeReturnTo(returnTo) };
+      // Only what the answer needs: the login state is kept as JSON until the callback.
+      const switchTo = organization ? { alias: organization.alias, name: organization.name } : null;
+      const state = { returnTo: safeReturnTo(returnTo), ...(switchTo ? { switchTo } : {}) };
       rememberReturnTo(state.returnTo);
       await manager.signinRedirect({
         state,
-        ...(organization ? { scope: scopeFor(organization) } : {}),
+        ...(switchTo ? { scope: scopeFor(switchTo.alias) } : {}),
         ...(create ? { prompt: SIGN_UP_PROMPT } : {}),
       });
     },
@@ -142,16 +150,27 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
   );
 
   useEffect(() => {
+    // After a refused switch the session from before goes on: its refresh token still names its organization. One that
+    // ran out while the identity provider asked for the password is renewed; without that, the new session stays.
+    async function keep(before: User, after: User): Promise<User> {
+      await manager.storeUser(before);
+      if (!before.expired) return before;
+      const renewed = await renew().catch(() => null);
+      if (renewed) return renewed;
+      await manager.storeUser(after);
+      return after;
+    }
+
     // StrictMode runs effects twice, and the code of a login can be redeemed only once.
     started.current ??= (async () => {
       const opened = openedAt.current;
       if (opened.pathname === CALLBACK_PATH) {
+        // null: no session in this tab; undefined: the store cannot be read. Read first: the callback stores its user.
+        const stored = await manager.getUser().catch(() => undefined);
         let user: User | undefined;
         try {
           user = await manager.signinCallback(`${window.location.origin}${opened.pathname}${opened.search}`);
         } catch (error) {
-          // null: no session in this tab; undefined: the store cannot be read.
-          const stored = await manager.getUser().catch(() => undefined);
           // The sign-up mail link usually opens a new tab, which lacks the login state of the tab that asked. The
           // identity provider's session exists by then, so a plain sign-in returns at once with a code for this tab.
           // The page the first tab asked for is in that lost state: this one lands on the start page.
@@ -159,17 +178,27 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
             await login();
             return;
           }
+          const refused = refusedSwitchIn(error);
           // Back from the app returns to the identity provider, which sends its old callback again with a spent state,
-          // or answers a step sent again after the sign-in finished. With a session that is still valid nothing is
-          // wrong; any other failure is.
-          if (!stored || stored.expired || !(isMissingSigninState(error) || isEndedSigninStep(error))) throw error;
+          // or answers a step sent again after the sign-in finished; a refused switch leaves the session where it was.
+          // With a session that is still valid nothing else is wrong; any other failure is.
+          if (!stored || stored.expired || !(refused || isMissingSigninState(error) || isEndedSigninStep(error))) throw error;
           setSession(sessionOf(stored));
-          void navigate(safeReturnTo(recallReturnTo()), { replace: true });
+          void navigate(safeReturnTo(recallReturnTo()), refused ? { replace: true, state: refusedSwitchState(refused) } : { replace: true });
           return;
         }
-        setSession(sessionOf(user));
         const state = user?.state as { returnTo?: unknown } | undefined;
-        void navigate(safeReturnTo(state?.returnTo), { replace: true });
+        const returnTo = safeReturnTo(state?.returnTo);
+        const target = switchTargetOf(state);
+        const next = sessionOf(user);
+        // A switch whose token names another organization, or none, was refused; someone else signing in was not.
+        if (user && target && next.user && next.user.tenantId !== target.alias && (!stored || stored.profile.sub === user.profile.sub)) {
+          setSession(sessionOf(stored ? await keep(stored, user) : user));
+          void navigate(returnTo, { replace: true, state: refusedSwitchState(target) });
+          return;
+        }
+        setSession(next);
+        void navigate(returnTo, { replace: true });
         return;
       }
       const stored = await manager.getUser();

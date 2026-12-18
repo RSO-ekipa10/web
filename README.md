@@ -155,7 +155,13 @@ is secret. When one is missing or wrong, the app stops and names it.
   `chance-organization:<alias>`, so the token names that one; Keycloak's session answers without a form and the browser
   comes back to the same page, or to its list from the page of one market or the return page of a deposit, which the
   other organization does not have. The refresh token keeps the scope it was granted, so the choice survives the
-  renewals. While the identity provider lacks a membership, signing in to it would fail, so every switch waits. A
+  renewals. Keycloak refuses a switch in one of two ways: an alias it has no organization for is the error answer
+  `invalid_scope`; for an organization the user is not a member of (any more) it asks for the password again and then
+  leaves the scope out, so the token names no organization. Either way the session stays where it was (the stored one
+  is put back: its refresh token still names that organization, and one that ran out meanwhile is renewed), and the
+  page it comes back to says so: "Could not switch to <name>: you are not a member of it any more." The name comes
+  from the login state, which carries the organization's alias and name. While the identity provider lacks a
+  membership, it would refuse a switch to it, so every switch waits. A
   suspended organization is offered too, marked as suspended: its members still read and withdraw there (ADR-066), and
   the session never moves into one by itself after a join.
 

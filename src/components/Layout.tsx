@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { evaluateAccess } from "../auth/access";
 import { useAuth } from "../auth/AuthContext";
+import { refusedSwitchMessage, refusedSwitchOf } from "../auth/organization-switch";
 import { ROLE_LABELS } from "../auth/roles";
 import type { AuthUser } from "../auth/types";
 import { initialsOf } from "../lib/format";
@@ -89,11 +90,14 @@ function Menu({ items, open, onPick }: { items: NavItem[]; open: boolean; onPick
 
 /**
  * The signed-in frame: skip link, the header with the organization, the balance, the menu of the user's roles and the
- * account, then the page. Wide screens show the header as a sidebar; narrow ones fold everything but the balance
+ * account, then the page, below the line about a refused switch (on the page it came back to) and the banner of a
+ * suspended organization. Wide screens show the header as a sidebar; narrow ones fold everything but the balance
  * behind the menu button.
  */
 export function Layout({ user, routes }: { user: AuthUser; routes: readonly AppRoute[] }) {
-  const { pathname, key: locationKey } = useLocation();
+  const location = useLocation();
+  const { pathname, key: locationKey } = location;
+  const refused = refusedSwitchOf(location.state as unknown);
   // The menu is open for the page it was opened on: any navigation closes it, also the logo, the balance or a link in
   // the page, since the sticky bar with an open menu would cover the new page.
   const [menuOpenOn, setMenuOpenOn] = useState<string | null>(null);
@@ -142,6 +146,11 @@ export function Layout({ user, routes }: { user: AuthUser; routes: readonly AppR
             </div>
           </header>
           <main id="main" ref={main} tabIndex={-1} className="content">
+            {refused ? (
+              <p className="notice-box" role="status">
+                {refusedSwitchMessage(refused.name)}
+              </p>
+            ) : null}
             {user.tenantId ? <SuspendedBanner key={user.tenantId} tenantId={user.tenantId} /> : null}
             <Outlet />
           </main>

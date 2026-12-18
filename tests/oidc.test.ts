@@ -2,6 +2,7 @@ import { waitFor } from "@testing-library/react";
 import { OidcClient as LibraryClient, User } from "oidc-client-ts";
 import { describe, expect, it, vi } from "vitest";
 import { CALLBACK_PATH, createUserManager, isEndedSigninStep, isMissingSigninState, scopeFor, SIGN_UP_PROMPT } from "../src/auth/oidc";
+import { refusedSwitchIn, refusedSwitchMessage, refusedSwitchOf, refusedSwitchState, switchTargetOf } from "../src/auth/organization-switch";
 import { TEST_CONFIG } from "./support/render";
 
 const ORIGIN = "http://app.test";
@@ -136,6 +137,31 @@ describe("isEndedSigninStep", () => {
     expect(isEndedSigninStep(await failedAnswer("error=access_denied&error_description=authentication_expired"))).toBe(false);
     expect(isEndedSigninStep(await failureOf(`${ORIGIN}${CALLBACK_PATH}?error=temporarily_unavailable&error_description=authentication_expired&state=spent`))).toBe(false);
     expect(isEndedSigninStep(new Error("authentication_expired"))).toBe(false);
+  });
+});
+
+describe("a refused switch", () => {
+  const GLOBEX = { alias: "globex-id", name: "Globex" };
+
+  it("is Keycloak's answer to an organization it does not have, with the organization of the switch", async () => {
+    // As Keycloak 26.8 sent it for an alias without an organization: the description lists the whole scope.
+    const query = "error=invalid_scope&error_description=Invalid+scopes%3A+openid+profile+email+chance-organization%3Aglobex-id";
+    expect(refusedSwitchIn(await failedAnswer(query, { returnTo: "/profile", switchTo: GLOBEX }))).toEqual(GLOBEX);
+  });
+
+  it("is not the same answer to a sign-in that was no switch, nor any other answer", async () => {
+    expect(refusedSwitchIn(await failedAnswer("error=invalid_scope", { returnTo: "/" }))).toBeNull();
+    expect(refusedSwitchIn(await failedAnswer("error=invalid_scope", { returnTo: "/", switchTo: { alias: "globex-id" } }))).toBeNull();
+    expect(refusedSwitchIn(await failedAnswer("error=access_denied", { returnTo: "/", switchTo: GLOBEX }))).toBeNull();
+    expect(refusedSwitchIn(new Error("invalid_scope"))).toBeNull();
+  });
+
+  it("keeps only the alias and the name of the organization, from the login state and from the page's state", () => {
+    expect(switchTargetOf({ returnTo: "/", switchTo: { ...GLOBEX, slug: "globex", role: "trader" } })).toEqual(GLOBEX);
+    expect(refusedSwitchOf(refusedSwitchState(GLOBEX))).toEqual(GLOBEX);
+    expect(refusedSwitchOf({ joined: { tenantId: "globex-id" } })).toBeNull();
+    expect(refusedSwitchOf(null)).toBeNull();
+    expect(refusedSwitchMessage("Globex")).toBe("Could not switch to Globex: you are not a member of it any more.");
   });
 });
 
