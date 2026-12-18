@@ -2,7 +2,7 @@ import { createContext, use, useCallback, useEffect, useMemo, useRef, useState }
 import type { ReactNode } from "react";
 import type { User } from "oidc-client-ts";
 import { useLocation, useNavigate } from "react-router";
-import { CALLBACK_PATH, scopeFor, SIGN_UP_PROMPT } from "./oidc";
+import { CALLBACK_PATH, isMissingSigninState, scopeFor, SIGN_UP_PROMPT } from "./oidc";
 import { forgetPickerAsked } from "./organization-picker";
 import type { OidcClient } from "./oidc";
 import { safeReturnTo } from "./return-to";
@@ -64,6 +64,20 @@ function recallReturnTo(): string | null {
   }
 }
 
+/** Set once this tab answered a callback without its login state by signing in again. */
+const SIGNED_IN_AGAIN_KEY = "chance.callback-signed-in-again";
+
+/** True only the first time in a tab, and never without storage: a callback that keeps failing must not loop. */
+function firstSignInAgain(): boolean {
+  try {
+    if (sessionStorage.getItem(SIGNED_IN_AGAIN_KEY) !== null) return false;
+    sessionStorage.setItem(SIGNED_IN_AGAIN_KEY, "1");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const LOADING: Session = { status: "loading", user: null, error: null, notice: null };
 
 const signedOut = (notice: string | null = null): Session => ({ status: "unauthenticated", user: null, error: null, notice });
@@ -113,6 +127,20 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
     return inFlight.current;
   }, [manager]);
 
+  // The refresh token keeps the scope it was granted, so a switch survives the silent renewals.
+  const login = useCallback(
+    async (returnTo = "/", { organization = null, create = false }: LoginOptions = {}) => {
+      const state = { returnTo: safeReturnTo(returnTo) };
+      rememberReturnTo(state.returnTo);
+      await manager.signinRedirect({
+        state,
+        ...(organization ? { scope: scopeFor(organization) } : {}),
+        ...(create ? { prompt: SIGN_UP_PROMPT } : {}),
+      });
+    },
+    [manager],
+  );
+
   useEffect(() => {
     // StrictMode runs effects twice, and the code of a login can be redeemed only once.
     started.current ??= (async () => {
@@ -122,9 +150,17 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
         try {
           user = await manager.signinCallback(`${window.location.origin}${opened.pathname}${opened.search}`);
         } catch (error) {
+          // null: no session in this tab; undefined: the store cannot be read.
+          const stored = await manager.getUser().catch(() => undefined);
+          // The sign-up mail link usually opens a new tab, which lacks the login state of the tab that asked. The
+          // identity provider's session exists by then, so a plain sign-in returns at once with a code for this tab.
+          // The page the first tab asked for is in that lost state: this one lands on the start page.
+          if (stored === null && isMissingSigninState(error) && new URLSearchParams(opened.search).has("code") && firstSignInAgain()) {
+            await login();
+            return;
+          }
           // Back from the app returns to the identity provider, which sends its old callback again, and its state is
-          // spent ("No matching state found in storage"). With a session that is still valid nothing is wrong.
-          const stored = await manager.getUser().catch(() => null);
+          // spent. With a session that is still valid nothing is wrong.
           if (!stored || stored.expired) throw error;
           setSession(sessionOf(stored));
           void navigate(safeReturnTo(recallReturnTo()), { replace: true });
@@ -144,7 +180,7 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
         : stored;
       setSession(sessionOf(user));
     })().catch((error: unknown) => setSession(broken(error)));
-  }, [manager, navigate, renew]);
+  }, [manager, navigate, renew, login]);
 
   useEffect(() => {
     const unsubscribe = [
@@ -156,20 +192,6 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
     ];
     return () => unsubscribe.forEach((stop) => stop());
   }, [manager, renew]);
-
-  // The refresh token keeps the scope it was granted, so a switch survives the silent renewals.
-  const login = useCallback(
-    async (returnTo = "/", { organization = null, create = false }: LoginOptions = {}) => {
-      const state = { returnTo: safeReturnTo(returnTo) };
-      rememberReturnTo(state.returnTo);
-      await manager.signinRedirect({
-        state,
-        ...(organization ? { scope: scopeFor(organization) } : {}),
-        ...(create ? { prompt: SIGN_UP_PROMPT } : {}),
-      });
-    },
-    [manager],
-  );
 
   const logout = useCallback(async () => {
     forgetPickerAsked();

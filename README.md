@@ -102,10 +102,19 @@ is secret. When one is missing or wrong, the app stops and names it.
   the OpenID Connect parameter `prompt=create` (`login(returnTo, { create: true })`; the library takes `prompt` as an
   argument of `signinRedirect`), for which Keycloak shows its sign-up form for the client `web` instead of the login
   form; the realm allows registration and verifies the e-mail address. The form asks for no password: Keycloak mails
-  the new address a link and asks for the password once the link was followed, then returns to `<origin>/auth/callback`
-  exactly like a login, so the app has no sign-up page or callback of its own. The page says so in one line, because
-  only a confirmed address can create an organization. The new user comes back to the address that was asked for,
-  without an organization yet; `/` then leads to the join page.
+  the new address a link, asks for the password in the tab the link opened and then sends that tab to
+  `<origin>/auth/callback`, so the app has no sign-up page or callback of its own. The page says so in one line,
+  because only a confirmed address can create an organization. The new user has no organization yet; `/` leads to the
+  join page.
+- **The mail link in a new tab.** A mail program usually opens the link in a new tab. Keycloak's session cookie is
+  shared by the browser's tabs, the login state (the PKCE verifier and the page to return to) is not: it is in the
+  `sessionStorage` of the tab that asked, so the new tab's callback names a state it does not have and cannot be
+  redeemed. For that one case (a code, a state the tab does not know, no session in the tab) the app starts a plain
+  sign-in, which Keycloak's session answers at once with a new code: the new tab signs in by itself and lands on the
+  start page, because the page asked for was in the other tab's state. The first tab can be closed. It happens at most
+  once per tab and never without storage (`chance.callback-signed-in-again`), so a callback that keeps failing does
+  not loop; a second one, an error answer and every other failed callback show the sign-in error page. Followed in the
+  tab that asked, the link comes back like any login, to the page asked for.
 - **Return addresses.** `<origin>/auth/callback` after the login, `<origin>/` after the logout; the realm allows
   `${CHANCE_WEB_URL}/*`. The page to return to travels in the login state, so only a path of this app is accepted.
   Back from the app can return to the identity provider, which then sends its spent callback again; a callback that

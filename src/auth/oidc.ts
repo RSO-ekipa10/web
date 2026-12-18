@@ -25,9 +25,17 @@ export function scopeFor(alias?: string | null): string {
 /**
  * The "prompt" of an authorization request that asks for the sign-up form (OpenID Connect, Initiating User
  * Registration). The realm must allow registration; after the form, the e-mail link and the password it returns to the
- * callback like a login.
+ * callback, in whichever tab the mail link opened.
  */
 export const SIGN_UP_PROMPT = "create";
+
+// oidc-client-ts 3.5 has no error class for it, only this message; the oidc tests pin it against the library.
+const MISSING_STATE = "No matching state found in storage";
+
+/** The callback names a login state this tab does not have: another tab asked, or the state was spent already. */
+export function isMissingSigninState(error: unknown): boolean {
+  return error instanceof Error && error.message === MISSING_STATE;
+}
 
 type Watched = "UserLoaded" | "UserUnloaded" | "AccessTokenExpired" | "AccessTokenExpiring";
 

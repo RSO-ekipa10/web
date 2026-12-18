@@ -51,6 +51,11 @@ const read = (name: string) => screen.getByRole("status", { name }).textContent;
 const press = (name: string) => userEvent.setup().click(screen.getByRole("button", { name }));
 const settled = (status: string) => waitFor(() => expect(read("status")).toBe(status));
 
+/** What a browser with site data turned off throws for sessionStorage. */
+const refuseStorage = () => {
+  throw new DOMException("The operation is insecure", "SecurityError");
+};
+
 /** A renewal that stays open until the test settles it. */
 function heldRenewal(oidc: FakeOidc) {
   let resolve: (user: User | null) => void = () => undefined;
@@ -180,6 +185,19 @@ describe("back from the identity provider", () => {
     await waitFor(() => expect(read("path")).toBe("/"));
   });
 
+  it("goes on to the start page when the tab's storage cannot say which page", async () => {
+    const oidc = createFakeOidc(oidcUser());
+    oidc.signinCallback.mockRejectedValue(new Error("No matching state found in storage"));
+    const spy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(refuseStorage);
+    try {
+      mount(oidc, { path: "/auth/callback?error=temporarily_unavailable&state=spent" });
+      await settled("authenticated");
+    } finally {
+      spy.mockRestore();
+    }
+    await waitFor(() => expect(read("path")).toBe("/"));
+  });
+
   it("reports a failed callback when the stored session has run out", async () => {
     const oidc = createFakeOidc(oidcUser({ expired: true }));
     oidc.signinCallback.mockRejectedValue(new Error("No matching state found in storage"));
@@ -202,6 +220,79 @@ describe("back from the identity provider", () => {
     oidc.signinCallback.mockResolvedValue(undefined);
     mount(oidc, { path: CALLBACK });
     await settled("unauthenticated");
+  });
+});
+
+describe("a callback in a tab that did not ask for it", () => {
+  // The sign-up mail link opened a new tab: the code is fine, the login state is in the other tab's storage.
+  const FOREIGN = "/auth/callback?code=abc&state=other-tab";
+
+  function foreignCallback() {
+    const oidc = createFakeOidc();
+    oidc.signinCallback.mockRejectedValue(new Error("No matching state found in storage"));
+    return oidc;
+  }
+
+  it("signs in once more, as a plain sign-in to the start page", async () => {
+    const oidc = foreignCallback();
+    mount(oidc, { path: FOREIGN, strict: true });
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledOnce());
+    expect(oidc.signinRedirect).toHaveBeenCalledWith({ state: { returnTo: "/" } });
+    // No prompt and no organization scope: the identity provider's session answers it without a form.
+    expect(Object.keys(oidc.signinRedirect.mock.lastCall?.[0] as object)).toEqual(["state"]);
+    // The browser is on its way to the identity provider: no error page meanwhile.
+    expect(read("status")).toBe("loading");
+    expect(read("error")).toBe("");
+  });
+
+  it("shows the error when it happens again in the same tab", async () => {
+    const oidc = foreignCallback();
+    mount(oidc, { path: FOREIGN }).unmount();
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledOnce());
+
+    mount(oidc, { path: FOREIGN });
+    await settled("error");
+    expect(read("error")).toBe("No matching state found in storage");
+    expect(oidc.signinRedirect).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["is turned off", ["getItem", "setItem"] as const],
+    ["cannot keep that it tried", ["setItem"] as const],
+  ])("shows the error when the tab's storage %s", async (_, refused) => {
+    const oidc = foreignCallback();
+    const spies = refused.map((method) => vi.spyOn(Storage.prototype, method).mockImplementation(refuseStorage));
+    try {
+      mount(oidc, { path: FOREIGN });
+      await settled("error");
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+  });
+
+  it("keeps an error answer of the identity provider on the error page", async () => {
+    const oidc = foreignCallback();
+    mount(oidc, { path: "/auth/callback?error=access_denied&state=other-tab" });
+    await settled("error");
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+  });
+
+  it("keeps every other failure of a callback on the error page", async () => {
+    const oidc = createFakeOidc();
+    oidc.signinCallback.mockRejectedValue(new Error("invalid_grant"));
+    mount(oidc, { path: FOREIGN });
+    await settled("error");
+    expect(read("error")).toBe("invalid_grant");
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+  });
+
+  it("reports a sign-in that cannot start", async () => {
+    const oidc = foreignCallback();
+    oidc.signinRedirect.mockRejectedValue(new Error("The identity provider cannot be reached"));
+    mount(oidc, { path: FOREIGN });
+    await settled("error");
+    expect(read("error")).toBe("The identity provider cannot be reached");
   });
 });
 
