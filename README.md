@@ -13,7 +13,7 @@ gateway serves it as the backend of `/` (Service `web`) and routes `/v1/...` to 
 | Payments | wallet (balance, deposit, withdraw) and the two return pages of the payment provider | done |
 | Trading | the balance in the header and on the wallet; buying YES or NO on a market's page; portfolio (balance, positions, funded markets; prices later) | started |
 | Markets | market list, a tenant admin's draft form, one market with its open, close and resolve | started (no prices yet) |
-| Audit | audit log of the organization: the entries newest first, a filter, each entry's details, the check of the hash chain | done |
+| Audit | audit log of the organization: the entries newest first, a filter, each entry's details, the check of the hash chain, the export as CSV or JSON Lines through the audit-export function where one is configured | done |
 | Market-data | market overview | placeholder |
 
 Every page that is not built yet is a placeholder (`src/pages/OwnedElsewherePage.tsx`) with its real address, menu entry
@@ -48,7 +48,9 @@ npm run preview       # dist/ on :4173, with the same forwarding
 ```
 
 Tests need no network: every API call goes to a mock (MSW) that checks the request and its answer against the copies of
-the services' contracts, and an unexpected request fails the test.
+the services' contracts, and an unexpected request fails the test. The audit-export function has no copy here:
+`tests/audit-export.test.tsx` pins the export's request to the function's contract (address, parameters, format,
+token) and answers as the function does.
 
 ## Contracts
 
@@ -69,7 +71,10 @@ test compares each copy with the service's file when that repository sits next t
   it, never raw JSON;
 - deposits and withdrawals send an `Idempotency-Key`; the forms that send one (deposit, withdraw) get it from
   `useIdempotencyKey(scope)`;
-- `request()` also returns the status and the headers, e.g. the `Location` of a `202`.
+- `request()` also returns the status and the headers, e.g. the `Location` of a `202`; `file()` does the same for an
+  answer that is a file, with its body as it came;
+- a path that is an absolute address goes out without `apiBase`, with the same token: that is how the audit page
+  reaches the audit-export function on its own origin.
 
 ## Runtime configuration
 
@@ -84,7 +89,7 @@ is secret. When one is missing or wrong, the app stops and names it.
 | `apiBase` | no | `""` | Put in front of every API path; empty keeps the calls on this origin, the normal case |
 | `depositSuccessPath` | no | `/deposits/success` | Where the payment page returns the buyer after paying; the path of payments' `DEPOSIT_SUCCESS_URL` |
 | `depositCancelPath` | no | `/deposits/cancelled` | The same after declining; the path of payments' `DEPOSIT_CANCEL_URL` |
-| `auditExportUrl` | no | none | The audit-export function, e.g. `https://chance-audit-export.example/api/audit-export`, without a query, a fragment or a user. It gets the user's token, so it is `https`, or plain `http` on `localhost` or `127.0.0.1` for a local function host (the chart takes `https` only). Its origin joins `connect-src` when the container starts; `public/config.json` leaves it out |
+| `auditExportUrl` | no | none | The audit-export function, e.g. `https://chance-audit-export.example/api/audit-export`, without a query, a fragment or a user. It gets the user's token, so it is `https`, or plain `http` on `localhost` or `127.0.0.1` for a local function host (the chart takes `https` only). The audit page offers its Export only when it is set; its origin joins `connect-src` when the container starts; `public/config.json` leaves it out |
 
 ## Sign-in and roles
 
@@ -186,7 +191,7 @@ never falls back to the start of the page (`lib/focus.ts`).
 | Market | `/markets/:marketId` | One market from `GET /v1/markets/{id}`: question, description, status (with the outcome once resolved), close time, starting prices of YES and NO (also as a bar until the market closes), funding and the dates; a link with an id that is no UUID gets "Market not found" without a request, and a trader gets it for a draft and buys shares while it is open and before its close time. Past the close time trading takes no buys although markets still says "open": the page shows "Trading ended", hides the buy form (also after a `409 market_not_open`, when it reads the market again and the notice in its place takes the focus) and tells the trader that a tenant admin closes and resolves it next; once it is closed or resolved, that each winning share pays one credit into the balance. A tenant admin, who does not trade, is told so on an open market and runs it, each step confirmed first: Open (only the draft's creator, whose credits fund it; a 202 "opening" is read again every 2 s for a minute, then every 15 s, also after a failed read), Close trading, Resolve as YES or NO (past the close time with a hint to close it, then resolve it); refusals with what to do (too few credits, with a link to the wallet; a funding trading refused; a changed state, after which the page reads the market again; a suspended organization); while the organization is suspended the actions are off, with a note |
 | Deposit return | the two return paths of the configuration | Where the payment provider sends the buyer back; reads the deposit every 2 s until it succeeded or failed, and offers "Check again" after 2 minutes |
 | Members | `/admin/members` | The members of the own tenant page by page, the user marked; a role change per row, with the service's reason when it refuses; the only tenant admin's own picker is disabled with a note (asked with `role=tenant-admin&limit=2`, again after every change); no role change, with a note, while the organization is suspended |
-| Audit log | `/audit` | The log of the session's organization, named under the heading, from `GET /v1/audit`, newest first, 50 per page with "Load older entries": number, time, the event in words over its type ("Market opened" for `si.chance.markets.MarketOpened.v1`; a type of another shape as it came), subject and actor; Details opens a row with the correlation id, the request that caused the event, event id, source, time recorded, both hashes and the event's data as JSON. The filter (event types, from, to, subject, actor, correlation id) is checked first (at most 20 types of at most 255 characters, an end not before the start) and sent only on Apply, every filled field together; From and To are in the browser's own zone and To takes its whole minute; Apply reads again even with the same filter, Clear empties it; an empty log and a filter that matches nothing say so in different words. "Check the log" asks `GET /v1/audit/verify`, only on request since audit reads the whole log for it: intact with the number of entries read, or broken with the number of the first entry that does not fit; a `503 verify_busy` shows its wait, and the next press checks again |
+| Audit log | `/audit` | The log of the session's organization, named under the heading, from `GET /v1/audit`, newest first, 50 per page with "Load older entries": number, time, the event in words over its type ("Market opened" for `si.chance.markets.MarketOpened.v1`; a type of another shape as it came), subject and actor; Details opens a row with the correlation id, the request that caused the event, event id, source, time recorded, both hashes and the event's data as JSON. The filter (event types, from, to, subject, actor, correlation id) is checked first (at most 20 types of at most 255 characters, an end not before the start) and sent only on Apply, every filled field together; From and To are in the browser's own zone and To takes its whole minute; Apply reads again even with the same filter, Clear empties it; an empty log and a filter that matches nothing say so in different words. "Check the log" asks `GET /v1/audit/verify`, only on request since audit reads the whole log for it: intact with the number of entries read, or broken with the number of the first entry that does not fit; a `503 verify_busy` shows its wait, and the next press checks again. Where `auditExportUrl` is set, Export asks the audit-export function (`GET /api/audit-export` with `format=csv` or `jsonl` and the applied filter, not what is only typed) for every matching entry as one file and saves it under the name the function gives, or `audit-<organization>-<UTC day>.<format>` when the browser may not read it; a file cut at the function's row cap is saved and called incomplete, and one whose `X-Export-Truncated` cannot be read (the function app has to expose it) is never called complete; a refusal shows the function's problem with its reference, a `504` advises a narrower filter; leaving the page drops an export still on its way |
 
 An invite code comes back from the service once and is stored only as a hash, so `OneTimeCode` shows it with a copy
 button until the user closes it. Lists follow the cursor the service hands out (`lib/use-paged-list.ts`): reloading
@@ -242,11 +247,11 @@ Polling is tested with fake `setTimeout` (`tests/support/clock.ts`), so no test 
 | `config/` | the `/config.json` loader and its checks, the configuration context |
 | `auth/` | OIDC client settings, auth context, reading the token, access rules |
 | `routes/` | route table, router, guard |
-| `api/` | the API client, its typed errors, the context that hands it to the pages; `tenants.ts`, `payments.ts`, `trading.ts`, `markets.ts`, `audit.ts` |
+| `api/` | the API client, its typed errors, the context that hands it to the pages; `tenants.ts`, `payments.ts`, `trading.ts`, `markets.ts`, `audit.ts`, `auditExport.ts` (the audit-export function) |
 | `organizations/` | the user's memberships for the signed-in frame (`OrganizationsProvider`, `useOrganizations`, `useCurrentSuspended`), the page a switch comes back to |
 | `components/` | the signed-in layout (a sidebar on wide screens, a top bar with a menu button on phones) with the organization switcher, the balance and the menu grouped by section, its refresh signal and the banner of a suspended organization, the frame without a session, the icons and the logo, stat tiles, the status line, the problem display, form fields, the one-time code, times, the "load more" footer |
-| `pages/` | the shell's own pages, the sign-in page, the placeholder, the profile with its membership list, join and new-organization pages, the portfolio hook; `admin/` (invites, members), `platform/` (tenants), `wallet/` (balance, deposit, withdrawal, return pages), `markets/` (list, draft form, one market with its starting-price bar, the buy form and the admin actions, portfolio), `audit/` (the log's page, the chain check, filter, list with each entry's details, event names) |
-| `lib/` | the tab title hook, ids and the UUID check, the formatting of amounts (micro-units with two decimals, rounded down), prices (`units.ts`), waits, moments and how far away they are (calendar days from a day on), initials, whole numbers of a form field, the local time of a date field (`local-time.ts`), the paged list, `usePolling`, `useIdempotencyKey`, the payment page jump |
+| `pages/` | the shell's own pages, the sign-in page, the placeholder, the profile with its membership list, join and new-organization pages, the portfolio hook; `admin/` (invites, members), `platform/` (tenants), `wallet/` (balance, deposit, withdrawal, return pages), `markets/` (list, draft form, one market with its starting-price bar, the buy form and the admin actions, portfolio), `audit/` (the log's page, the chain check, filter, the export, list with each entry's details, event names) |
+| `lib/` | the tab title hook, ids and the UUID check, the formatting of amounts (micro-units with two decimals, rounded down), prices (`units.ts`), waits, moments and how far away they are (calendar days from a day on), initials, whole numbers of a form field, the local time of a date field (`local-time.ts`), the paged list, `usePolling`, `useIdempotencyKey`, the payment page jump, the focus after an action (`focus.ts`), saving a file (`download.ts`) |
 | `styles.css`, `pages.css` | all styling, light and dark, from phone width up: the colours, the frame and the shared parts, then the pages (on phones a table's rows become cards); no inline styles |
 
 Outside `src`: `nginx/` (server, headers, the start script that builds the policy), `helm/` (the chart) and

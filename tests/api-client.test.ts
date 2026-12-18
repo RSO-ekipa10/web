@@ -90,6 +90,14 @@ describe("requests", () => {
     expect(sent.map((request) => request.url)).toEqual(["http://gateway.test/v1/me", "/v1/me"]);
   });
 
+  it("sends an absolute address as it is, past the base, with the same token", async () => {
+    const { sent, fetchImpl } = scripted(json({}), json({}));
+    await clientWith(fetchImpl).get("https://export.test/api/audit-export", { format: "csv", type: "" });
+    await clientWith(fetchImpl, { baseUrl: "/edge" }).get("HTTP://export.test/api/audit-export");
+    expect(sent.map((request) => request.url)).toEqual(["https://export.test/api/audit-export?format=csv", "HTTP://export.test/api/audit-export"]);
+    expect(sent[0]?.headers.get("Authorization")).toBe("Bearer token-1");
+  });
+
   it("uses the global fetch when none is given", async () => {
     server.use(http.get("http://gateway.test/v1/me", () => HttpResponse.json({ userId: "u-1" })));
     const client = createApiClient({ baseUrl: "http://gateway.test", getAccessToken: () => Promise.resolve("t") });
@@ -155,6 +163,51 @@ describe("errors", () => {
   it("mark a 503 and a 429 as worth another try later", () => {
     expect(new ApiError({ status: 503, type: "about:blank", title: "x" }).isRetryable).toBe(true);
     expect(new ApiError({ status: 429, type: "about:blank", title: "x" }).isRetryable).toBe(true);
+  });
+});
+
+describe("files", () => {
+  /** A body that stops with the given error after its first bytes. */
+  const breaking = (error: Error) =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("seq,eventId\r\n"));
+          controller.error(error);
+        },
+      }),
+      { status: 200, headers: { "Content-Type": "text/csv" } },
+    );
+
+  it("hand the body over as it came, with the status, the headers and the echoed correlation id", async () => {
+    const csv = "\uFEFFseq,eventId\r\n2,e-2\r\n";
+    const { sent, fetchImpl } = scripted(new Response(csv, { status: 200, headers: { "Content-Type": "text/csv", "X-Export-Rows": "1", "X-Correlation-Id": "export-1" } }));
+
+    const answer = await clientWith(fetchImpl).file("https://export.test/api/audit-export", { query: { format: "csv" }, headers: { Accept: "text/csv, application/problem+json" } });
+
+    expect(answer).toMatchObject({ status: 200, correlationId: "export-1" });
+    expect(answer.data).toBeInstanceOf(Blob);
+    // Byte for byte, the byte order mark included (Blob.text() would drop it).
+    expect(Array.from(new Uint8Array(await answer.data.arrayBuffer()))).toEqual(Array.from(new TextEncoder().encode(csv)));
+    expect(answer.headers.get("X-Export-Rows")).toBe("1");
+    expect(sent[0]?.headers.get("Accept")).toBe("text/csv, application/problem+json");
+    expect(sent[0]?.init).toMatchObject({ method: "GET", credentials: "omit", cache: "no-store" });
+  });
+
+  it("turn a problem into an ApiError, as every other request does", async () => {
+    const { fetchImpl } = scripted(problemAnswer({ title: "Service Unavailable", status: 503, code: "upstream_busy" }, 503, { "Retry-After": "30", "X-Correlation-Id": "export-2" }));
+    await expect(clientWith(fetchImpl).file("https://export.test/api/audit-export")).rejects.toMatchObject({ status: 503, code: "upstream_busy", retryAfterSeconds: 30, correlationId: "export-2" });
+  });
+
+  it("count a body that breaks off as no answer, and let a cancelled read through as a cancellation", async () => {
+    const abort = new DOMException("The page left", "AbortError");
+    const { fetchImpl } = scripted(breaking(new TypeError("terminated")), breaking(abort));
+    const client = clientWith(fetchImpl);
+
+    const broken = (await client.file("https://export.test/api/audit-export").catch((caught: unknown) => caught)) as ApiError;
+    expect(broken).toBeInstanceOf(ApiError);
+    expect(broken).toMatchObject({ status: 0, title: "The answer broke off", correlationId: "corr-1" });
+    await expect(client.file("https://export.test/api/audit-export")).rejects.toBe(abort);
   });
 });
 

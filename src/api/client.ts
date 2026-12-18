@@ -2,13 +2,17 @@ import { randomId } from "../lib/ids";
 import { ApiError, JSON_TYPE, apiErrorFromResponse, fallbackProblem } from "./errors";
 import type { ApiClient, ApiClientOptions, ApiResponse, QueryValue, RequestOptions } from "./types";
 
+// The audit-export function has its own origin; its address goes out without the base in front.
+const ABSOLUTE = /^https?:\/\//i;
+
 function addressOf(base: string, path: string, query: Record<string, QueryValue> = {}): string {
   const params = new URLSearchParams();
   for (const [name, value] of Object.entries(query)) {
     if (value !== undefined && value !== null && value !== "") params.set(name, String(value));
   }
+  const target = ABSOLUTE.test(path) ? path : `${base}${path}`;
   const text = params.toString();
-  return text === "" ? `${base}${path}` : `${base}${path}${path.includes("?") ? "&" : "?"}${text}`;
+  return text === "" ? target : `${target}${target.includes("?") ? "&" : "?"}${text}`;
 }
 
 /** A request the page cancelled (it left, or a newer request took its place) is no failure; callers ignore it. */
@@ -61,7 +65,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     throw new ApiError({ status: response.status, type: "about:blank", title: "The server sent an answer the app cannot read", detail: "Try again in a moment.", correlationId });
   }
 
-  async function request<T>(path: string, request: RequestOptions = {}): Promise<ApiResponse<T>> {
+  /** A successful answer, after one renewal of the session on a 401; anything else throws its ApiError. */
+  async function exchange(path: string, request: RequestOptions): Promise<{ response: Response; correlationId: string }> {
     let sent = newCorrelationId();
     let response = await send(path, request, await options.getAccessToken(), sent);
     if (response.status === 401 && options.refreshSession && (await options.refreshSession())) {
@@ -73,11 +78,28 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       if (response.status === 401) options.onUnauthorized?.();
       throw await apiErrorFromResponse(response, correlationId);
     }
+    return { response, correlationId };
+  }
+
+  async function request<T>(path: string, request: RequestOptions = {}): Promise<ApiResponse<T>> {
+    const { response, correlationId } = await exchange(path, request);
     return { status: response.status, data: await dataOf<T>(response, correlationId), headers: response.headers, correlationId };
+  }
+
+  async function file(path: string, request: RequestOptions = {}): Promise<ApiResponse<Blob>> {
+    const { response, correlationId } = await exchange(path, request);
+    try {
+      return { status: response.status, data: await response.blob(), headers: response.headers, correlationId };
+    } catch (error) {
+      if (isAbort(error)) throw error;
+      // Half a file is no file: the connection ended after the status.
+      throw new ApiError({ status: 0, type: "about:blank", title: "The answer broke off", detail: "The connection ended before the whole answer arrived. Try again in a moment.", correlationId });
+    }
   }
 
   return {
     request,
+    file,
     get: async <T>(path: string, query?: Record<string, QueryValue>, signal?: AbortSignal) =>
       (await request<T>(path, { method: "GET", ...(query ? { query } : {}), ...(signal ? { signal } : {}) })).data,
     post: async <T>(path: string, body?: unknown, extra: Omit<RequestOptions, "method" | "body"> = {}) =>
