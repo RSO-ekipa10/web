@@ -6,8 +6,8 @@ import { useAuth } from "../auth/AuthContext";
 import { ProblemDisplay } from "../components/ProblemDisplay";
 import { StatusMessage } from "../components/StatusMessage";
 import { Time } from "../components/Time";
+import type { JoinedState } from "../organizations/joined";
 import { useOrganizations } from "../organizations/OrganizationsContext";
-import type { JoinedState } from "./ProfilePage";
 
 const PENDING_NOTE = "Your newest organization is still being set up at the identity provider. Switching works again in a moment; the list checks by itself.";
 

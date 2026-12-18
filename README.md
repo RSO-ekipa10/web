@@ -138,7 +138,8 @@ is secret. When one is missing or wrong, the app stops and names it.
   for the password before the organization, so the first token of a member of several organizations names none; the app
   then signs in once more in the same session, and Keycloak shows its picker without asking for the password again. It
   asks once per user and tab (`auth/organization-picker.ts`), so coming back without a choice does not loop: the
-  header's select then says "Choose an organization". Signing out forgets that it asked.
+  header's select then says "Choose an organization". Signing out forgets that it asked. It does not ask on the profile
+  that a join or a new organization opened: that page moves the session itself, and only one sign-in may start.
 - **After joining.** The database knows the new membership at once, the identity provider a moment later (tenants
   writes it there in the background), and the token only after a renewal. The profile page therefore waits while
   `GET /v1/me` says `identityPending`, then renews the session once if `tokenNeedsRefresh`; it never renews in a loop.

@@ -528,6 +528,47 @@ describe("moving the session into the organization just joined or created", () =
     expect(oidc.signinRedirect).toHaveBeenLastCalledWith(intoGlobex);
   });
 
+  it("starts only the move, not the organization picker, when the join makes a second membership", async () => {
+    // The token names neither organization and the user now has two: the picker would ask in the render the move starts in.
+    joining({ before: [organization()] });
+    server.use(contractHandler("getMe", () => reply(200, me({ tokenTenantId: null }))));
+    const oidc = renderApp({ user: newcomerOidc(), path: "/join" });
+
+    await join();
+
+    expect(await screen.findByText("Moving you into Globex...")).toBeInTheDocument();
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledOnce());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(oidc.signinRedirect).toHaveBeenCalledOnce();
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith(intoGlobex);
+    // Asked for nothing, so a later page with the two memberships still may.
+    expect(pickerAskedFor(USER_ID)).toBe(false);
+  });
+
+  it("leaves the picker to the next page while the profile only offers the switch", async () => {
+    let joined = false;
+    server.use(
+      contractHandler("listMyOrganizations", () =>
+        reply(200, { items: joined ? [organization(), otherOrganization({ role: "trader", status: "suspended" })] : [organization()], nextCursor: null, identityPending: false }),
+      ),
+      contractHandler("acceptInvite", () => {
+        joined = true;
+        return reply(200, { tenantId: OTHER_TENANT_ID, role: "trader" });
+      }),
+      contractHandler("getMe", () => reply(200, me({ tokenTenantId: null }))),
+    );
+    let navigate!: NavigateFunction;
+    const oidc = renderApp({ user: newcomerOidc(), path: "/join", onNavigate: (to) => (navigate = to) });
+
+    await join();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Switch to Globex" })).toHaveLength(2));
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+
+    await act(() => navigate("/wallet"));
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledOnce());
+    expect(oidc.signinRedirect).toHaveBeenCalledWith({ state: { returnTo: "/wallet" } });
+  });
+
   it("waits while the identity provider lacks the membership, then moves within about a second", async () => {
     useFakeClock();
     joining({ pending: 1 });

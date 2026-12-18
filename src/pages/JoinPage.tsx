@@ -7,8 +7,8 @@ import { INVITE_CODE_MAX, INVITE_CODE_MIN, acceptInvite } from "../api/tenants";
 import { Field } from "../components/Field";
 import { ProblemDisplay } from "../components/ProblemDisplay";
 import { StatusMessage } from "../components/StatusMessage";
+import type { JoinedState } from "../organizations/joined";
 import { useOrganizations } from "../organizations/OrganizationsContext";
-import type { JoinedState } from "./ProfilePage";
 
 /** What the user can do about a refusal; the service's own words say what happened. */
 function adviceFor(error: unknown): string | null {
