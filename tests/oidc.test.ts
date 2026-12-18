@@ -1,7 +1,7 @@
 import { waitFor } from "@testing-library/react";
 import { OidcClient as LibraryClient, User } from "oidc-client-ts";
 import { describe, expect, it, vi } from "vitest";
-import { CALLBACK_PATH, createUserManager, scopeFor, SIGN_UP_PROMPT } from "../src/auth/oidc";
+import { CALLBACK_PATH, createUserManager, isMissingSigninState, scopeFor, SIGN_UP_PROMPT } from "../src/auth/oidc";
 import { TEST_CONFIG } from "./support/render";
 
 const ORIGIN = "http://app.test";
@@ -88,6 +88,23 @@ describe("createUserManager", () => {
     await own.getUser();
     await waitFor(() => expect(expiring).toHaveBeenCalledOnce(), { timeout: 4000 });
     await own.removeUser();
+  });
+});
+
+describe("isMissingSigninState", () => {
+  const manager = createUserManager(TEST_CONFIG, ORIGIN);
+  const failureOf = (url: string) => manager.signinCallback(url).then(() => expect.fail("the callback was accepted"), (error: unknown) => error);
+
+  it("knows the library's failure for a callback whose state this tab does not have", async () => {
+    // No sign-in started in this tab, so its store has no state; the library stops before any request.
+    const error = await failureOf(`${ORIGIN}${CALLBACK_PATH}?code=abc&state=from-another-tab`);
+    expect(isMissingSigninState(error)).toBe(true);
+  });
+
+  it("tells it apart from a callback without a state and from other failures", async () => {
+    expect(isMissingSigninState(await failureOf(`${ORIGIN}${CALLBACK_PATH}?code=abc`))).toBe(false);
+    expect(isMissingSigninState(new Error("invalid_grant"))).toBe(false);
+    expect(isMissingSigninState("No matching state found in storage")).toBe(false);
   });
 });
 
