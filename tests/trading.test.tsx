@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Market } from "../src/api/markets";
@@ -289,8 +289,9 @@ describe("buying shares", () => {
     const notice = await screen.findByText(/Trading has ended/);
     expect(screen.queryByRole("region", { name: "Buy shares" })).not.toBeInTheDocument();
     expect(reads()).toBe(2);
-    // The form held the focus; the notice in its place takes it, so it is read out.
-    expect(notice).toHaveFocus();
+    // The form held the focus; the notice in its place takes it, so it is read out. The focus moves in an effect, which
+    // may run a moment after the notice is on the page.
+    await waitFor(() => expect(notice).toHaveFocus());
   });
 
   it("hides the form once trading says the close time has passed, though markets still says open", async () => {
