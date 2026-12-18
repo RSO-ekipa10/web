@@ -2,7 +2,7 @@ import { createContext, use, useCallback, useEffect, useMemo, useRef, useState }
 import type { ReactNode } from "react";
 import type { User } from "oidc-client-ts";
 import { useLocation, useNavigate } from "react-router";
-import { CALLBACK_PATH, isMissingSigninState, scopeFor, SIGN_UP_PROMPT } from "./oidc";
+import { CALLBACK_PATH, isEndedSigninStep, isMissingSigninState, scopeFor, SIGN_UP_PROMPT } from "./oidc";
 import { forgetPickerAsked } from "./organization-picker";
 import type { OidcClient } from "./oidc";
 import { safeReturnTo } from "./return-to";
@@ -159,9 +159,10 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
             await login();
             return;
           }
-          // Back from the app returns to the identity provider, which sends its old callback again, and its state is
-          // spent. With a session that is still valid nothing is wrong.
-          if (!stored || stored.expired) throw error;
+          // Back from the app returns to the identity provider, which sends its old callback again with a spent state,
+          // or answers a step sent again after the sign-in finished. With a session that is still valid nothing is
+          // wrong; any other failure is.
+          if (!stored || stored.expired || !(isMissingSigninState(error) || isEndedSigninStep(error))) throw error;
           setSession(sessionOf(stored));
           void navigate(safeReturnTo(recallReturnTo()), { replace: true });
           return;

@@ -1,4 +1,4 @@
-import { UserManager, WebStorageStateStore } from "oidc-client-ts";
+import { ErrorResponse, UserManager, WebStorageStateStore } from "oidc-client-ts";
 import type { AppConfig } from "../config/types";
 
 /** The return address of the login; the realm allows "<web url>/*". */
@@ -35,6 +35,15 @@ const MISSING_STATE = "No matching state found in storage";
 /** The callback names a login state this tab does not have: another tab asked, or the state was spent already. */
 export function isMissingSigninState(error: unknown): boolean {
   return error instanceof Error && error.message === MISSING_STATE;
+}
+
+/**
+ * Keycloak's answer to a step of a sign-in that is over already: the organization picker sent a second time (a double
+ * click, whose first answer the browser drops), or a login page reloaded after another tab finished the sign-in.
+ * Nothing was refused.
+ */
+export function isEndedSigninStep(error: unknown): boolean {
+  return error instanceof ErrorResponse && error.error === "temporarily_unavailable" && error.error_description === "authentication_expired";
 }
 
 type Watched = "UserLoaded" | "UserUnloaded" | "AccessTokenExpired" | "AccessTokenExpiring";

@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ErrorResponse } from "oidc-client-ts";
 import type { User } from "oidc-client-ts";
 import { StrictMode, useState } from "react";
 import { MemoryRouter, useLocation } from "react-router";
@@ -196,6 +197,34 @@ describe("back from the identity provider", () => {
       spy.mockRestore();
     }
     await waitFor(() => expect(read("path")).toBe("/"));
+  });
+
+  it("goes on silently after a step of a sign-in that was over already", async () => {
+    const oidc = createFakeOidc(oidcUser({ roles: ["trader"], organization: ["acme"] }));
+    const first = mount(oidc);
+    await settled("authenticated");
+    await press("log in to the wallet");
+    first.unmount();
+
+    // The organization picker clicked twice: only the answer to the second click reaches the tab.
+    oidc.signinCallback.mockRejectedValue(new ErrorResponse({ error: "temporarily_unavailable", error_description: "authentication_expired", userState: { returnTo: "/wallet" } }));
+    mount(oidc, { path: "/auth/callback?error=temporarily_unavailable&error_description=authentication_expired&state=picker" });
+
+    await settled("authenticated");
+    await waitFor(() => expect(read("path")).toBe("/wallet"));
+    expect(read("user")).toBe("Ana Novak / trader / acme");
+  });
+
+  it.each([
+    ["an error answer of the identity provider", new ErrorResponse({ error: "access_denied", userState: { returnTo: "/" } })],
+    ["another answer about the sign-in's time", new ErrorResponse({ error: "temporarily_unavailable", error_description: "The server is busy" })],
+    ["a token request that fails", new Error("Failed to fetch")],
+  ])("shows the error page for %s, also while the stored session is valid", async (_, failure) => {
+    const oidc = createFakeOidc(oidcUser({ roles: ["trader"], organization: ["acme"] }));
+    oidc.signinCallback.mockRejectedValue(failure);
+    mount(oidc, { path: CALLBACK });
+    await settled("error");
+    expect(read("error")).toBe(failure.message);
   });
 
   it("reports a failed callback when the stored session has run out", async () => {

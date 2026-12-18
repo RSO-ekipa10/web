@@ -117,9 +117,11 @@ is secret. When one is missing or wrong, the app stops and names it.
   tab that asked, the link comes back like any login, to the page asked for.
 - **Return addresses.** `<origin>/auth/callback` after the login, `<origin>/` after the logout; the realm allows
   `${CHANCE_WEB_URL}/*`. The page to return to travels in the login state, so only a path of this app is accepted.
-  Back from the app can return to the identity provider, which then sends its spent callback again; a callback that
-  fails while the stored session is still valid is therefore no error: the app goes on with that session, to the page
-  the tab's latest sign-in was headed for.
+  Back from the app can return to the identity provider, which then sends its old callback again with a state the tab
+  has spent; a step sent again after its sign-in finished (the organization picker clicked twice, for example) is
+  answered `temporarily_unavailable` with `authentication_expired`. Neither is an error while the stored session is still valid:
+  the app goes on with that session, to the page the tab's latest sign-in was headed for. Any other failed callback
+  shows the sign-in error page, also with a valid session.
 - **Where the tokens live.** In `sessionStorage`, the library's user and its short-lived login state alike; never in
   `localStorage`. A lint rule forbids the name and a test checks where the library writes. The access token lives five
   minutes, and `AuthProvider` renews it with the refresh token when the library says it is about to run out. The realm

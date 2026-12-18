@@ -1,7 +1,7 @@
 import { waitFor } from "@testing-library/react";
 import { OidcClient as LibraryClient, User } from "oidc-client-ts";
 import { describe, expect, it, vi } from "vitest";
-import { CALLBACK_PATH, createUserManager, isMissingSigninState, scopeFor, SIGN_UP_PROMPT } from "../src/auth/oidc";
+import { CALLBACK_PATH, createUserManager, isEndedSigninStep, isMissingSigninState, scopeFor, SIGN_UP_PROMPT } from "../src/auth/oidc";
 import { TEST_CONFIG } from "./support/render";
 
 const ORIGIN = "http://app.test";
@@ -13,6 +13,25 @@ const METADATA = {
   authorization_endpoint: `${REALM}/protocol/openid-connect/auth`,
   token_endpoint: `${REALM}/protocol/openid-connect/token`,
 };
+
+/** What the library throws for a callback address. */
+const failureOf = (url: string): Promise<unknown> =>
+  createUserManager(TEST_CONFIG, ORIGIN)
+    .signinCallback(url)
+    .then(
+      () => expect.fail("the callback was accepted"),
+      (error: unknown) => error,
+    );
+
+/**
+ * What the library makes of an error answer to a sign-in this tab started: the query as the identity provider sent it,
+ * with the state of that sign-in. An error answer is refused before any request.
+ */
+async function failedAnswer(query: string, state: unknown = { returnTo: "/" }): Promise<unknown> {
+  const { settings } = createUserManager(TEST_CONFIG, ORIGIN);
+  const request = await new LibraryClient({ ...settings, metadata: METADATA }).createSigninRequest({ state, request_type: "si:r" });
+  return failureOf(`${ORIGIN}${CALLBACK_PATH}?${query}&state=${request.state.id}`);
+}
 
 describe("createUserManager", () => {
   const manager = createUserManager(TEST_CONFIG, ORIGIN);
@@ -92,9 +111,6 @@ describe("createUserManager", () => {
 });
 
 describe("isMissingSigninState", () => {
-  const manager = createUserManager(TEST_CONFIG, ORIGIN);
-  const failureOf = (url: string) => manager.signinCallback(url).then(() => expect.fail("the callback was accepted"), (error: unknown) => error);
-
   it("knows the library's failure for a callback whose state this tab does not have", async () => {
     // No sign-in started in this tab, so its store has no state; the library stops before any request.
     const error = await failureOf(`${ORIGIN}${CALLBACK_PATH}?code=abc&state=from-another-tab`);
@@ -103,8 +119,23 @@ describe("isMissingSigninState", () => {
 
   it("tells it apart from a callback without a state and from other failures", async () => {
     expect(isMissingSigninState(await failureOf(`${ORIGIN}${CALLBACK_PATH}?code=abc`))).toBe(false);
+    expect(isMissingSigninState(await failedAnswer("error=access_denied"))).toBe(false);
     expect(isMissingSigninState(new Error("invalid_grant"))).toBe(false);
     expect(isMissingSigninState("No matching state found in storage")).toBe(false);
+  });
+});
+
+describe("isEndedSigninStep", () => {
+  it("knows Keycloak's answer to a step sent again after its sign-in finished", async () => {
+    // Keycloak 26.8 sent exactly this for the organization picker sent a second time.
+    expect(isEndedSigninStep(await failedAnswer("error=temporarily_unavailable&error_description=authentication_expired"))).toBe(true);
+  });
+
+  it("tells it apart from other answers and from a state that is spent", async () => {
+    expect(isEndedSigninStep(await failedAnswer("error=temporarily_unavailable&error_description=server_busy"))).toBe(false);
+    expect(isEndedSigninStep(await failedAnswer("error=access_denied&error_description=authentication_expired"))).toBe(false);
+    expect(isEndedSigninStep(await failureOf(`${ORIGIN}${CALLBACK_PATH}?error=temporarily_unavailable&error_description=authentication_expired&state=spent`))).toBe(false);
+    expect(isEndedSigninStep(new Error("authentication_expired"))).toBe(false);
   });
 });
 
