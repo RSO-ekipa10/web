@@ -54,7 +54,7 @@ probes:
     periodSeconds: 10
     failureThreshold: 3
 
-# Lets only the API gateway reach the HTTP port. Needs a network policy engine in the cluster (plan section 9).
+# Lets only the API gateway reach the HTTP port. Needs a network policy engine in the cluster.
 networkPolicy:
   enabled: false
   gatewayNamespaceLabels:

@@ -39,7 +39,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         method: request.method ?? "GET",
         headers,
         ...(hasBody ? { body: JSON.stringify(request.body) } : {}),
-        // The token is the credential: no cookie on an API call, and no answer kept in a cache (INF-02).
+        // The token is the credential: no cookie on an API call, and no answer kept in a cache.
         credentials: "omit",
         cache: "no-store",
         ...(request.signal ? { signal: request.signal } : {}),

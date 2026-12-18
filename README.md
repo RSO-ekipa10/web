@@ -298,7 +298,7 @@ over the image's file, and a change restarts the Pods; `networkPolicy.enabled` (
 the chart's test hook runs the smoke test after a deploy (health endpoint, `config.json` names an issuer, `index.html` is
 `no-cache`). The pipeline passes `image.repository`, `image.tag` and `image.digest`. `config.issuer` is empty in
 `values-prod.yaml` on purpose, and the schema lets an empty issuer render: the deploy fills in
-`https://<public host>/realms/chance` from the organization variable `PUBLIC_HOST` (plan INF-01). A deploy without it
+`https://<public host>/realms/chance` from the organization variable `PUBLIC_HOST`. A deploy without it
 stops the container at start, so the Pod restarts and the release rolls back instead of serving a sign-in that goes to
 localhost. The deposit return paths are paths on the same host, so they do not depend on the public host.
 `config.auditExportUrl` is left out by default; where an export function runs, set its `https` address, and the schema

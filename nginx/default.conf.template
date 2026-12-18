@@ -3,7 +3,7 @@
 # when config.json names no export function) from 18-chance-csp.envsh, and leaves nginx's own ($uri, $request_method)
 # alone.
 #
-# Caching (plan INF-02, ADR-024):
+# Caching (ADR-024):
 #   assets/                        hashed names, so a year and immutable
 #   index.html and the other files no-cache: the browser revalidates with the ETag, so a deploy shows at once
 #   paths without a file extension the app's own routes (/wallet, /auth/callback, ...): index.html

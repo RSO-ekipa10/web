@@ -23,7 +23,7 @@ export function noStartingPrice(price: number): number {
   return (100 - Math.round(price * 100)) / 100;
 }
 
-/** How far above the quoted average price a buy may still fill (DM-18). */
+/** How far above the quoted average price a buy may still fill, when the offers moved after the quote. */
 export const PRICE_TOLERANCE_PERCENT = 1;
 // The highest limit trading takes: a share never costs a whole credit.
 const HIGHEST_PRICE_MICRO = 999_999;

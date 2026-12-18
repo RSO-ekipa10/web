@@ -74,7 +74,7 @@ export interface OrderRequest {
   side: Side;
   /** Whole credits to spend. */
   amount: number;
-  /** The order fills only if its average price is at most this (DM-18). */
+  /** The order fills only if its average price is at most this: trading refuses rather than charge more than quoted. */
   maxAveragePriceMicro?: number;
 }
 
