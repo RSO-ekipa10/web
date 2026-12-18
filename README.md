@@ -117,9 +117,11 @@ is secret. When one is missing or wrong, the app stops and names it.
   tab that asked, the link comes back like any login, to the page asked for.
 - **Return addresses.** `<origin>/auth/callback` after the login, `<origin>/` after the logout; the realm allows
   `${CHANCE_WEB_URL}/*`. The page to return to travels in the login state, so only a path of this app is accepted.
-  Back from the app can return to the identity provider, which then sends its spent callback again; a callback that
-  fails while the stored session is still valid is therefore no error: the app goes on with that session, to the page
-  the tab's latest sign-in was headed for.
+  Back from the app can return to the identity provider, which then sends its old callback again with a state the tab
+  has spent; a step sent again after its sign-in finished (the organization picker clicked twice, for example) is
+  answered `temporarily_unavailable` with `authentication_expired`. Neither is an error while the stored session is still valid:
+  the app goes on with that session, to the page the tab's latest sign-in was headed for. Any other failed callback
+  shows the sign-in error page, also with a valid session.
 - **Where the tokens live.** In `sessionStorage`, the library's user and its short-lived login state alike; never in
   `localStorage`. A lint rule forbids the name and a test checks where the library writes. The access token lives five
   minutes, and `AuthProvider` renews it with the refresh token when the library says it is about to run out. The realm
@@ -136,7 +138,8 @@ is secret. When one is missing or wrong, the app stops and names it.
   for the password before the organization, so the first token of a member of several organizations names none; the app
   then signs in once more in the same session, and Keycloak shows its picker without asking for the password again. It
   asks once per user and tab (`auth/organization-picker.ts`), so coming back without a choice does not loop: the
-  header's select then says "Choose an organization". Signing out forgets that it asked.
+  header's select then says "Choose an organization". Signing out forgets that it asked. It does not ask on the profile
+  that a join or a new organization opened: that page moves the session itself, and only one sign-in may start.
 - **After joining.** The database knows the new membership at once, the identity provider a moment later (tenants
   writes it there in the background), and the token only after a renewal. The profile page therefore waits while
   `GET /v1/me` says `identityPending`, then renews the session once if `tokenNeedsRefresh`; it never renews in a loop.
@@ -153,7 +156,13 @@ is secret. When one is missing or wrong, the app stops and names it.
   `chance-organization:<alias>`, so the token names that one; Keycloak's session answers without a form and the browser
   comes back to the same page, or to its list from the page of one market or the return page of a deposit, which the
   other organization does not have. The refresh token keeps the scope it was granted, so the choice survives the
-  renewals. While the identity provider lacks a membership, signing in to it would fail, so every switch waits. A
+  renewals. Keycloak refuses a switch in one of two ways: an alias it has no organization for is the error answer
+  `invalid_scope`; for an organization the user is not a member of (any more) it asks for the password again and then
+  leaves the scope out, so the token names no organization. Either way the session stays where it was (the stored one
+  is put back: its refresh token still names that organization, and one that ran out meanwhile is renewed), and the
+  page it comes back to says so: "Could not switch to <name>: you are not a member of it any more." The name comes
+  from the login state, which carries the organization's alias and name. While the identity provider lacks a
+  membership, it would refuse a switch to it, so every switch waits. A
   suspended organization is offered too, marked as suspended: its members still read and withdraw there (ADR-066), and
   the session never moves into one by itself after a join.
 

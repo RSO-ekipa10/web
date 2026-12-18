@@ -52,8 +52,8 @@ export function OrganizationSwitcher() {
         disabled={identityPending}
         title={identityPending ? "Your newest organization is still being set up" : undefined}
         onChange={(event) => {
-          const alias = event.target.value;
-          if (alias !== "" && alias !== current?.alias) void login(pathAfterSwitch(pathname, search, config), { organization: alias });
+          const chosen = organizations.find((organization) => organization.alias === event.target.value);
+          if (chosen && chosen.alias !== current?.alias) void login(pathAfterSwitch(pathname, search, config), { organization: chosen });
         }}
       >
         {current ? null : (

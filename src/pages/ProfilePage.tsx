@@ -1,11 +1,13 @@
 import { Link, useLocation } from "react-router";
 import { MEMBER_ROLE_LABELS } from "../api/tenants";
-import type { MemberRole, MyOrganization } from "../api/tenants";
+import type { MyOrganization } from "../api/tenants";
 import { useAuth } from "../auth/AuthContext";
 import { ROLE_LABELS } from "../auth/roles";
 import { ProblemDisplay } from "../components/ProblemDisplay";
 import { StatusMessage } from "../components/StatusMessage";
 import { initialsOf } from "../lib/format";
+import { joinedOf } from "../organizations/joined";
+import type { JoinedState } from "../organizations/joined";
 import { currentOrganization, useOrganizations } from "../organizations/OrganizationsContext";
 import { MembershipList, SwitchToNew } from "./MembershipList";
 import { useMe } from "./use-me";
@@ -47,18 +49,6 @@ function SyncNotice({ phase, onRecheck, onRefresh }: { phase: SyncPhase; onReche
   }
 }
 
-/** What the join or the new organization page hands over in the location's state. */
-export interface JoinedState {
-  role?: MemberRole;
-  tenantId?: string;
-  /** The name of an organization just created. */
-  created?: string;
-  /** Whether the user was a member already, so the invite changed nothing; missing when the list could not tell. */
-  already?: boolean;
-  /** This history entry moved the session once; coming back to it must not undo a switch made since. */
-  moved?: boolean;
-}
-
 /** The line over the profile after a join; the list may not have the new organization yet, so the name can be missing. */
 function joinedMessage(joined: JoinedState, organizations: readonly MyOrganization[]): string {
   if (joined.created) return `You created ${joined.created} and are its tenant admin.`;
@@ -76,7 +66,7 @@ export function ProfilePage() {
   const { me, error, loading, phase, recheck, refreshNow } = useMe();
   const { organizations } = useOrganizations();
   const current = currentOrganization(organizations, user?.tenantId);
-  const joined = (location.state as { joined?: JoinedState } | null)?.joined;
+  const joined = joinedOf(location.state as unknown);
   // A token without an organization still has one in the database (GET /v1/me), named from the list when it is there.
   const shown = current ?? currentOrganization(organizations, me?.tenantId);
 

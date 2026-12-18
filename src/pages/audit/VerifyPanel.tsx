@@ -65,7 +65,7 @@ export function VerifyPanel() {
       {check.kind === "done" ? <Outcome result={check.result} /> : null}
       {check.kind === "failed" ? <ProblemDisplay error={check.error} heading="The log could not be checked" /> : null}
       {check.kind === "failed" && check.error instanceof ApiError && check.error.code === "verify_busy" ? (
-        <p className="hint">Audit runs only a few checks at a time, and yours did not start.</p>
+        <p className="hint">Audit runs one check of an organization at a time and only a few in all, and yours did not start.</p>
       ) : null}
       <p className="hint">Entries cut off at the end leave no trace in this check. To notice that, keep the newest entry&apos;s hash from its details and look for it later.</p>
     </section>

@@ -6,6 +6,7 @@ import { listMyOrganizations } from "../api/tenants";
 import type { MyOrganization } from "../api/tenants";
 import { useAuth } from "../auth/AuthContext";
 import { forgetPickerAsked, pickerAskedFor, rememberPickerAsked } from "../auth/organization-picker";
+import { joinedOf } from "./joined";
 
 export interface OrganizationsValue {
   /** Every membership of the user, oldest first (GET /v1/me/organizations, all pages). */
@@ -108,17 +109,21 @@ export function OrganizationsProvider({ children }: { children: ReactNode }) {
   // A member of several organizations comes back from the password with a token that names none: ask once more, and the
   // identity provider's session answers with its picker (see organization-picker.ts).
   const { user, login } = useAuth();
-  const { pathname, search } = useLocation();
+  const location = useLocation();
+  const { pathname, search } = location;
+  // A page that a join or a new organization handed over moves the session into it by itself; a picker started in the
+  // same render would race that sign-in, and the browser follows only the last one.
+  const handingOver = joinedOf(location.state as unknown)?.tenantId !== undefined;
   useEffect(() => {
     if (!user || snapshot.loading || snapshot.error) return;
     if (user.tenantId) {
       forgetPickerAsked();
       return;
     }
-    if (snapshot.identityPending || snapshot.organizations.length < 2 || pickerAskedFor(user.id)) return;
+    if (handingOver || snapshot.identityPending || snapshot.organizations.length < 2 || pickerAskedFor(user.id)) return;
     rememberPickerAsked(user.id);
     void login(`${pathname}${search}`);
-  }, [user, snapshot, login, pathname, search]);
+  }, [user, snapshot, login, pathname, search, handingOver]);
 
   const reload = useCallback(() => setRound(({ count }) => ({ count: count + 1, waits: 0, waited: 0, reloaded: true })), []);
   const value = useMemo<OrganizationsValue>(() => ({ ...snapshot, reload }), [snapshot, reload]);

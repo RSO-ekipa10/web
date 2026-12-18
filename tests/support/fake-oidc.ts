@@ -70,9 +70,13 @@ export function createFakeOidc(initial: User | null = null) {
   const expiring = new FakeEvent();
 
   const fake = {
-    /** What getUser answers; removeUser clears it, a test may set it. */
+    /** What getUser answers; storeUser and removeUser change it, a test may set it. */
     user: initial,
     getUser: vi.fn((): Promise<User | null> => Promise.resolve(fake.user)),
+    storeUser: vi.fn((user: User | null): Promise<void> => {
+      fake.user = user;
+      return Promise.resolve();
+    }),
     signinRedirect: vi.fn((_args?: unknown): Promise<void> => Promise.resolve()),
     signinCallback: vi.fn((_url?: string): Promise<User | undefined> => Promise.resolve(fake.user ?? undefined)),
     signinSilent: vi.fn((): Promise<User | null> => Promise.resolve(fake.user)),

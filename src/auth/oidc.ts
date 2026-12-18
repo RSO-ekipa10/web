@@ -1,4 +1,4 @@
-import { UserManager, WebStorageStateStore } from "oidc-client-ts";
+import { ErrorResponse, UserManager, WebStorageStateStore } from "oidc-client-ts";
 import type { AppConfig } from "../config/types";
 
 /** The return address of the login; the realm allows "<web url>/*". */
@@ -9,7 +9,8 @@ export const BASE_SCOPE = "openid profile email";
 /**
  * The realm's client scope that adds the organization and its groups to the token. Plain, the first sign-in of a member
  * of several organizations names none (the realm asks for the password first) and a second one in the same session
- * shows Keycloak's picker; "chance-organization:<alias>" asks for that one and fails for a non-member.
+ * shows Keycloak's picker; "chance-organization:<alias>" asks for that one, and a non-member's token names none
+ * (organization-switch.ts).
  */
 export const ORGANIZATION_SCOPE = "chance-organization";
 
@@ -37,10 +38,19 @@ export function isMissingSigninState(error: unknown): boolean {
   return error instanceof Error && error.message === MISSING_STATE;
 }
 
+/**
+ * Keycloak's answer to a step of a sign-in that is over already: the organization picker sent a second time (a double
+ * click, whose first answer the browser drops), or a login page reloaded after another tab finished the sign-in.
+ * Nothing was refused.
+ */
+export function isEndedSigninStep(error: unknown): boolean {
+  return error instanceof ErrorResponse && error.error === "temporarily_unavailable" && error.error_description === "authentication_expired";
+}
+
 type Watched = "UserLoaded" | "UserUnloaded" | "AccessTokenExpired" | "AccessTokenExpiring";
 
 /** The part of UserManager the app calls, so the tests can hand in a fake. Each add... returns its own unsubscribe. */
-export type OidcClient = Pick<UserManager, "getUser" | "signinRedirect" | "signinCallback" | "signinSilent" | "signoutRedirect" | "removeUser"> & {
+export type OidcClient = Pick<UserManager, "getUser" | "storeUser" | "signinRedirect" | "signinCallback" | "signinSilent" | "signoutRedirect" | "removeUser"> & {
   events: Pick<UserManager["events"], `add${Watched}`>;
 };
 

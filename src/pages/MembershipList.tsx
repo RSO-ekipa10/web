@@ -6,8 +6,8 @@ import { useAuth } from "../auth/AuthContext";
 import { ProblemDisplay } from "../components/ProblemDisplay";
 import { StatusMessage } from "../components/StatusMessage";
 import { Time } from "../components/Time";
+import type { JoinedState } from "../organizations/joined";
 import { useOrganizations } from "../organizations/OrganizationsContext";
-import type { JoinedState } from "./ProfilePage";
 
 const PENDING_NOTE = "Your newest organization is still being set up at the identity provider. Switching works again in a moment; the list checks by itself.";
 
@@ -69,7 +69,7 @@ export function MembershipList({ current }: { current: MyOrganization | null }) 
                       className="button button-quiet"
                       aria-label={`Switch to ${organization.name}`}
                       disabled={identityPending}
-                      onClick={() => void login("/profile", { organization: organization.alias })}
+                      onClick={() => void login("/profile", { organization })}
                     >
                       Switch
                     </button>
@@ -102,7 +102,7 @@ export function SwitchToNew({ joined, current }: { joined: JoinedState; current:
   const target = organizations.find((organization) => organization.tenantId === joined.tenantId);
   const elsewhere = target !== undefined && target.alias !== current?.alias;
   // Into a suspended organization only on request: the session would land where nothing can be changed.
-  const moveTo = elsewhere && target.status !== "suspended" && fresh && joined.already === false && !identityPending ? target.alias : null;
+  const moveTo = elsewhere && target.status !== "suspended" && fresh && joined.already === false && !identityPending ? target : null;
 
   useEffect(() => {
     if (moveTo === null || asked.current) return;
@@ -126,7 +126,7 @@ export function SwitchToNew({ joined, current }: { joined: JoinedState; current:
   if (moveTo !== null && !stalled) return <StatusMessage>{`Moving you into ${target.name}...`}</StatusMessage>;
   return (
     <div className="actions">
-      <button type="button" className="button" onClick={() => void login("/profile", { organization: target.alias })}>
+      <button type="button" className="button" onClick={() => void login("/profile", { organization: target })}>
         Switch to {target.name}
       </button>
     </div>

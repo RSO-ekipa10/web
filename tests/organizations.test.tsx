@@ -7,7 +7,7 @@ import { forgetPickerAsked, pickerAskedFor, rememberPickerAsked } from "../src/a
 import { ORGANIZATIONS_PENDING_LIMIT_MS, ORGANIZATIONS_PENDING_WAIT_MS, ORGANIZATIONS_SOON_WAIT_MS, ORGANIZATIONS_SOON_WAITS } from "../src/organizations/OrganizationsContext";
 import { useFakeClock } from "./support/clock";
 import { contractHandler, reply, unavailable } from "./support/contract";
-import { createFakeOidc } from "./support/fake-oidc";
+import { createFakeOidc, oidcUser } from "./support/fake-oidc";
 import {
   INVITE_CODE,
   market,
@@ -31,8 +31,13 @@ const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 const THIRD_TENANT_ID = "9c8b7a6d-5e4f-4a3b-9c2d-1e0f2a3b4c5d";
 
-/** The sign-in for Globex that comes back to the profile. */
-const intoGlobex = { state: { returnTo: "/profile" }, scope: `openid profile email chance-organization:${OTHER_TENANT_ID}` };
+/** The sign-in for Globex that comes back to returnTo; the name goes along for the case the switch is refused. */
+const switchToGlobex = (returnTo: string) => ({
+  state: { returnTo, switchTo: { alias: OTHER_TENANT_ID, name: "Globex" } },
+  scope: `openid profile email chance-organization:${OTHER_TENANT_ID}`,
+});
+
+const intoGlobex = switchToGlobex("/profile");
 
 beforeEach(() => server.use(...quietHandlers()));
 
@@ -82,7 +87,7 @@ describe("the organization in the header", () => {
     const select = await switcher();
     expect(within(select).getByRole("option", { name: "Globex · Tenant admin (suspended)" })).toBeEnabled();
     await typing().selectOptions(select, "Globex · Tenant admin (suspended)");
-    expect(oidc.signinRedirect).toHaveBeenLastCalledWith({ state: { returnTo: "/wallet" }, scope: `openid profile email chance-organization:${OTHER_TENANT_ID}` });
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith(switchToGlobex("/wallet"));
   });
 
   it.each([
@@ -96,7 +101,7 @@ describe("the organization in the header", () => {
     const oidc = renderApp({ user: traderOidc(), path });
 
     await typing().selectOptions(await switcher(), "Globex · Tenant admin");
-    expect(oidc.signinRedirect).toHaveBeenLastCalledWith({ state: { returnTo }, scope: `openid profile email chance-organization:${OTHER_TENANT_ID}` });
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith(switchToGlobex(returnTo));
   });
 
   it("switches by signing in for the chosen organization and coming back to the same page", async () => {
@@ -105,10 +110,7 @@ describe("the organization in the header", () => {
 
     await typing().selectOptions(await switcher(), "Globex · Tenant admin");
 
-    expect(oidc.signinRedirect).toHaveBeenLastCalledWith({
-      state: { returnTo: "/wallet?tab=withdraw" },
-      scope: `openid profile email chance-organization:${OTHER_TENANT_ID}`,
-    });
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith(switchToGlobex("/wallet?tab=withdraw"));
   });
 
   it("asks the identity provider once more when the token names none of several memberships", async () => {
@@ -185,6 +187,29 @@ describe("the organization in the header", () => {
     await advance(ORGANIZATIONS_PENDING_WAIT_MS - ORGANIZATIONS_SOON_WAIT_MS);
     await waitFor(() => expect(select).toBeEnabled());
     expect(reads).toBe(2);
+  });
+});
+
+describe("a switch the identity provider refuses", () => {
+  it("says so over the page it comes back to, in the old organization, and not on the next page", async () => {
+    // Globex removed the user meanwhile: the list no longer has it, and the token of the switch names no organization.
+    memberships([organization()]);
+    const oidc = createFakeOidc(traderOidc());
+    const answer = oidcUser({ sub: USER_ID, state: switchToGlobex("/wallet").state });
+    oidc.signinCallback.mockImplementation(() => {
+      oidc.user = answer;
+      return Promise.resolve(answer);
+    });
+    let navigate!: NavigateFunction;
+    renderApp({ oidc, path: "/auth/callback?code=abc&state=switch", onNavigate: (to) => (navigate = to) });
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Wallet" })).toBeInTheDocument();
+    expect(screen.getByText("Could not switch to Globex: you are not a member of it any more.")).toHaveAttribute("role", "status");
+    expect(await inHeader((h) => h.getByText("Acme Traders"))).toBeInTheDocument();
+
+    await act(() => navigate("/profile"));
+    await screen.findByRole("heading", { level: 1, name: "Profile" });
+    expect(screen.queryByText(/Could not switch/)).not.toBeInTheDocument();
   });
 });
 
@@ -308,10 +333,7 @@ describe("the memberships on the profile", () => {
 
     await typing().click(await screen.findByRole("button", { name: "Switch to Globex" }));
 
-    expect(oidc.signinRedirect).toHaveBeenLastCalledWith({
-      state: { returnTo: "/profile" },
-      scope: `openid profile email chance-organization:${OTHER_TENANT_ID}`,
-    });
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith(intoGlobex);
   });
 
   it("names the organization from the list when the token has none but the database has one", async () => {
@@ -504,6 +526,47 @@ describe("moving the session into the organization just joined or created", () =
     expect(await screen.findByText("Moving you into Globex...")).toBeInTheDocument();
     await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledOnce());
     expect(oidc.signinRedirect).toHaveBeenLastCalledWith(intoGlobex);
+  });
+
+  it("starts only the move, not the organization picker, when the join makes a second membership", async () => {
+    // The token names neither organization and the user now has two: the picker would ask in the render the move starts in.
+    joining({ before: [organization()] });
+    server.use(contractHandler("getMe", () => reply(200, me({ tokenTenantId: null }))));
+    const oidc = renderApp({ user: newcomerOidc(), path: "/join" });
+
+    await join();
+
+    expect(await screen.findByText("Moving you into Globex...")).toBeInTheDocument();
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledOnce());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(oidc.signinRedirect).toHaveBeenCalledOnce();
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith(intoGlobex);
+    // Asked for nothing, so a later page with the two memberships still may.
+    expect(pickerAskedFor(USER_ID)).toBe(false);
+  });
+
+  it("leaves the picker to the next page while the profile only offers the switch", async () => {
+    let joined = false;
+    server.use(
+      contractHandler("listMyOrganizations", () =>
+        reply(200, { items: joined ? [organization(), otherOrganization({ role: "trader", status: "suspended" })] : [organization()], nextCursor: null, identityPending: false }),
+      ),
+      contractHandler("acceptInvite", () => {
+        joined = true;
+        return reply(200, { tenantId: OTHER_TENANT_ID, role: "trader" });
+      }),
+      contractHandler("getMe", () => reply(200, me({ tokenTenantId: null }))),
+    );
+    let navigate!: NavigateFunction;
+    const oidc = renderApp({ user: newcomerOidc(), path: "/join", onNavigate: (to) => (navigate = to) });
+
+    await join();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Switch to Globex" })).toHaveLength(2));
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+
+    await act(() => navigate("/wallet"));
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledOnce());
+    expect(oidc.signinRedirect).toHaveBeenCalledWith({ state: { returnTo: "/wallet" } });
   });
 
   it("waits while the identity provider lacks the membership, then moves within about a second", async () => {

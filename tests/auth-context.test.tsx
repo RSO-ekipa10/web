@@ -1,24 +1,31 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ErrorResponse } from "oidc-client-ts";
 import type { User } from "oidc-client-ts";
 import { StrictMode, useState } from "react";
 import { MemoryRouter, useLocation } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { AuthProvider, useAuth } from "../src/auth/AuthContext";
 import { pickerAskedFor, rememberPickerAsked } from "../src/auth/organization-picker";
+import { refusedSwitchOf } from "../src/auth/organization-switch";
 import { createFakeOidc, oidcUser } from "./support/fake-oidc";
 import type { FakeOidc } from "./support/fake-oidc";
+
+const GLOBEX = { alias: "globex-id", name: "Globex" };
+/** A membership as the list has it, with more than the switch needs. */
+const GLOBEX_MEMBERSHIP = { ...GLOBEX, slug: "globex", role: "trader" };
 
 /** Shows the auth state as text and offers every action as a button. */
 function Panel() {
   const auth = useAuth();
-  const { pathname } = useLocation();
+  const { pathname, state } = useLocation();
   const [answer, setAnswer] = useState("");
   const show = (value: unknown) => setAnswer(String(value));
   return (
     <>
       <output aria-label="status">{auth.status}</output>
       <output aria-label="path">{pathname}</output>
+      <output aria-label="refused switch">{refusedSwitchOf(state)?.name}</output>
       <output aria-label="user">{auth.user ? [auth.user.name, auth.user.roles.join("+"), auth.user.tenantId ?? "-"].join(" / ") : "-"}</output>
       <output aria-label="error">{auth.error?.message}</output>
       <output aria-label="notice">{auth.notice}</output>
@@ -26,7 +33,7 @@ function Panel() {
       <button onClick={() => void auth.login("/wallet")}>log in to the wallet</button>
       <button onClick={() => void auth.login("https://elsewhere.test")}>log in elsewhere</button>
       <button onClick={() => void auth.login()}>log in</button>
-      <button onClick={() => void auth.login("/portfolio", { organization: "globex-id" })}>log in to Globex</button>
+      <button onClick={() => void auth.login("/portfolio", { organization: GLOBEX_MEMBERSHIP })}>log in to Globex</button>
       <button onClick={() => void auth.login("/join", { create: true })}>create an account</button>
       <button onClick={() => void auth.logout()}>log out</button>
       <button onClick={() => void auth.getAccessToken().then(show)}>token</button>
@@ -198,6 +205,34 @@ describe("back from the identity provider", () => {
     await waitFor(() => expect(read("path")).toBe("/"));
   });
 
+  it("goes on silently after a step of a sign-in that was over already", async () => {
+    const oidc = createFakeOidc(oidcUser({ roles: ["trader"], organization: ["acme"] }));
+    const first = mount(oidc);
+    await settled("authenticated");
+    await press("log in to the wallet");
+    first.unmount();
+
+    // The organization picker clicked twice: only the answer to the second click reaches the tab.
+    oidc.signinCallback.mockRejectedValue(new ErrorResponse({ error: "temporarily_unavailable", error_description: "authentication_expired", userState: { returnTo: "/wallet" } }));
+    mount(oidc, { path: "/auth/callback?error=temporarily_unavailable&error_description=authentication_expired&state=picker" });
+
+    await settled("authenticated");
+    await waitFor(() => expect(read("path")).toBe("/wallet"));
+    expect(read("user")).toBe("Ana Novak / trader / acme");
+  });
+
+  it.each([
+    ["an error answer of the identity provider", new ErrorResponse({ error: "access_denied", userState: { returnTo: "/" } })],
+    ["another answer about the sign-in's time", new ErrorResponse({ error: "temporarily_unavailable", error_description: "The server is busy" })],
+    ["a token request that fails", new Error("Failed to fetch")],
+  ])("shows the error page for %s, also while the stored session is valid", async (_, failure) => {
+    const oidc = createFakeOidc(oidcUser({ roles: ["trader"], organization: ["acme"] }));
+    oidc.signinCallback.mockRejectedValue(failure);
+    mount(oidc, { path: CALLBACK });
+    await settled("error");
+    expect(read("error")).toBe(failure.message);
+  });
+
   it("reports a failed callback when the stored session has run out", async () => {
     const oidc = createFakeOidc(oidcUser({ expired: true }));
     oidc.signinCallback.mockRejectedValue(new Error("No matching state found in storage"));
@@ -296,6 +331,129 @@ describe("a callback in a tab that did not ask for it", () => {
   });
 });
 
+describe("a switch the identity provider refuses", () => {
+  const SWITCH_CALLBACK = "/auth/callback?code=abc&state=switch";
+  const intoGlobex = { returnTo: "/portfolio", switchTo: GLOBEX };
+  const inAcme = (options: Parameters<typeof oidcUser>[0] = {}) => oidcUser({ roles: ["trader"], organization: ["acme"], ...options });
+
+  /** The session in Acme and the callback of the switch to Globex, which stores and brings the given user, as the library does. */
+  function switching(answer: User, before: User | null = inAcme()) {
+    const oidc = createFakeOidc(before);
+    oidc.signinCallback.mockImplementation(() => {
+      oidc.user = answer;
+      return Promise.resolve(answer);
+    });
+    return oidc;
+  }
+
+  it("keeps the old organization and names the one asked for when the token names none", async () => {
+    // Keycloak asks a non-member for the password again and then leaves the organization's scope out.
+    const before = inAcme();
+    const oidc = switching(oidcUser({ state: intoGlobex }), before);
+    mount(oidc, { path: SWITCH_CALLBACK });
+
+    await waitFor(() => expect(read("path")).toBe("/portfolio"));
+    expect(read("user")).toBe("Ana Novak / trader / acme");
+    expect(read("refused switch")).toBe("Globex");
+    expect(oidc.user).toBe(before);
+    expect(oidc.signinSilent).not.toHaveBeenCalled();
+  });
+
+  it("renews the old session when it ran out while the password was asked for", async () => {
+    const oidc = switching(oidcUser({ state: intoGlobex }), inAcme({ expired: true }));
+    const renewed = inAcme({ name: "Renewed" });
+    oidc.signinSilent.mockImplementation(() => {
+      oidc.user = renewed;
+      return Promise.resolve(renewed);
+    });
+    mount(oidc, { path: SWITCH_CALLBACK });
+
+    await waitFor(() => expect(read("refused switch")).toBe("Globex"));
+    expect(read("user")).toBe("Renewed / trader / acme");
+    expect(oidc.signinSilent).toHaveBeenCalledOnce();
+    expect(oidc.user).toBe(renewed);
+  });
+
+  it("stays in the new session, and still says so, when the old one cannot be renewed", async () => {
+    const answer = oidcUser({ state: intoGlobex });
+    const oidc = switching(answer, inAcme({ expired: true }));
+    oidc.signinSilent.mockRejectedValue(new Error("Session not active"));
+    mount(oidc, { path: SWITCH_CALLBACK });
+
+    await waitFor(() => expect(read("refused switch")).toBe("Globex"));
+    expect(read("user")).toBe("Ana Novak /  / -");
+    expect(oidc.user).toBe(answer);
+  });
+
+  it("says so also when no session was stored to go back to", async () => {
+    const answer = oidcUser({ state: intoGlobex });
+    const oidc = switching(answer, null);
+    mount(oidc, { path: SWITCH_CALLBACK });
+
+    await waitFor(() => expect(read("refused switch")).toBe("Globex"));
+    expect(read("user")).toBe("Ana Novak /  / -");
+    expect(oidc.storeUser).not.toHaveBeenCalled();
+  });
+
+  it("moves into the organization asked for without a word when the token names it", async () => {
+    const oidc = switching(oidcUser({ roles: ["trader"], organization: ["globex-id"], state: intoGlobex }));
+    mount(oidc, { path: SWITCH_CALLBACK });
+
+    await waitFor(() => expect(read("path")).toBe("/portfolio"));
+    expect(read("user")).toBe("Ana Novak / trader / globex-id");
+    expect(read("refused switch")).toBe("");
+    expect(oidc.storeUser).not.toHaveBeenCalled();
+  });
+
+  it("takes someone else who signed in instead as a new session, not as a refused switch", async () => {
+    const oidc = switching(oidcUser({ sub: "someone-else", name: "Bo Kranjc", state: intoGlobex }));
+    mount(oidc, { path: SWITCH_CALLBACK });
+
+    await waitFor(() => expect(read("path")).toBe("/portfolio"));
+    expect(read("user")).toBe("Bo Kranjc /  / -");
+    expect(read("refused switch")).toBe("");
+    expect(oidc.storeUser).not.toHaveBeenCalled();
+  });
+
+  describe("to an organization the identity provider does not know", () => {
+    // What Keycloak sends for an alias it has no organization for.
+    const unknown = (userState: unknown) =>
+      new ErrorResponse({ error: "invalid_scope", error_description: "Invalid scopes: openid profile email chance-organization:globex-id", userState });
+    const CALLBACK = "/auth/callback?error=invalid_scope&state=switch";
+
+    it("keeps the session and names the organization asked for", async () => {
+      const oidc = createFakeOidc(inAcme());
+      const first = mount(oidc);
+      await settled("authenticated");
+      await press("log in to Globex");
+      first.unmount();
+
+      oidc.signinCallback.mockRejectedValue(unknown(intoGlobex));
+      mount(oidc, { path: CALLBACK });
+
+      await waitFor(() => expect(read("path")).toBe("/portfolio"));
+      expect(read("user")).toBe("Ana Novak / trader / acme");
+      expect(read("refused switch")).toBe("Globex");
+    });
+
+    it("shows the error page when no valid session is stored", async () => {
+      const oidc = createFakeOidc(inAcme({ expired: true }));
+      oidc.signinCallback.mockRejectedValue(unknown(intoGlobex));
+      mount(oidc, { path: CALLBACK });
+      await settled("error");
+      expect(read("error")).toBe("Invalid scopes: openid profile email chance-organization:globex-id");
+    });
+
+    it("shows the error page for a sign-in that was no switch", async () => {
+      const oidc = createFakeOidc(inAcme());
+      oidc.signinCallback.mockRejectedValue(unknown({ returnTo: "/" }));
+      mount(oidc, { path: CALLBACK });
+      await settled("error");
+      expect(read("refused switch")).toBe("");
+    });
+  });
+});
+
 describe("login and logout", () => {
   it("remembers the page to come back to, and only a page of the app", async () => {
     const oidc = createFakeOidc();
@@ -311,13 +469,14 @@ describe("login and logout", () => {
     expect(oidc.signinRedirect.mock.calls.map(([args]) => Object.keys(args as object))).toEqual([["state"], ["state"], ["state"]]);
   });
 
-  it("asks for one organization's scope when the login is for that organization", async () => {
+  it("asks for one organization's scope when the login is for that organization, and keeps its name for the answer", async () => {
     const oidc = createFakeOidc(oidcUser());
     mount(oidc);
     await settled("authenticated");
     await press("log in to Globex");
+    // Only the alias and the name go into the login state, whatever else the organization brings.
     expect(oidc.signinRedirect).toHaveBeenLastCalledWith({
-      state: { returnTo: "/portfolio" },
+      state: { returnTo: "/portfolio", switchTo: GLOBEX },
       scope: "openid profile email chance-organization:globex-id",
     });
     expect(Object.keys(oidc.signinRedirect.mock.lastCall?.[0] as object)).toEqual(["state", "scope"]);
