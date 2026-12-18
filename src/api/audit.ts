@@ -81,6 +81,7 @@ export interface VerifyResult {
 
 /**
  * Audit reads every entry of the tenant again: the numbers without a gap, each entry naming the hash of the one before,
- * each hash that of its entry. It runs only a few checks at once; one too many gets 503 verify_busy with the wait.
+ * each hash that of its entry. It runs one check of a tenant at a time and only a few in all; one more gets 503
+ * verify_busy with the wait.
  */
 export const verifyAuditChain = (api: ApiClient): Promise<VerifyResult> => api.get<VerifyResult>("/v1/audit/verify");

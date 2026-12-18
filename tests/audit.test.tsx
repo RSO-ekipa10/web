@@ -418,7 +418,7 @@ describe("the check of the audit log's chain", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("The log could not be checked");
     expect(alert).toHaveTextContent("Try again in about 20 seconds.");
-    expect(screen.getByText("Audit runs only a few checks at a time, and yours did not start.")).toBeInTheDocument();
+    expect(screen.getByText("Audit runs one check of an organization at a time and only a few in all, and yours did not start.")).toBeInTheDocument();
 
     busy = false;
     await user.click(await check());
