@@ -52,7 +52,12 @@
         "clientId": { "type": "string", "minLength": 1 },
         "apiBase": { "type": "string", "pattern": "^(https?://[^\\s]+)?$" },
         "depositSuccessPath": { "$ref": "#/definitions/sitePath" },
-        "depositCancelPath": { "$ref": "#/definitions/sitePath" }
+        "depositCancelPath": { "$ref": "#/definitions/sitePath" },
+        "auditExportUrl": {
+          "type": "string",
+          "description": "The audit-export function: an https address (host name or IPv4 address, optional port) without a query, a fragment or a user; its origin goes into the Content-Security-Policy. Empty or left out means none.",
+          "pattern": "^(https://[A-Za-z0-9._-]{1,253}(:[0-9]{1,5})?(/[^\\s?#]*)?)?$"
+        }
       }
     },
     "resources": { "type": "object" },

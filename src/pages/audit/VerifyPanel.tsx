@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useApi } from "../../api/ApiContext";
 import { verifyAuditChain } from "../../api/audit";
 import type { VerifyResult } from "../../api/audit";
 import { ApiError } from "../../api/errors";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
-import { focusLost } from "../../lib/focus";
+import { useFocusBack } from "../../lib/focus";
 import { countEntries } from "./wording";
 
 type Check = { kind: "idle" } | { kind: "running" } | { kind: "done"; result: VerifyResult } | { kind: "failed"; error: unknown };
@@ -41,14 +41,7 @@ export function VerifyPanel() {
   const [check, setCheck] = useState<Check>({ kind: "idle" });
   const running = check.kind === "running";
   const button = useRef<HTMLButtonElement>(null);
-  const before = useRef(check.kind);
-
-  // The check disables the button, which loses the focus to the page; the answer gives it back.
-  useEffect(() => {
-    const was = before.current;
-    before.current = check.kind;
-    if (was === "running" && check.kind !== "running" && focusLost()) button.current?.focus();
-  }, [check.kind]);
+  useFocusBack(running, button);
 
   async function run() {
     setCheck({ kind: "running" });

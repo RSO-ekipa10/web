@@ -10,4 +10,9 @@ export interface AppConfig {
   readonly depositSuccessPath: string;
   /** Return page after a declined deposit: the path of payments' DEPOSIT_CANCEL_URL. */
   readonly depositCancelPath: string;
+  /**
+   * The audit-export function, e.g. https://chance-audit-export.example/api/audit-export, without a query. Optional;
+   * the container adds its origin to connect-src when it starts.
+   */
+  readonly auditExportUrl?: string;
 }

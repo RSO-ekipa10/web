@@ -2,17 +2,21 @@ import { useState } from "react";
 import { NO_FILTERS } from "../../api/audit";
 import type { AuditFilters } from "../../api/audit";
 import { useAuth } from "../../auth/AuthContext";
+import { useConfig } from "../../config/ConfigContext";
 import { currentOrganization, useOrganizations } from "../../organizations/OrganizationsContext";
 import { AuditFilterForm } from "./AuditFilterForm";
 import { AuditList } from "./AuditList";
+import { ExportPanel } from "./ExportPanel";
 import { VerifyPanel } from "./VerifyPanel";
 
 /**
  * A tenant admin reads what happened in the own organization: every business event the services published, each once,
- * and has the chain of their hashes checked. Audit takes the tenant from the token, so nothing here names one.
+ * has the chain of their hashes checked and, where config.json names the export function, takes the log away as a file.
+ * Audit and the function take the tenant from the token, so nothing here names one.
  */
 export function AuditPage() {
   const { user } = useAuth();
+  const { auditExportUrl } = useConfig();
   const { organizations } = useOrganizations();
   // An admin of several organizations must see whose log this is.
   const organization = currentOrganization(organizations, user?.tenantId);
@@ -26,6 +30,7 @@ export function AuditPage() {
       </p>
       <VerifyPanel />
       <AuditFilterForm onApply={(filters) => setApplied(({ round }) => ({ filters, round: round + 1 }))} />
+      {auditExportUrl ? <ExportPanel url={auditExportUrl} filters={applied.filters} /> : null}
       <h2>Entries</h2>
       <AuditList key={applied.round} filters={applied.filters} />
     </section>

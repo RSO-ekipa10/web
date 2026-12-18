@@ -1,22 +1,45 @@
 #!/bin/sh
 # Sourced by the nginx image's entrypoint before it renders /etc/nginx/templates. connect-src of the
-# Content-Security-Policy has to name Keycloak's origin, and only config.json knows it: the cluster mounts one per
-# environment. So the image is the same everywhere; another issuer is another config.json and a restart.
+# Content-Security-Policy has to name Keycloak's origin, and the audit-export function's where there is one, and only
+# config.json knows them: the cluster mounts one per environment. So the image is the same everywhere; another address
+# is another config.json and a restart.
 #
-# The origin lands in a response header. Anything but a plain http(s) origin (host name or IPv4 address, optional
+# The origins land in a response header. Anything but a plain http(s) origin (host name or IPv4 address, optional
 # port) stops the container rather than serving a broken or wider policy.
 chance_config=/usr/share/nginx/html/config.json
 
 # No JSON tool in the image. The file may be on one line or pretty-printed (the chart's toPrettyJson), so join the lines
-# first; it has a single "issuer" key.
-chance_issuer=$(tr '\n' ' ' < "$chance_config" 2>/dev/null | sed -n -E 's/.*"issuer"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p')
-chance_origin=$(printf '%s\n' "$chance_issuer" | sed -n -E 's#^(https?://[A-Za-z0-9._-]{1,253}(:[0-9]{1,5})?)(/.*)?$#\1#p')
+# first; each key is there once. Blanks around a value go, as the app drops them.
+chance_setting() {
+    tr '\n' ' ' < "$chance_config" 2>/dev/null \
+        | sed -n -E "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"[[:space:]]*([^\"]*)\".*/\1/p" \
+        | sed -E 's/[[:space:]]+$//'
+}
 
-if [ -z "$chance_origin" ]; then
+chance_origin() {
+    printf '%s\n' "$1" | sed -n -E 's#^(https?://[A-Za-z0-9._-]{1,253}(:[0-9]{1,5})?)(/.*)?$#\1#p'
+}
+
+chance_issuer_origin=$(chance_origin "$(chance_setting issuer)")
+if [ -z "$chance_issuer_origin" ]; then
     echo "18-chance-csp.envsh: $chance_config needs an \"issuer\" that is an http or https address (host name or IPv4 address, optional port)" >&2
     exit 1
 fi
 
-export CHANCE_ISSUER_ORIGIN="$chance_origin"
-echo "18-chance-csp.envsh: connect-src is 'self' $CHANCE_ISSUER_ORIGIN"
-unset chance_config chance_issuer chance_origin
+# Optional, and exported empty without it: envsubst leaves a variable that is not set in the file as it is, and nginx
+# then takes ${CHANCE_AUDIT_EXPORT_ORIGIN} in the header for an unknown variable of its own and does not start.
+chance_export_url=$(chance_setting auditExportUrl)
+chance_export_origin=""
+if [ -n "$chance_export_url" ]; then
+    chance_export_origin=$(chance_origin "$chance_export_url")
+    if [ -z "$chance_export_origin" ]; then
+        echo "18-chance-csp.envsh: $chance_config has an \"auditExportUrl\" that is no http or https address (host name or IPv4 address, optional port)" >&2
+        exit 1
+    fi
+fi
+
+export CHANCE_ISSUER_ORIGIN="$chance_issuer_origin"
+export CHANCE_AUDIT_EXPORT_ORIGIN="$chance_export_origin"
+echo "18-chance-csp.envsh: connect-src is 'self' $CHANCE_ISSUER_ORIGIN${CHANCE_AUDIT_EXPORT_ORIGIN:+ $CHANCE_AUDIT_EXPORT_ORIGIN}"
+unset -f chance_setting chance_origin
+unset chance_config chance_issuer_origin chance_export_url chance_export_origin

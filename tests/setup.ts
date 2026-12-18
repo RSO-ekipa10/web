@@ -1,8 +1,12 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, vi } from "vitest";
 import { takeViolations } from "./support/contract";
 import { server } from "./support/server";
+
+// A whole run puts a jsdom app in every worker at once, and a first render then takes longer than the default second.
+// A wait whose condition holds ends at once, so only a failing test waits the full three.
+configure({ asyncUtilTimeout: 3000 });
 
 // A request no test described fails the test: no test reaches a real network.
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));

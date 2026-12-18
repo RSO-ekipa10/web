@@ -62,7 +62,7 @@ interface BuyFormProps {
 /**
  * A trader buys YES or NO shares for whole credits in two steps: a quote (what the cheapest offers give for that amount),
  * then the order. The order carries an Idempotency-Key, kept while the same order is sent again after a 503 or a lost
- * answer, and a price limit of the quoted average plus 1 % (DM-18): when the offers moved in between, trading refuses
+ * answer, and a price limit of the quoted average plus 1 %: when the offers moved in between, trading refuses
  * instead of charging more, and the form shows the new quote.
  */
 export function BuyForm({ marketId, onMarketChanged }: BuyFormProps) {

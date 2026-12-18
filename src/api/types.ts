@@ -37,7 +37,7 @@ export interface RequestOptions {
 
 export interface ApiResponse<T> {
   status: number;
-  /** The parsed JSON body; undefined for an answer without one (204, a 202 without a body). */
+  /** The parsed JSON body, undefined for an answer without one (204, a 202 without a body); file() gives the Blob. */
   data: T;
   headers: Headers;
   /** The request's X-Correlation-Id, as the service echoed it or as it was sent. */
@@ -47,13 +47,15 @@ export interface ApiResponse<T> {
 export interface ApiClient {
   /** The whole answer, for a caller that needs its status or headers (the Location of a 202). */
   request: <T>(path: string, options?: RequestOptions) => Promise<ApiResponse<T>>;
+  /** The same for an answer that is a file, not JSON: its body as it came. Give the Accept header in the options. */
+  file: (path: string, options?: RequestOptions) => Promise<ApiResponse<Blob>>;
   get: <T>(path: string, query?: Record<string, QueryValue>, signal?: AbortSignal) => Promise<T>;
   post: <T>(path: string, body?: unknown, options?: Omit<RequestOptions, "method" | "body">) => Promise<T>;
   put: <T>(path: string, body?: unknown, options?: Omit<RequestOptions, "method" | "body">) => Promise<T>;
 }
 
 export interface ApiClientOptions {
-  /** Put in front of every path: "" for the same origin (the gateway) or an absolute address. */
+  /** Put in front of every path but an absolute one: "" for the same origin (the gateway), or an absolute address. */
   baseUrl: string;
   /** The current access token, null without a session. */
   getAccessToken: () => Promise<string | null>;

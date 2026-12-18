@@ -11,6 +11,7 @@ describe("parseConfig", () => {
       apiBase: "https://api.chance.test",
       depositSuccessPath: "/paid",
       depositCancelPath: "/not-paid",
+      auditExportUrl: "https://export.chance.test/api/audit-export",
     };
     expect(parseConfig(file)).toEqual(file);
   });
@@ -61,6 +62,43 @@ describe("parseConfig", () => {
     ["depositCancelPath", "/\\elsewhere.test"],
   ])("refuses %s %j, which is no address of this site or of an API", (name, value) => {
     expect(() => parseConfig({ issuer: ISSUER, [name]: value })).toThrow(`config.json: "${name}"`);
+  });
+
+  describe("auditExportUrl", () => {
+    const exportUrl = (value: unknown) => parseConfig({ issuer: ISSUER, auditExportUrl: value }).auditExportUrl;
+
+    it.each([[undefined], [null], [""], ["   "]])("is left out for %j", (value) => {
+      expect("auditExportUrl" in parseConfig({ issuer: ISSUER, auditExportUrl: value })).toBe(false);
+    });
+
+    it("takes an https address and drops the slashes at its end", () => {
+      expect(exportUrl(" https://export.chance.test/api/audit-export ")).toBe("https://export.chance.test/api/audit-export");
+      expect(exportUrl("https://export.chance.test:8443/api/audit-export//")).toBe("https://export.chance.test:8443/api/audit-export");
+    });
+
+    it("takes plain http on this machine only, where a local function host runs", () => {
+      expect(exportUrl("http://localhost:7071/api/audit-export")).toBe("http://localhost:7071/api/audit-export");
+      expect(exportUrl("http://127.0.0.1:7071/api/audit-export/")).toBe("http://127.0.0.1:7071/api/audit-export");
+    });
+
+    it.each([
+      ["no address", "api/audit-export"],
+      ["another scheme", "ftp://export.chance.test/api/audit-export"],
+      ["plain http to another machine", "http://export.chance.test/api/audit-export"],
+      ["plain http to a name that only starts like localhost", "http://localhost.chance.test/api/audit-export"],
+      ["a query", "https://export.chance.test/api/audit-export?code=key"],
+      ["an empty query", "https://export.chance.test/api/audit-export?"],
+      ["a fragment", "https://export.chance.test/api/audit-export#top"],
+      ["a user", "https://admin@export.chance.test/api/audit-export"],
+      ["a user and a password", "https://admin:secret@export.chance.test/api/audit-export"],
+    ])("refuses %s", (_what, value) => {
+      expect(() => exportUrl(value)).toThrow(ConfigError);
+      expect(() => exportUrl(value)).toThrow('config.json: "auditExportUrl" must be an https address (http only on localhost) without a query, a fragment or a user');
+    });
+
+    it("refuses a value that is no text", () => {
+      expect(() => exportUrl(["https://export.chance.test/api/audit-export"])).toThrow('config.json: "auditExportUrl" must be a string');
+    });
   });
 
   it("throws ConfigError, so the start page can tell it from a crash", () => {
