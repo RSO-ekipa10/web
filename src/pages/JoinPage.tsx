@@ -23,7 +23,7 @@ function adviceFor(error: unknown): string | null {
 export function JoinPage() {
   const api = useApi();
   const navigate = useNavigate();
-  const { organizations, loading, error: listError, reload } = useOrganizations();
+  const { organizations, loading, error: listError, handOver } = useOrganizations();
   const [code, setCode] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
@@ -46,7 +46,7 @@ export function JoinPage() {
       const { role, tenantId } = await acceptInvite(api, trimmed);
       // The token carries the organization only once the identity provider has it; the profile page waits for that and
       // then moves the session, and the list of memberships learns the new one now.
-      reload();
+      handOver();
       const joined: JoinedState = { role, tenantId, already: memberOf ? memberOf.has(tenantId) : undefined };
       void navigate("/profile", { state: { joined } });
     } catch (error) {

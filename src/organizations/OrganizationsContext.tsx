@@ -1,4 +1,4 @@
-import { createContext, use, useCallback, useEffect, useMemo, useState } from "react";
+import { createContext, use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useLocation } from "react-router";
 import { useApi } from "../api/ApiContext";
@@ -16,8 +16,10 @@ export interface OrganizationsValue {
   loading: boolean;
   /** Why the list could not be read; every page works without it. */
   error: unknown;
-  /** Reads the list again, after a join, a new organization or once the identity provider has caught up. */
+  /** Reads the list again, once the identity provider has caught up or after a failure. */
   reload: () => void;
+  /** reload() for a page about to open the profile with a new membership, which signs in for it by itself. */
+  handOver: () => void;
 }
 
 interface Snapshot {
@@ -27,7 +29,7 @@ interface Snapshot {
   error: unknown;
 }
 
-const NONE: OrganizationsValue = { organizations: [], identityPending: false, loading: false, error: null, reload: () => undefined };
+const NONE: OrganizationsValue = { organizations: [], identityPending: false, loading: false, error: null, reload: () => undefined, handOver: () => undefined };
 
 const OrganizationsContext = createContext<OrganizationsValue>(NONE);
 
@@ -110,22 +112,29 @@ export function OrganizationsProvider({ children }: { children: ReactNode }) {
   // identity provider's session answers with its picker (see organization-picker.ts).
   const { user, login } = useAuth();
   const location = useLocation();
-  const { pathname, search } = location;
-  // A page that a join or a new organization handed over moves the session into it by itself; a picker started in the
-  // same render would race that sign-in, and the browser follows only the last one.
-  const handingOver = joinedOf(location.state as unknown)?.tenantId !== undefined;
+  const { pathname, search, key } = location;
+  // A page that a join or a new organization handed over moves the session into it by itself; a picker started next to
+  // it would race that sign-in, and the browser follows only the last one.
+  const handedOver = joinedOf(location.state as unknown)?.tenantId !== undefined;
+  // The router brings the profile in a transition, so the list can be here first: the page left counts from handOver() on.
+  const leaving = useRef<string | null>(null);
   useEffect(() => {
+    if (leaving.current !== key) leaving.current = null;
     if (!user || snapshot.loading || snapshot.error) return;
     if (user.tenantId) {
       forgetPickerAsked();
       return;
     }
-    if (handingOver || snapshot.identityPending || snapshot.organizations.length < 2 || pickerAskedFor(user.id)) return;
+    if (leaving.current !== null || handedOver || snapshot.identityPending || snapshot.organizations.length < 2 || pickerAskedFor(user.id)) return;
     rememberPickerAsked(user.id);
     void login(`${pathname}${search}`);
-  }, [user, snapshot, login, pathname, search, handingOver]);
+  }, [user, snapshot, login, pathname, search, key, handedOver]);
 
   const reload = useCallback(() => setRound(({ count }) => ({ count: count + 1, waits: 0, waited: 0, reloaded: true })), []);
-  const value = useMemo<OrganizationsValue>(() => ({ ...snapshot, reload }), [snapshot, reload]);
+  const handOver = useCallback(() => {
+    leaving.current = key;
+    reload();
+  }, [key, reload]);
+  const value = useMemo<OrganizationsValue>(() => ({ ...snapshot, reload, handOver }), [snapshot, reload, handOver]);
   return <OrganizationsContext value={value}>{children}</OrganizationsContext>;
 }
