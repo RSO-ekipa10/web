@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AuthProvider, useAuth } from "../src/auth/AuthContext";
 import { pickerAskedFor, rememberPickerAsked } from "../src/auth/organization-picker";
 import { refusedSwitchOf } from "../src/auth/organization-switch";
+import { useFakeClock } from "./support/clock";
 import { createFakeOidc, oidcUser } from "./support/fake-oidc";
 import type { FakeOidc } from "./support/fake-oidc";
 
@@ -56,6 +57,8 @@ function mount(oidc: FakeOidc, { path = "/", strict = false } = {}) {
 
 const read = (name: string) => screen.getByRole("status", { name }).textContent;
 const press = (name: string) => userEvent.setup().click(screen.getByRole("button", { name }));
+/** What the identity provider answers for a refresh token it no longer takes. */
+const refusal = () => new ErrorResponse({ error: "invalid_grant", error_description: "Session not active" });
 const settled = (status: string) => waitFor(() => expect(read("status")).toBe(status));
 
 /** What a browser with site data turned off throws for sessionStorage. */
@@ -103,10 +106,22 @@ describe("at start", () => {
 
   it("forgets a session that has run out and cannot be renewed", async () => {
     const oidc = createFakeOidc(oidcUser({ expired: true }));
-    oidc.signinSilent.mockRejectedValue(new Error("refresh token already used"));
+    oidc.signinSilent.mockRejectedValue(refusal());
     mount(oidc);
     await settled("unauthenticated");
     expect(oidc.removeUser).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a session that has run out while the identity provider does not answer, and says so", async () => {
+    useFakeClock();
+    const oidc = createFakeOidc(oidcUser({ expired: true }));
+    oidc.signinSilent.mockRejectedValue(new TypeError("Failed to fetch"));
+    mount(oidc);
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(read("status")).toBe("error");
+    expect(read("error")).toBe("The identity provider does not answer. Load the page again in a moment to go on where you were.");
+    expect(oidc.signinSilent).toHaveBeenCalledTimes(3);
+    expect(oidc.removeUser).not.toHaveBeenCalled();
   });
 
   it("refuses a token with two organizations", async () => {
@@ -377,7 +392,7 @@ describe("a switch the identity provider refuses", () => {
   it("stays in the new session, and still says so, when the old one cannot be renewed", async () => {
     const answer = oidcUser({ state: intoGlobex });
     const oidc = switching(answer, inAcme({ expired: true }));
-    oidc.signinSilent.mockRejectedValue(new Error("Session not active"));
+    oidc.signinSilent.mockRejectedValue(refusal());
     mount(oidc, { path: SWITCH_CALLBACK });
 
     await waitFor(() => expect(read("refused switch")).toBe("Globex"));
@@ -546,7 +561,7 @@ describe("tokens and renewal", () => {
   it("renews a token that has run out, and gives null when that fails or no session is left", async () => {
     const oidc = await signedInWithExpiredToken();
     const fresh = oidcUser({ sub: "second" });
-    oidc.signinSilent.mockResolvedValueOnce(fresh).mockRejectedValueOnce(new Error("refused"));
+    oidc.signinSilent.mockResolvedValueOnce(fresh).mockRejectedValueOnce(refusal());
     await press("token");
     expect(read("answer")).toBe(fresh.access_token);
     await press("token");
@@ -571,7 +586,7 @@ describe("tokens and renewal", () => {
     const oidc = createFakeOidc(oidcUser());
     mount(oidc);
     await settled("authenticated");
-    oidc.signinSilent.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error("expired"));
+    oidc.signinSilent.mockResolvedValueOnce(null).mockRejectedValueOnce(refusal());
     await press("refresh");
     await waitFor(() => expect(read("answer")).toBe("false"));
     await press("refresh");
@@ -626,13 +641,46 @@ describe("tokens and renewal", () => {
 
   it("starts a new renewal once the last one is over, a failed one included", async () => {
     const oidc = await signedInWithExpiredToken();
-    oidc.signinSilent.mockRejectedValueOnce(new Error("refused")).mockResolvedValue(oidcUser({ sub: "second" }));
+    oidc.signinSilent.mockRejectedValueOnce(refusal()).mockResolvedValue(oidcUser({ sub: "second" }));
     await press("refresh");
     expect(read("answer")).toBe("false");
     await press("refresh");
     expect(read("answer")).toBe("true");
     await press("refresh");
     expect(oidc.signinSilent).toHaveBeenCalledTimes(3);
+  });
+
+  it("goes on renewing through a short outage, past the end of the token", async () => {
+    useFakeClock();
+    const oidc = createFakeOidc(oidcUser());
+    mount(oidc);
+    await settled("authenticated");
+    oidc.signinSilent.mockRejectedValue(new TypeError("Failed to fetch"));
+    act(() => oidc.emit.expiring());
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(oidc.signinSilent.mock.calls.length).toBeGreaterThan(1);
+
+    act(() => oidc.emit.expired());
+    expect(read("status")).toBe("authenticated");
+
+    oidc.signinSilent.mockResolvedValue(oidcUser({ name: "Renewed" }));
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(read("status")).toBe("authenticated");
+    expect(read("notice")).toBe("");
+  });
+
+  it("ends the session when the last try fails after the end of the token", async () => {
+    useFakeClock();
+    const oidc = createFakeOidc(oidcUser());
+    mount(oidc);
+    await settled("authenticated");
+    oidc.signinSilent.mockRejectedValue(new TypeError("Failed to fetch"));
+    act(() => oidc.emit.expiring());
+    act(() => oidc.emit.expired());
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(read("status")).toBe("unauthenticated");
+    expect(read("notice")).toBe("Your session has ended. Sign in again to continue.");
+    expect(oidc.signinSilent).toHaveBeenCalledTimes(6);
   });
 
   it("renews on the expiring event and keeps the session when that fails", async () => {

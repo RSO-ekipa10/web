@@ -7,6 +7,7 @@ import { forgetPickerAsked } from "./organization-picker";
 import { refusedSwitchIn, refusedSwitchState, switchTargetOf } from "./organization-switch";
 import type { SwitchTarget } from "./organization-switch";
 import type { OidcClient } from "./oidc";
+import { LONG_PAUSES_MS, SHORT_PAUSES_MS, isRefusal, renewPatiently } from "./renewal";
 import { safeReturnTo } from "./return-to";
 import { userFromTokens } from "./token";
 import type { AuthStatus, AuthUser } from "./types";
@@ -50,6 +51,7 @@ export interface AuthContextValue {
 type Session = Pick<AuthContextValue, "status" | "user" | "error" | "notice">;
 
 const SESSION_ENDED = "Your session has ended. Sign in again to continue.";
+const UNREACHABLE = "The identity provider does not answer. Load the page again in a moment to go on where you were.";
 
 /** The page the latest sign-in of this tab was headed for; the login state that also has it is gone after a callback. */
 const RETURN_TO_KEY = "chance.return-to";
@@ -125,13 +127,18 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
   const started = useRef<Promise<void>>(undefined);
   const inFlight = useRef<Promise<User | null>>(undefined);
 
-  // The realm rotates refresh tokens and refuses a reused one, so all callers share the renewal in flight.
-  const renew = useCallback((): Promise<User | null> => {
-    inFlight.current ??= manager.signinSilent().finally(() => {
-      inFlight.current = undefined;
-    });
-    return inFlight.current;
-  }, [manager]);
+  // The realm rotates refresh tokens and refuses a reused one, so all callers share the renewal in flight, its later
+  // tries included.
+  const renew = useCallback(
+    (pausesMs: readonly number[] = SHORT_PAUSES_MS): Promise<User | null> => {
+      const wanted = async () => (await manager.getUser()) !== null;
+      inFlight.current ??= renewPatiently(() => manager.signinSilent(), pausesMs, wanted).finally(() => {
+        inFlight.current = undefined;
+      });
+      return inFlight.current;
+    },
+    [manager],
+  );
 
   // The refresh token keeps the scope it was granted, so a switch survives the silent renewals.
   const login = useCallback(
@@ -203,7 +210,9 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
       }
       const stored = await manager.getUser();
       const user = stored?.expired
-        ? await renew().catch(async () => {
+        ? await renew().catch(async (error: unknown) => {
+            // The refresh token may still be good, so an outage leaves it for the next load.
+            if (!isRefusal(error)) throw new Error(UNREACHABLE, { cause: error });
             await manager.removeUser();
             return null;
           })
@@ -216,9 +225,13 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
     const unsubscribe = [
       manager.events.addUserLoaded((user) => setSession(sessionOf(user))),
       manager.events.addUserUnloaded(() => setSession(signedOut())),
-      manager.events.addAccessTokenExpired(() => setSession(signedOut(SESSION_ENDED))),
+      // A renewal that is still trying has the last word; its new user arrives through "loaded".
+      manager.events.addAccessTokenExpired(() => {
+        if (inFlight.current === undefined) setSession(signedOut(SESSION_ENDED));
+        else void inFlight.current.catch(() => null).then((user) => (user === null ? setSession(signedOut(SESSION_ENDED)) : undefined));
+      }),
       // A failed early renewal changes nothing: the "expired" event ends the session when the time is up.
-      manager.events.addAccessTokenExpiring(() => void renew().catch(() => null)),
+      manager.events.addAccessTokenExpiring(() => void renew(LONG_PAUSES_MS).catch(() => null)),
     ];
     return () => unsubscribe.forEach((stop) => stop());
   }, [manager, renew]);
