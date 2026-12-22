@@ -49,9 +49,9 @@ export class ApiError extends Error {
     return this.status === 0;
   }
 
-  /** The service asks to come back later (503, 429). */
+  /** Worth another try later: the service asks for it (503, 429), or the gateway got no answer from it (502, 504). */
   get isRetryable(): boolean {
-    return this.status === 503 || this.status === 429;
+    return this.status === 429 || (this.status >= 502 && this.status <= 504);
   }
 }
 

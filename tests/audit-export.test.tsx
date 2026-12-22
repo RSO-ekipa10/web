@@ -401,6 +401,7 @@ describe("the export's file", () => {
     [{ "X-Export-Rows": "", "X-Export-Truncated": "" }, null, null],
     [{}, null, null],
   ])("reads the headers %j as rows %j and cut %j", async (headers, rows, truncated) => {
+    const limit = vi.spyOn(AbortSignal, "timeout");
     const fetchImpl = vi.fn(() => Promise.resolve(new Response(CSV, { status: 200, headers: { "Content-Type": "text/csv", ...headers } })));
     const api = createApiClient({ baseUrl: "http://gateway.test", getAccessToken: () => Promise.resolve("token-1"), fetchImpl });
 
@@ -408,6 +409,8 @@ describe("the export's file", () => {
 
     expect(result).toMatchObject({ rows, truncated, fileName: null });
     expect(fetchImpl).toHaveBeenCalledWith(`${EXPORT_URL}?format=csv`, expect.objectContaining({ method: "GET" }));
+    // The function needs up to 220 s for a long log and the platform cuts the request at 230.
+    expect(limit).toHaveBeenLastCalledWith(240_000);
   });
 
   it("is saved through a hidden link that is gone after the click, and its address is released a minute later", () => {

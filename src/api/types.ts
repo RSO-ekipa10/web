@@ -33,6 +33,8 @@ export interface RequestOptions {
   idempotencyKey?: string;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  /** How long the whole answer may take; REQUEST_LIMIT_MS otherwise. */
+  limitMs?: number;
 }
 
 export interface ApiResponse<T> {
@@ -65,4 +67,6 @@ export interface ApiClientOptions {
   onUnauthorized?: () => void;
   fetchImpl?: typeof fetch;
   newCorrelationId?: () => string;
+  /** For the requests that bring no limit of their own. */
+  limitMs?: number;
 }

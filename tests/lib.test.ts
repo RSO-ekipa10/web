@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
+import { ApiError } from "../src/api/errors";
 import { isFinalDeposit, isFinalWithdrawal, PENDING_DEPOSIT_KEY, recallDeposit, rememberDeposit } from "../src/api/payments";
 import { formatAmount, formatCredits, formatDateTime, formatEuro, formatRelative, initialsOf } from "../src/lib/format";
 import { isUuid } from "../src/lib/ids";
+import { outcomeOpen } from "../src/lib/use-idempotency-key";
 import { localFieldMoment, localFieldValue } from "../src/lib/local-time";
 import { isSafeCheckoutUrl } from "../src/lib/navigation";
 import { parseWholeNumber } from "../src/lib/numbers";
@@ -164,6 +166,20 @@ describe("ids and addresses", () => {
 });
 
 describe("deposits and withdrawals", () => {
+  it.each([
+    ["no answer", 0, true],
+    ["a success nobody could read", 200, true],
+    ["a refusal", 400, false],
+    ["a conflict", 409, false],
+    ["too many requests", 429, true],
+    ["a failure of the service", 500, true],
+    ["a gateway that lost the service", 502, true],
+    ["a service that asks to come back", 503, true],
+    ["a gateway that stopped waiting", 504, true],
+  ])("may have gone through after %s (%i): %s", (_answer, status, open) => {
+    expect(outcomeOpen(new ApiError({ status, type: "about:blank", title: "x" }))).toBe(open);
+  });
+
   it("know which states are final: a failed payout is not, its refund is", () => {
     expect([deposit(), deposit({ status: "succeeded" }), deposit({ status: "failed" })].map(isFinalDeposit)).toEqual([false, true, true]);
     const statuses = ["requested", "debited", "failed", "paid_out", "rejected", "refunded"] as const;
