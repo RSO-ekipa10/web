@@ -49,7 +49,7 @@ function adviceFor(error: unknown): string | null {
 export function CreateOrganizationPage() {
   const api = useApi();
   const navigate = useNavigate();
-  const { reload } = useOrganizations();
+  const { handOver } = useOrganizations();
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [slugEdited, setSlugEdited] = useState(false);
@@ -74,7 +74,7 @@ export function CreateOrganizationPage() {
     setBusy(true);
     try {
       const { tenant, membership } = await createTenant(api, { name: trimmedName, slug });
-      reload();
+      handOver();
       const joined: JoinedState = { role: membership.role, tenantId: tenant.id, created: tenant.name, already: false };
       void navigate("/profile", { state: { joined } });
     } catch (error) {

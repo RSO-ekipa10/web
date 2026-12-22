@@ -142,6 +142,24 @@ describe("deposit", () => {
     expect(keys).toEqual([keys[0], keys[0]]);
   });
 
+  it("sends the same key again when the gateway stopped waiting for the first answer", async () => {
+    const keys: string[] = [];
+    server.use(
+      http.post(`${API_BASE}/v1/deposits`, ({ request }) => {
+        keys.push(keyOf(request));
+        return keys.length === 1 ? new HttpResponse("Gateway Timeout", { status: 504 }) : HttpResponse.json(deposit(), { status: 200 });
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    await startDeposit("300");
+    expect(await screen.findByRole("alert")).toHaveTextContent("The service is not available");
+    await startDeposit("300");
+
+    await waitFor(() => expect(goToExternal).toHaveBeenCalled());
+    expect(keys).toEqual([keys[0], keys[0]]);
+  });
+
   it("keeps the key of a lost answer while another amount is refused in between", async () => {
     const keys: Record<string, string[]> = {};
     server.use(

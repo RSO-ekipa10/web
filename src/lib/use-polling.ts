@@ -25,7 +25,7 @@ export interface PollState<T> {
 
 const START = { data: null, error: null, done: false, timedOut: false };
 
-/** No answer at all, or the service asking to come back (503, 429): the next read may work. */
+/** No answer at all, or one that asks to come back (429, 502 to 504): the next read may work. */
 export const mayPass = (error: unknown): error is ApiError => error instanceof ApiError && (error.isNetworkError || error.isRetryable);
 
 /**

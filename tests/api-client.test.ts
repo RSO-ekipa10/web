@@ -1,6 +1,6 @@
 import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
-import { createApiClient } from "../src/api/client";
+import { createApiClient, REQUEST_LIMIT_MS } from "../src/api/client";
 import { ApiError, fallbackProblem, parseRetryAfter, problemFromBody } from "../src/api/errors";
 import type { ApiClientOptions } from "../src/api/types";
 import { server } from "./support/server";
@@ -152,6 +152,12 @@ describe("errors", () => {
     await expect(client.get("/v1/me")).rejects.toBe(abort);
   });
 
+  it("describe an answer that broke off after its status, also when it is JSON", async () => {
+    const body = new ReadableStream({ start: (controller) => controller.error(new TypeError("terminated")) });
+    const { fetchImpl } = scripted(new Response(body, { status: 200, headers: { "Content-Type": "application/json" } }));
+    await expect(clientWith(fetchImpl).get("/v1/me")).rejects.toMatchObject({ status: 0, title: "The answer broke off", correlationId: "corr-1" });
+  });
+
   it("refuse a success answer that is no JSON", async () => {
     const { fetchImpl } = scripted(new Response("<html></html>", { status: 200, headers: { "Content-Type": "text/html" } }), new Response("{", { status: 200, headers: { "Content-Type": "application/json" } }));
     const client = clientWith(fetchImpl);
@@ -161,8 +167,12 @@ describe("errors", () => {
   });
 
   it("mark a 503 and a 429 as worth another try later", () => {
-    expect(new ApiError({ status: 503, type: "about:blank", title: "x" }).isRetryable).toBe(true);
-    expect(new ApiError({ status: 429, type: "about:blank", title: "x" }).isRetryable).toBe(true);
+    for (const status of [429, 503]) expect(new ApiError({ status, type: "about:blank", title: "x" }).isRetryable).toBe(true);
+  });
+
+  it("mark a gateway without an answer from the service so too, but no other failure", () => {
+    for (const status of [502, 504]) expect(new ApiError({ status, type: "about:blank", title: "x" }).isRetryable).toBe(true);
+    for (const status of [400, 404, 409, 500, 505]) expect(new ApiError({ status, type: "about:blank", title: "x" }).isRetryable).toBe(false);
   });
 });
 
@@ -208,6 +218,57 @@ describe("files", () => {
     expect(broken).toBeInstanceOf(ApiError);
     expect(broken).toMatchObject({ status: 0, title: "The answer broke off", correlationId: "corr-1" });
     await expect(client.file("https://export.test/api/audit-export")).rejects.toBe(abort);
+  });
+});
+
+describe("the limit of a request", () => {
+  /** A server that takes the request and never answers. */
+  const silent = () =>
+    vi.fn(
+      (_input: RequestInfo | URL, init: RequestInit = {}) =>
+        new Promise<Response>((_resolve, reject) => {
+          const stop = () => reject(init.signal?.reason as Error);
+          if (init.signal?.aborted) stop();
+          else init.signal?.addEventListener("abort", stop);
+        }),
+    ) as unknown as typeof fetch;
+
+  it("ends a request without an answer, and says of a change that it may still go through", async () => {
+    const client = clientWith(silent(), { limitMs: 10 });
+
+    const read = (await client.get("/v1/me").catch((caught: unknown) => caught)) as ApiError;
+    expect(read).toBeInstanceOf(ApiError);
+    expect(read).toMatchObject({ status: 0, title: "The server took too long to answer", detail: "Try again in a moment.", correlationId: "corr-1" });
+    expect(read.isNetworkError).toBe(true);
+    await expect(client.post("/v1/deposits", { amount: 5 })).rejects.toMatchObject({ status: 0, detail: "It may still go through: look before you send it again." });
+  });
+
+  it("covers the body too", async () => {
+    const stalled = vi.fn((_input: RequestInfo | URL, init: RequestInit = {}) => {
+      const body = new ReadableStream({ start: (controller) => init.signal?.addEventListener("abort", () => controller.error(init.signal?.reason)) });
+      return Promise.resolve(new Response(body, { status: 200, headers: { "Content-Type": "application/json" } }));
+    });
+    await expect(clientWith(stalled as unknown as typeof fetch, { limitMs: 10 }).get("/v1/me")).rejects.toMatchObject({ status: 0, title: "The server took too long to answer" });
+  });
+
+  it("leaves a request the page cancels a cancellation", async () => {
+    const page = new AbortController();
+    const fetchImpl = silent();
+    const reading = clientWith(fetchImpl).get("/v1/me", {}, page.signal);
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalled());
+    page.abort();
+    await expect(reading).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("is longer than the gateway's own 30 s, and a request may bring its own", async () => {
+    const limit = vi.spyOn(AbortSignal, "timeout");
+    const { fetchImpl } = scripted(json({}), json({}));
+    const client = clientWith(fetchImpl);
+    await client.get("/v1/me");
+    await client.file("https://export.test/api/audit-export", { limitMs: 240_000 });
+    expect(limit.mock.calls).toEqual([[REQUEST_LIMIT_MS], [240_000]]);
+    expect(REQUEST_LIMIT_MS).toBeGreaterThan(30_000);
+    limit.mockRestore();
   });
 });
 

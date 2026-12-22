@@ -23,10 +23,12 @@ import {
   traderOidc,
   USER_ID,
 } from "./support/fixtures";
-import { renderApp } from "./support/render";
+import { heldRouter, renderApp } from "./support/render";
 import { server } from "./support/server";
 
 const typing = () => userEvent.setup({ delay: null });
+/** Long enough for a sign-in that must not start to start. */
+const settled = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 const THIRD_TENANT_ID = "9c8b7a6d-5e4f-4a3b-9c2d-1e0f2a3b4c5d";
@@ -286,9 +288,7 @@ describe("a new membership reaches the list at once", () => {
     );
     renderApp({ user: traderOidc(), path: "/organizations/new" });
 
-    const user = typing();
-    await user.type(await screen.findByLabelText("Name"), "Globex");
-    await user.click(screen.getByRole("button", { name: "Create organization" }));
+    await create();
 
     const select = await switcher();
     expect(within(select).getByRole("option", { name: "Globex · Tenant admin" })).toBeInTheDocument();
@@ -417,12 +417,18 @@ async function join() {
   await user.click(button);
 }
 
+async function create() {
+  const user = typing();
+  await user.type(await screen.findByLabelText("Name"), "Globex");
+  await user.click(screen.getByRole("button", { name: "Create organization" }));
+}
+
 /** The joined state the join page hands to the profile, for an entry opened directly. */
 const joinedGlobex = { joined: { tenantId: OTHER_TENANT_ID, role: "trader", already: false } };
 
 /**
- * The memberships before the join, and Globex from the accept on; the identity provider lacks Globex for the first
- * `pending` reads after the join. Returns how often the list was read since the join.
+ * The memberships before the join, and Globex from the accept (or its creation) on; the identity provider lacks Globex
+ * for the first `pending` reads after the join. Returns how often the list was read since the join.
  */
 function joining({ before = [organization()], pending = 0 }: { before?: MyOrganization[]; pending?: number } = {}) {
   let joined = false;
@@ -436,6 +442,13 @@ function joining({ before = [organization()], pending = 0 }: { before?: MyOrgani
     contractHandler("acceptInvite", () => {
       joined = true;
       return reply(200, { tenantId: OTHER_TENANT_ID, role: "trader" });
+    }),
+    contractHandler("createTenant", () => {
+      joined = true;
+      return reply(201, {
+        tenant: tenant({ id: OTHER_TENANT_ID, name: "Globex", slug: "globex" }),
+        membership: { tenantId: OTHER_TENANT_ID, userId: USER_ID, role: "tenant-admin", joinedAt: "2026-11-01T10:00:00Z", updatedAt: "2026-11-01T10:00:00Z" },
+      });
     }),
   );
   return () => reads;
@@ -466,7 +479,7 @@ describe("moving the session into the organization just joined or created", () =
 
     expect(await screen.findByText("Moving you into Globex...")).toBeInTheDocument();
     await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledOnce());
-    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await settled();
     expect(oidc.signinRedirect).toHaveBeenCalledOnce();
     expect(oidc.signinRedirect).toHaveBeenLastCalledWith(intoGlobex);
   });
@@ -538,11 +551,35 @@ describe("moving the session into the organization just joined or created", () =
 
     expect(await screen.findByText("Moving you into Globex...")).toBeInTheDocument();
     await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledOnce());
-    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await settled();
     expect(oidc.signinRedirect).toHaveBeenCalledOnce();
     expect(oidc.signinRedirect).toHaveBeenLastCalledWith(intoGlobex);
     // Asked for nothing, so a later page with the two memberships still may.
     expect(pickerAskedFor(USER_ID)).toBe(false);
+  });
+
+  it.each([
+    ["join", "/join", "Join an organization", join],
+    ["new organization", "/organizations/new", "New organization", create],
+  ])("holds the picker when the list after a %s is read before the profile is on the page", async (_page, path, heading, submit) => {
+    joining({ before: [organization()] });
+    server.use(contractHandler("getMe", () => reply(200, me({ tokenTenantId: null }))));
+    const { router, release } = heldRouter();
+    const oidc = renderApp({ user: newcomerOidc(), path, router });
+
+    await submit();
+    await inHeader((h) => h.getByRole("option", { name: /^Globex/ }));
+    await settled();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(heading);
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+    expect(pickerAskedFor(USER_ID)).toBe(false);
+
+    act(release);
+    expect(await screen.findByText("Moving you into Globex...")).toBeInTheDocument();
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledOnce());
+    await settled();
+    expect(oidc.signinRedirect).toHaveBeenCalledOnce();
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith(intoGlobex);
   });
 
   it("leaves the picker to the next page while the profile only offers the switch", async () => {
@@ -684,9 +721,7 @@ describe("moving the session into the organization just joined or created", () =
     );
     const oidc = renderApp({ user: traderOidc(), path: "/organizations/new" });
 
-    const user = typing();
-    await user.type(await screen.findByLabelText("Name"), "Globex");
-    await user.click(screen.getByRole("button", { name: "Create organization" }));
+    await create();
 
     expect(await screen.findByText("You created Globex and are its tenant admin.")).toBeInTheDocument();
     expect(await screen.findByText(/Globex is still being set up at the identity provider/)).toBeInTheDocument();

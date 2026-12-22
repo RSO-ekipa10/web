@@ -8,6 +8,9 @@ import type { ApiClient } from "./types";
 
 export type ExportFormat = "csv" | "jsonl";
 
+// The function gives up by itself after 220 s at the latest, and its platform cuts any request after 230.
+const EXPORT_LIMIT_MS = 240_000;
+
 const MEDIA_TYPES: Record<ExportFormat, string> = { csv: "text/csv", jsonl: "application/x-ndjson" };
 
 export interface AuditExport {
@@ -57,6 +60,7 @@ export async function exportAuditLog(api: ApiClient, url: string, format: Export
   const answer = await api.file(url, {
     query: { format, ...auditQuery(filters) },
     headers: { Accept: `${MEDIA_TYPES[format]}, application/problem+json` },
+    limitMs: EXPORT_LIMIT_MS,
     ...(signal ? { signal } : {}),
   });
   return {

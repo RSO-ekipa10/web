@@ -65,6 +65,8 @@ test compares each copy with the service's file when that repository sits next t
 
 - the access token as a Bearer header, a new `X-Correlation-Id` per request, no cookies and no cached answers;
 - a 401 renews the session once and sends the request again; a second 401 ends the session;
+- a request ends after 35 s without the whole answer, a little later than the gateway gives up on a service (30 s), so
+  only a connection that hangs gets there; the export of the audit log may take 240 s, as its function takes up to 220;
 - an answer that is no success becomes an `ApiError` with the RFC 9457 problem's title, detail, code, fields at fault,
   `Retry-After`, correlation id and the members a service adds to the problem (`extensions`, such as trading's
   `maxAmount`); an answer without a problem (a gateway's error page) gets words by its status; `ProblemDisplay` shows
@@ -138,8 +140,9 @@ is secret. When one is missing or wrong, the app stops and names it.
   for the password before the organization, so the first token of a member of several organizations names none; the app
   then signs in once more in the same session, and Keycloak shows its picker without asking for the password again. It
   asks once per user and tab (`auth/organization-picker.ts`), so coming back without a choice does not loop: the
-  header's select then says "Choose an organization". Signing out forgets that it asked. It does not ask on the profile
-  that a join or a new organization opened: that page moves the session itself, and only one sign-in may start.
+  header's select then says "Choose an organization". Signing out forgets that it asked. It does not ask from
+  a join or a new organization on until the page after the profile it opens: the profile moves the session itself, and
+  only one sign-in may start.
 - **After joining.** The database knows the new membership at once, the identity provider a moment later (tenants
   writes it there in the background), and the token only after a renewal. The profile page therefore waits while
   `GET /v1/me` says `identityPending`, then renews the session once if `tokenNeedsRefresh`; it never renews in a loop.
@@ -228,10 +231,10 @@ counts as following), the amount empties after each accepted one, and every with
 `409 insufficient_credits` or a `503 trading_unavailable` is stored by the service as a rejected withdrawal, so the
 next try gets a new key; after a `409` the balance is read again, since it moved elsewhere.
 
-**One key per attempt.** The key stays while the same request is sent again after no answer, a `503` or a `429`, so the
-service finishes the first try instead of making a second deposit or withdrawal; any other answer, or another amount,
-gets a new key. A failed status read that may pass is tried again after the interval or the `Retry-After`, whichever is
-longer; any other failure (a `404`) stops the reading.
+**One key per attempt.** The key stays while the same request is sent again after no answer, a `5xx` or a `429`, so the
+service finishes the first try instead of making a second deposit or withdrawal: a `504` only says that the gateway
+stopped waiting. A refusal (`4xx`), or another amount, gets a new key. A failed status read that may pass is tried
+again after the interval or the `Retry-After`, whichever is longer; any other failure (a `404`) stops the reading.
 
 **Balance.** A trader or tenant admin sees the balance of the session's organization in the header, from
 `GET /v1/trading/portfolio?limit=1` (the header shows no lists). It is read again on every move to another page and
@@ -246,7 +249,7 @@ more than is held, with integer arithmetic, never through a float.
 market maker's offers on a market funded with 1,000 credits take about 60 a side) and asks for a quote
 (`GET /v1/trading/quote`: shares, average price, cost, and what the shares pay if the side wins); the quote holds only
 for that side and amount. Buy sends `POST /v1/trading/orders` with an `Idempotency-Key` (kept while the same order is
-sent again after no answer, a `503` or a `429`, so the quote stays for that) and `maxAveragePriceMicro`, the quoted
+sent again after no answer, a `5xx` or a `429`, so the quote stays for that) and `maxAveragePriceMicro`, the quoted
 average plus 1 % rounded up, so trading refuses instead of charging more when the offers moved; the form then shows the
 new quote to buy at. Any other refusal removes the quote. Too few credits, a market that is no longer open (the page
 reads it again) and a suspended organization are explained; for too little liquidity the form names the `maxAmount`
