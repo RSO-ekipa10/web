@@ -82,7 +82,8 @@ test compares each copy with the service's file when that repository sits next t
 
 The same image runs in every environment because the settings are not built in: before it starts, the app fetches
 `/config.json`, which is served next to its files, and checks it (`src/config/runtime-config.ts`). None of the settings
-is secret. When one is missing or wrong, the app stops and names it.
+is secret. When one is missing or wrong, or the file does not come within 10 s, the app stops, says why and offers to
+read it again.
 
 | Setting | Required | Default | What it is |
 |---|---|---|---|
@@ -128,8 +129,13 @@ is secret. When one is missing or wrong, the app stops and names it.
   `localStorage`. A lint rule forbids the name and a test checks where the library writes. The access token lives five
   minutes, and `AuthProvider` renews it with the refresh token when the library says it is about to run out. The realm
   rotates refresh tokens and refuses a reused one, so every renewal (start, a token request, a session refresh, the
-  expiring token) goes through one shared call, and the library's own renewal timer is off. A session that cannot be
-  renewed ends with a line on the sign-in page.
+  expiring token) goes through one shared call, and the library's own renewal timer is off. A refused renewal ends the
+  session with a line on the sign-in page. One that got no answer says nothing about the session, so it is tried again
+  (`src/auth/renewal.ts`): twice within 4 s when somebody waits, five times within 47 s for the one that starts a minute
+  before the token ends, each pause shortened at random. The end of the token waits for a try that is still under way,
+  and a page loaded during the outage keeps the stored session for the next load.
+- **Limits.** The library waits for the identity provider without a limit unless it is given one: 10 s per request here,
+  then the sign-in error page, or a line above the buttons when the sign-in could not start.
 - **What the app reads from the token (token contract v2).** One organization per token: its alias in the `organization`
   claim is the tenant (two organizations are refused, as the services refuse them), and the tenant role is the one group
   the user has there, `/tenant-admin` or `/trader` in `organization.<alias>.groups`. `platform-admin` is a realm role in
@@ -197,7 +203,8 @@ How the pages of the tenants, payments, trading, markets and audit services work
 shows a failure with `ProblemDisplay`, checks a form against the contract's limits before sending it, and keeps its
 buttons off while a request runs. A form or a question that takes the place of a button takes the focus and gives it
 back on Cancel, Escape or the answer (the row's or the section's own control when that button is gone), so the keyboard
-never falls back to the start of the page (`lib/focus.ts`).
+never falls back to the start of the page (`lib/focus.ts`). A page that breaks while it renders is replaced by a message
+with a second try (`PageBoundary` in `routes/RouteView.tsx`); the menu and the other pages go on.
 
 | Page | Address | What it does |
 |---|---|---|

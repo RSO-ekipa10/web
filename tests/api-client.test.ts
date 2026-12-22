@@ -243,6 +243,11 @@ describe("the limit of a request", () => {
     await expect(client.post("/v1/deposits", { amount: 5 })).rejects.toMatchObject({ status: 0, detail: "It may still go through: look before you send it again." });
   });
 
+  it("holds for a request the page may cancel as well", async () => {
+    const reading = clientWith(silent(), { limitMs: 10 }).get("/v1/me", {}, new AbortController().signal);
+    await expect(reading).rejects.toMatchObject({ status: 0, title: "The server took too long to answer" });
+  });
+
   it("covers the body too", async () => {
     const stalled = vi.fn((_input: RequestInfo | URL, init: RequestInit = {}) => {
       const body = new ReadableStream({ start: (controller) => init.signal?.addEventListener("abort", () => controller.error(init.signal?.reason)) });
