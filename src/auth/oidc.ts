@@ -62,6 +62,8 @@ export type OidcClient = Pick<UserManager, "getUser" | "storeUser" | "signinRedi
  * automaticSilentRenew is off on purpose. The realm rotates refresh tokens and refuses a reused one, so the library's
  * timer next to a renewal of our own could spend the same refresh token twice. AuthProvider renews on the "expiring"
  * event through the one renewal that every caller shares.
+ *
+ * The library waits for ever unless it is told a limit; a sign-in would then never end in an error the page can show.
  */
 export function createUserManager(config: AppConfig, origin = window.location.origin): UserManager {
   const sessionStore = new WebStorageStateStore({ store: window.sessionStorage });
@@ -74,6 +76,7 @@ export function createUserManager(config: AppConfig, origin = window.location.or
     post_logout_redirect_uri: new URL("/", origin).href,
     loadUserInfo: false,
     automaticSilentRenew: false,
+    requestTimeoutInSeconds: 10,
     userStore: sessionStore,
     stateStore: sessionStore,
   });

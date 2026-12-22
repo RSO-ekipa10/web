@@ -1,5 +1,7 @@
 import { useLocation } from "react-router";
 import { useAuth } from "../auth/AuthContext";
+import { useSignIn } from "../auth/use-sign-in";
+import { SignInStalled } from "../components/SignInStalled";
 import { useDocumentTitle } from "../lib/use-document-title";
 
 /**
@@ -8,7 +10,8 @@ import { useDocumentTitle } from "../lib/use-document-title";
  */
 export function SignInPage() {
   useDocumentTitle("Sign in");
-  const { login, notice } = useAuth();
+  const { notice } = useAuth();
+  const { signIn, failed } = useSignIn();
   const { pathname, search } = useLocation();
   const returnTo = pathname + search;
   return (
@@ -20,11 +23,12 @@ export function SignInPage() {
           {notice}
         </p>
       )}
+      {failed ? <SignInStalled /> : null}
       <div className="actions">
-        <button type="button" className="button" onClick={() => void login(returnTo)}>
+        <button type="button" className="button" onClick={() => signIn(returnTo)}>
           Sign in
         </button>
-        <button type="button" className="button button-quiet" aria-describedby="sign-up-note" onClick={() => void login(returnTo, { create: true })}>
+        <button type="button" className="button button-quiet" aria-describedby="sign-up-note" onClick={() => signIn(returnTo, { create: true })}>
           Create account
         </button>
       </div>

@@ -156,6 +156,21 @@ describe("loadConfig", () => {
     await expect(loadConfig(unreachable)).rejects.toThrow("the server did not answer");
   });
 
+  it("gives up on a server that takes the request and stays silent", async () => {
+    const silent = vi.fn(
+      (_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason as Error));
+        }),
+    );
+    await expect(loadConfig(silent, "/config.json", 20)).rejects.toThrow("the server did not answer");
+  });
+
+  it("tells an answer that broke off from one that is not JSON", async () => {
+    const cut = new ReadableStream({ start: (stream) => stream.error(new TypeError("network error")) });
+    await expect(loadConfig(serving(() => new Response(cut)))).rejects.toThrow("the answer broke off");
+  });
+
   it("passes on the name of a wrong setting", async () => {
     await expect(loadConfig(serving(() => Response.json({ issuer: "nope" })))).rejects.toThrow('"issuer"');
   });

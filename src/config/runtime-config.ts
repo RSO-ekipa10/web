@@ -83,18 +83,21 @@ export function parseConfig(raw: unknown): AppConfig {
   };
 }
 
+// Nothing shows but "Loading..." until the file is here.
+const CONFIG_LIMIT_MS = 10_000;
+
 /**
  * Fetches and checks the file. "no-store" so an edited ConfigMap reaches the next page load.
  * The default looks fetch up at call time, which lets a test stub the global.
  */
-export async function loadConfig(fetchImpl: typeof fetch = (...args) => fetch(...args), url = "/config.json"): Promise<AppConfig> {
-  const response = await fetchImpl(url, { cache: "no-store", headers: { Accept: "application/json" } }).catch(() => {
+export async function loadConfig(fetchImpl: typeof fetch = (...args) => fetch(...args), url = "/config.json", limitMs = CONFIG_LIMIT_MS): Promise<AppConfig> {
+  const response = await fetchImpl(url, { cache: "no-store", headers: { Accept: "application/json" }, signal: AbortSignal.timeout(limitMs) }).catch(() => {
     throw new ConfigError("config.json could not be loaded: the server did not answer");
   });
   if (!response.ok) throw new ConfigError(`config.json could not be loaded: HTTP ${response.status}`);
 
-  const body: unknown = await response.json().catch(() => {
-    throw new ConfigError("config.json is not valid JSON");
+  const body: unknown = await response.json().catch((error: unknown) => {
+    throw new ConfigError(error instanceof SyntaxError ? "config.json is not valid JSON" : "config.json could not be loaded: the answer broke off");
   });
   return parseConfig(body);
 }

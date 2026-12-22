@@ -20,7 +20,7 @@ interface BootstrapProps {
 const loadFromServer = () => loadConfig();
 const realManager = (config: AppConfig): OidcClient => createUserManager(config);
 
-function StartFailure({ reason }: { reason: string }) {
+function StartFailure({ reason, onRetry }: { reason: string; onRetry: () => void }) {
   return (
     <section className="card">
       <h1>The app cannot start</h1>
@@ -28,6 +28,9 @@ function StartFailure({ reason }: { reason: string }) {
         <p className="problem-title">The configuration is missing or wrong.</p>
         <p>{reason}</p>
       </div>
+      <button type="button" className="button" onClick={onRetry}>
+        Try again
+      </button>
     </section>
   );
 }
@@ -35,6 +38,11 @@ function StartFailure({ reason }: { reason: string }) {
 /** Reads the configuration, builds the OIDC client from it, then starts the app. A bad configuration ends here. */
 export function Bootstrap({ load = loadFromServer, createManager = realManager }: BootstrapProps) {
   const [startup, setStartup] = useState<Startup>({ phase: "loading" });
+  const [attempt, setAttempt] = useState(1);
+  const retry = () => {
+    setStartup({ phase: "loading" });
+    setAttempt(attempt + 1);
+  };
 
   useEffect(() => {
     let current = true;
@@ -48,7 +56,7 @@ export function Bootstrap({ load = loadFromServer, createManager = realManager }
     return () => {
       current = false;
     };
-  }, [load, createManager]);
+  }, [load, createManager, attempt]);
 
   if (startup.phase === "ready") {
     return (
@@ -57,5 +65,5 @@ export function Bootstrap({ load = loadFromServer, createManager = realManager }
       </BrowserRouter>
     );
   }
-  return <PublicFrame>{startup.phase === "failed" ? <StartFailure reason={startup.reason} /> : <StatusMessage>Loading...</StatusMessage>}</PublicFrame>;
+  return <PublicFrame>{startup.phase === "failed" ? <StartFailure reason={startup.reason} onRetry={retry} /> : <StatusMessage>Loading...</StatusMessage>}</PublicFrame>;
 }

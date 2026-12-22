@@ -38,6 +38,14 @@ describe("Bootstrap", () => {
     expect(screen.getByRole("alert")).toHaveTextContent('config.json: "issuer" is required');
   });
 
+  it("reads the configuration again on request", async () => {
+    const load = vi.fn(loaded).mockRejectedValueOnce(new ConfigError("config.json could not be loaded: the server did not answer"));
+    render(<Bootstrap load={load} createManager={() => createFakeOidc().client} />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Sign in" })).toBeInTheDocument();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
   it("stops with a general reason when the failure is no Error", async () => {
     // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- a rejection that is no Error is the case under test
     render(<Bootstrap load={() => Promise.reject("broken")} />);
