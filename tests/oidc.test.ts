@@ -37,6 +37,10 @@ async function failedAnswer(query: string, state: unknown = { returnTo: "/" }): 
 describe("createUserManager", () => {
   const manager = createUserManager(TEST_CONFIG, ORIGIN);
 
+  it("gives every request to the identity provider ten seconds, which the library leaves without a limit", () => {
+    expect(manager.settings).toMatchObject({ requestTimeoutInSeconds: 10, silentRequestTimeoutInSeconds: 10 });
+  });
+
   it("uses the code flow with the callback and the start page as return addresses", () => {
     expect(manager.settings).toMatchObject({
       authority: REALM,

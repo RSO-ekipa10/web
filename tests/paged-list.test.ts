@@ -84,6 +84,16 @@ describe("a paged list", () => {
     expect(result.current.items).toEqual(["fresh"]);
   });
 
+  it("drops a first page of the old round that comes after the new one", async () => {
+    const { fetchPage, call } = pages();
+    const { result } = renderHook(() => usePagedList(fetchPage));
+    act(() => result.current.reload());
+    await settle(() => call(1).answer({ items: ["fresh"], nextCursor: null }));
+    await settle(() => call(0).answer({ items: ["late"], nextCursor: "c-2" }));
+
+    expect(result.current).toMatchObject({ items: ["fresh"], hasMore: false });
+  });
+
   it("reports a failed first page and starts over on reload", async () => {
     const { fetchPage, call } = pages();
     const { result } = renderHook(() => usePagedList(fetchPage));

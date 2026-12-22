@@ -323,6 +323,29 @@ describe("withdrawal", () => {
     expect(made).toBe(2);
   });
 
+  it("sends one request for a double click", async () => {
+    const keys: string[] = [];
+    let answer: (response: Response) => void = () => undefined;
+    server.use(
+      contractHandler("createWithdrawal", ({ request }) => {
+        keys.push(keyOf(request));
+        return new Promise<Response>((resolve) => {
+          answer = resolve;
+        });
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    const user = typing();
+    await user.type(await screen.findByLabelText("Credits to withdraw"), "500");
+    await user.dblClick(screen.getByRole("button", { name: "Withdraw" }));
+
+    await waitFor(() => expect(keys).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "Withdraw" })).toBeDisabled();
+    answer(reply(200, withdrawal({ status: "paid_out", completedAt: PAID })));
+    expect(await screen.findByText("Paid out: 500 credits (EUR 5.00).")).toBeInTheDocument();
+    expect(keys).toHaveLength(1);
+  });
+
   it("empties the amount after a withdrawal that ended at once, so another press does not repeat it", async () => {
     let made = 0;
     server.use(contractHandler("createWithdrawal", () => (made++, reply(200, withdrawal({ amount: 1, status: "paid_out", completedAt: PAID })))));

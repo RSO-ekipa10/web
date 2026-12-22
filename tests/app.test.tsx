@@ -71,6 +71,19 @@ describe("without a session", () => {
     expect(oidc.signinRedirect).toHaveBeenCalledTimes(2);
   });
 
+  it("says that the sign-in could not start when the identity provider does not answer, until a new try", async () => {
+    const oidc = renderApp({ path: "/wallet" });
+    const user = userEvent.setup();
+    const signIn = await screen.findByRole("button", { name: "Sign in" });
+    oidc.signinRedirect.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await user.click(signIn);
+    expect(await screen.findByRole("alert")).toHaveTextContent("The sign-in could not start.");
+
+    await user.click(signIn);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(oidc.signinRedirect).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps both ways in when the session ended, under the reason", async () => {
     const oidc = renderApp({ user: traderOidc() });
     await menu();
@@ -104,6 +117,9 @@ describe("the login", () => {
     renderApp({ oidc, path: "/auth/callback?error=access_denied" });
     expect(await heading("Sign-in failed")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("The login was refused");
+    oidc.signinRedirect.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await userEvent.setup().click(screen.getByRole("button", { name: "Sign in again" }));
+    expect(await screen.findByText("The sign-in could not start.")).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole("button", { name: "Sign in again" }));
     expect(oidc.signinRedirect).toHaveBeenCalledWith({ state: { returnTo: "/" } });
     await titled("Sign-in failed");

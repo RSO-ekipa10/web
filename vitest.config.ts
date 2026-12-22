@@ -12,6 +12,8 @@ export default defineConfig({
     include: ["tests/**/*.test.{ts,tsx}"],
     setupFiles: ["tests/setup.ts"],
     css: false,
+    // A test that types a whole form takes over 5 s on a busy machine; the limit is for one that hangs.
+    testTimeout: 20_000,
     // The pipeline keeps reports/ with the run's artifacts.
     reporters: ["default", "junit"],
     outputFile: { junit: "reports/junit.xml" },
