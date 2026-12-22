@@ -36,9 +36,9 @@ function adviceFor(error: unknown): string | null {
     case "slug_taken":
       return "Pick another slug.";
     default:
-      // tenant_creation_busy and tenant_creation_paused carry Retry-After, which the problem display turns into the wait.
-      // The gateway's own limit on creations from one address answers a bare 429.
-      return error.status === 429 ? "Too many organizations were created from your network lately. Try again later." : null;
+      // The service's own 429 and 503 say why, and the problem display turns their Retry-After into the wait. Only the
+      // gateway's limit on creations from one address answers a bare 429.
+      return error.status === 429 && error.code === null ? "Too many organizations were created from your network lately. Try again later." : null;
   }
 }
 

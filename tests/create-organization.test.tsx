@@ -1,3 +1,4 @@
+import { HttpResponse, http } from "msw";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -78,6 +79,7 @@ describe("new organization", () => {
     [409, "Conflict", { code: "tenant_limit_reached", detail: "You have created 3 organizations, the most one user may create" }, {}, /invite instead/],
     [409, "Conflict", { code: "slug_taken", detail: 'The slug "globex" is already taken' }, {}, /another slug/],
     [429, "Too Many Requests", { code: "tenant_creation_busy", detail: "Many organizations were created in the last hour" }, { "Retry-After": "1500" }, /about 25 minutes/],
+    [429, "Too Many Requests", { code: "tenant_busy", detail: "This organization has too many requests in progress; try again shortly" }, { "Retry-After": "2" }, /2 seconds/],
     [503, "Service Unavailable", { code: "tenant_creation_paused", detail: "Creating organizations is paused for now" }, { "Retry-After": "300" }, /about 5 minutes/],
   ])("shows a %i (%s) in the service's words with what to do", async (status, title, extra, headers, advice) => {
     server.use(contractHandler("createTenant", () => reply(status, problem(status, title, extra), { headers })));
@@ -89,6 +91,16 @@ describe("new organization", () => {
     expect(alert).toHaveTextContent("The organization was not created");
     expect(alert).toHaveTextContent(extra.detail);
     expect(screen.getByText(advice)).toBeInTheDocument();
+    expect(screen.queryByText(/from your network/)).not.toBeInTheDocument();
+  });
+
+  it("explains the gateway's bare 429 as the limit of the network's address", async () => {
+    server.use(http.post("*/v1/tenants", () => new HttpResponse(null, { status: 429 })));
+    renderApp({ user: newcomerOidc(), path: "/organizations/new" });
+
+    await fill("Globex");
+
+    expect(await screen.findByText(/from your network/)).toBeInTheDocument();
   });
 
   it("is in the menu of every user except a platform admin", async () => {
