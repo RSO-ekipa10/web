@@ -288,8 +288,8 @@ Outside `src`: `nginx/` (server, headers, the start script that builds the polic
 ## Serving it
 
 `npm run bundle` writes `dist/` (`npm run build` type-checks first). The `Dockerfile` has two stages: the pinned Node.js
-bundles the app, and a pinned unprivileged nginx (`nginxinc/nginx-unprivileged`, Alpine, the stable branch, tag and
-digest; Dependabot proposes updates) serves it on port 8080 as user 101. `nginx/default.conf.template` is the server,
+bundles the app, and a pinned nginx (the official image, Alpine, the stable branch, tag and
+digest; Dependabot proposes updates) serves it on port 8080 as user 101. `nginx/nginx.conf` lets it run without root, `nginx/default.conf.template` is the server,
 `nginx/security-headers.conf` the headers every response gets.
 
 | Request | Answer |
@@ -322,17 +322,19 @@ volumes of user 101.
 
 The Helm chart in `helm/` is installed as the release `web`: the Service takes the release's name, and the gateway
 routes `/` to `web:8080`. `values.yaml` documents every key. `config` becomes the `config.json` of a ConfigMap mounted
-over the image's file, and a change restarts the Pods; `networkPolicy.enabled` (off by default) admits only the gateway;
-the chart's test hook runs the smoke test after a deploy (health endpoint, `config.json` names an issuer, `index.html` is
+over the image's file, and a change restarts the Pods; `networkPolicy.enabled` (on in prod) admits only the gateway;
+the chart's smoke test runs after every deploy (health endpoint, `config.json` names an issuer, `index.html` is
 `no-cache`). The pipeline passes `image.repository`, `image.tag` and `image.digest`. `config.issuer` is empty in
-`values-prod.yaml` on purpose, and the schema lets an empty issuer render: the deploy fills in
-`https://<public host>/realms/chance` from the organization variable `PUBLIC_HOST`. A deploy without it
-stops the container at start, so the Pod restarts and the release rolls back instead of serving a sign-in that goes to
+`values-prod.yaml` on purpose, and the schema lets an empty issuer render: the pipeline fills in
+`https://<public host>/realms/chance` from the organization variable `PUBLIC_HOST`. A version without it
+stops the container at start, so the old Pod goes on serving and the version is taken back instead of serving a sign-in that goes to
 localhost. The deposit return paths are paths on the same host, so they do not depend on the public host.
 `config.auditExportUrl` is left out by default; where an export function runs, set its `https` address, and the schema
 refuses any other scheme, a query, a fragment or a user.
-`.github/workflows/ci-cd.yml` calls the organization's shared workflow with `service: web`; deploys are off for now, but
-a push to main builds and pushes the image.
+`.github/workflows/ci-cd.yml` calls the organization's shared workflow with `service: web`. On `main` it builds and
+pushes the image. A push to `main` also releases the version: the pipeline writes the commit and the image digest into the repository
+[`deployments`](https://github.com/RSO-ekipa10/deployments), from where Argo CD brings them into the namespace `prod`, runs
+the smoke test and has a failed version taken back.
 
 ```bash
 helm lint helm -f helm/values-prod.yaml --set-string image.tag=sha-test
