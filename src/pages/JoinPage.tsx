@@ -19,7 +19,7 @@ function adviceFor(error: unknown): string | null {
   return null;
 }
 
-/** Joining an organization with the invite code its tenant admin handed over (POST /v1/invites/{code}/accept). */
+/** Joining an organization with the invite code its tenant admin handed over (POST /v1/invites/accept). */
 export function JoinPage() {
   const api = useApi();
   const navigate = useNavigate();

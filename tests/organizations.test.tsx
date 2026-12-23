@@ -256,7 +256,7 @@ describe("a new membership reaches the list at once", () => {
       contractHandler("listMyOrganizations", () =>
         reply(200, { items: joined ? [organization(), otherOrganization({ role: "trader" })] : [organization()], nextCursor: null, identityPending: false }),
       ),
-      contractHandler("acceptInvite", () => {
+      contractHandler("acceptInviteCode", () => {
         joined = true;
         return reply(200, { tenantId: OTHER_TENANT_ID, role: "trader" });
       }),
@@ -394,7 +394,7 @@ describe("the memberships on the profile", () => {
   });
 
   it("offers nothing more when the session is already in the organization just joined", async () => {
-    server.use(contractHandler("acceptInvite", () => reply(200, { tenantId: organization().tenantId, role: "trader" })));
+    server.use(contractHandler("acceptInviteCode", () => reply(200, { tenantId: organization().tenantId, role: "trader" })));
     memberships([organization()]);
     const oidc = renderApp({ user: traderOidc(), path: "/join" });
     await inHeader((h) => h.getByText("Acme Traders"));
@@ -439,7 +439,7 @@ function joining({ before = [organization()], pending = 0 }: { before?: MyOrgani
       const items = joined ? [...before, otherOrganization({ role: "trader" })] : before;
       return reply(200, { items, nextCursor: null, identityPending: joined && reads <= pending });
     }),
-    contractHandler("acceptInvite", () => {
+    contractHandler("acceptInviteCode", () => {
       joined = true;
       return reply(200, { tenantId: OTHER_TENANT_ID, role: "trader" });
     }),
@@ -588,7 +588,7 @@ describe("moving the session into the organization just joined or created", () =
       contractHandler("listMyOrganizations", () =>
         reply(200, { items: joined ? [organization(), otherOrganization({ role: "trader", status: "suspended" })] : [organization()], nextCursor: null, identityPending: false }),
       ),
-      contractHandler("acceptInvite", () => {
+      contractHandler("acceptInviteCode", () => {
         joined = true;
         return reply(200, { tenantId: OTHER_TENANT_ID, role: "trader" });
       }),
@@ -625,7 +625,7 @@ describe("moving the session into the organization just joined or created", () =
 
   it("only offers the switch when the invite was for an organization the user is in already", async () => {
     memberships([organization(), otherOrganization({ role: "trader" })]);
-    server.use(contractHandler("acceptInvite", () => reply(200, { tenantId: OTHER_TENANT_ID, role: "trader" })));
+    server.use(contractHandler("acceptInviteCode", () => reply(200, { tenantId: OTHER_TENANT_ID, role: "trader" })));
     const oidc = renderApp({ user: traderOidc(), path: "/join" });
     await switcher();
 
@@ -649,7 +649,7 @@ describe("moving the session into the organization just joined or created", () =
         await listed;
         return reply(200, { items: [organization(), otherOrganization({ role: "trader" })], nextCursor: null, identityPending: false });
       }),
-      contractHandler("acceptInvite", () => reply(200, { tenantId: OTHER_TENANT_ID, role: "trader" })),
+      contractHandler("acceptInviteCode", () => reply(200, { tenantId: OTHER_TENANT_ID, role: "trader" })),
     );
     const oidc = renderApp({ user: traderOidc(), path: "/join" });
     await typing().type(await screen.findByLabelText("Invite code"), INVITE_CODE);
@@ -671,7 +671,7 @@ describe("moving the session into the organization just joined or created", () =
           ? reply(200, { items: [organization(), otherOrganization({ role: "trader" })], nextCursor: null, identityPending: false })
           : unavailable("database_unavailable"),
       ),
-      contractHandler("acceptInvite", () => {
+      contractHandler("acceptInviteCode", () => {
         accepted = true;
         return reply(200, { tenantId: OTHER_TENANT_ID, role: "trader" });
       }),
