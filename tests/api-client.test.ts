@@ -66,7 +66,7 @@ describe("requests", () => {
 
     await expect(client.post("/v1/deposits", { amount: 500 }, { idempotencyKey: "key-1" })).resolves.toEqual({ id: "d-1" });
     await client.put("/v1/tenants/t/members/u/role", { role: "trader" });
-    await expect(client.post("/v1/invites/code/accept")).resolves.toBeUndefined();
+    await expect(client.post("/v1/tenants/t/reactivate")).resolves.toBeUndefined();
 
     expect(sent[0]?.headers.get("Idempotency-Key")).toBe("key-1");
     expect(sent[0]?.headers.get("Content-Type")).toBe("application/json");

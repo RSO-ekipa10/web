@@ -115,8 +115,8 @@ export const reactivateTenant = (api: ApiClient, tenantId: string): Promise<Tena
 export const createTenant = (api: ApiClient, body: { name: string; slug: string }): Promise<CreateTenantResponse> =>
   api.post<CreateTenantResponse>("/v1/tenants", body);
 
-export const acceptInvite = (api: ApiClient, code: string): Promise<AcceptInviteResponse> =>
-  api.post<AcceptInviteResponse>(`/v1/invites/${segment(code)}/accept`);
+/** The code goes in the body: an address ends up in access logs, and whoever reads the code there can join. */
+export const acceptInvite = (api: ApiClient, code: string): Promise<AcceptInviteResponse> => api.post<AcceptInviteResponse>("/v1/invites/accept", { code });
 
 export const createInvite = (api: ApiClient, tenantId: string, body: CreateInviteRequest): Promise<Invite> =>
   api.post<Invite>(`/v1/tenants/${segment(tenantId)}/invites`, body);

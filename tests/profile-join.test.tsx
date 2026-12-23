@@ -127,10 +127,10 @@ describe("join", () => {
   }
 
   it("accepts the invite code and opens the profile, which waits for the identity provider", async () => {
-    const codes: string[] = [];
+    const sent: unknown[] = [];
     server.use(
-      contractHandler("acceptInvite", ({ params }) => {
-        codes.push(params["code"] ?? "");
+      contractHandler("acceptInviteCode", ({ body }) => {
+        sent.push(body);
         return reply(200, { tenantId: TENANT_ID, role: "trader" });
       }),
     );
@@ -142,7 +142,7 @@ describe("join", () => {
     // The list of memberships does not have it yet, so the name is not known.
     expect(await screen.findByText("You joined the organization as Trader.")).toBeInTheDocument();
     expect(await screen.findByText(/being set up at the identity provider/)).toBeInTheDocument();
-    expect(codes).toEqual([INVITE_CODE]);
+    expect(sent).toEqual([{ code: INVITE_CODE }]);
   });
 
   it("refuses a code of the wrong length before any request", async () => {
@@ -156,7 +156,7 @@ describe("join", () => {
     [404, "invite_not_found", "Check the code for typing mistakes"],
     [410, "invite_expired", "Ask the admin of the organization for a new invite code."],
   ])("says what to do after a %i", async (status, code, advice) => {
-    server.use(contractHandler("acceptInvite", () => reply(status, problem(status, status === 404 ? "Not Found" : "Gone", { code, detail: "The invite cannot be used" }))));
+    server.use(contractHandler("acceptInviteCode", () => reply(status, problem(status, status === 404 ? "Not Found" : "Gone", { code, detail: "The invite cannot be used" }))));
     renderApp({ user: newcomerOidc(), path: "/join" });
 
     await submit(INVITE_CODE);
@@ -171,7 +171,7 @@ describe("join", () => {
 
   it("says that the invites of a suspended organization work again once it is reactivated", async () => {
     server.use(
-      contractHandler("acceptInvite", () =>
+      contractHandler("acceptInviteCode", () =>
         reply(403, problem(403, "Forbidden", { code: "tenant_suspended", detail: "The organization is suspended by the platform operator" })),
       ),
     );
@@ -187,7 +187,7 @@ describe("join", () => {
   });
 
   it("shows a 503 with its wait", async () => {
-    server.use(contractHandler("acceptInvite", () => unavailable("identity_provider_unavailable", 3)));
+    server.use(contractHandler("acceptInviteCode", () => unavailable("identity_provider_unavailable", 3)));
     renderApp({ user: newcomerOidc(), path: "/join" });
     await submit(INVITE_CODE);
     expect(await screen.findByText("Try again in about 3 seconds.")).toBeInTheDocument();

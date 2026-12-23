@@ -17,14 +17,16 @@ function answer(status: number, body?: unknown, headers: Record<string, string> 
   return { status, headers: new Headers(body === undefined ? headers : { "Content-Type": type, ...headers }), bodyText: body === undefined ? "" : JSON.stringify(body) };
 }
 
+const TENANT = "0193f1c2-7a4e-7c3b-9d51-2f6a8b0c4e11";
 const PROBLEM = { type: "about:blank", title: "Service unavailable", status: 503, code: "provider_unavailable" };
 
 describe("requests the contracts allow", () => {
-  it("pass: a deposit, a page of tenants, an audit query with a list filter, a join", () => {
+  it("pass: a deposit, a page of tenants, a member list, an audit query with a list filter, a join", () => {
     expect(checkRequest("createDeposit", request("/v1/deposits", { headers: { ...BEARER, "Idempotency-Key": "k-1" }, body: { amount: 500 } }))).toEqual([]);
     expect(checkRequest("listTenants", request("/v1/tenants?limit=20"))).toEqual([]);
+    expect(checkRequest("listMembers", request(`/v1/tenants/${TENANT}/members`, { params: { id: TENANT } }))).toEqual([]);
     expect(checkRequest("listAuditEntries", request("/v1/audit?type=a,b&type=c&limit=10"))).toEqual([]);
-    expect(checkRequest("acceptInvite", request("/v1/invites/abcdefghijklmnop/accept", { params: { code: "abcdefghijklmnop" } }))).toEqual([]);
+    expect(checkRequest("acceptInviteCode", request("/v1/invites/accept", { body: { code: "abcdefghijklmnop" } }))).toEqual([]);
   });
 });
 
