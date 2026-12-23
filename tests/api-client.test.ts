@@ -253,7 +253,7 @@ describe("the limit of a request", () => {
       const body = new ReadableStream({ start: (controller) => init.signal?.addEventListener("abort", () => controller.error(init.signal?.reason)) });
       return Promise.resolve(new Response(body, { status: 200, headers: { "Content-Type": "application/json" } }));
     });
-    await expect(clientWith(stalled as unknown as typeof fetch, { limitMs: 10 }).get("/v1/me")).rejects.toMatchObject({ status: 0, title: "The server took too long to answer" });
+    await expect(clientWith(stalled, { limitMs: 10 }).get("/v1/me")).rejects.toMatchObject({ status: 0, title: "The server took too long to answer" });
   });
 
   it("leaves a request the page cancels a cancellation", async () => {
