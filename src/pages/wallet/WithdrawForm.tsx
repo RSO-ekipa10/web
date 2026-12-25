@@ -18,9 +18,12 @@ import { WithdrawalProgress } from "./WithdrawalProgress";
  */
 const STORED_REFUSALS = new Set(["insufficient_credits", "trading_unavailable"]);
 
+const isPaused = (error: unknown): boolean => error instanceof ApiError && error.code === "withdrawals_paused";
+
 function adviceFor(error: unknown): string | null {
   if (!(error instanceof ApiError)) return null;
   if (error.code === "insufficient_credits") return "Your balance is too low for this amount. Nothing was taken from it.";
+  if (isPaused(error)) return "Nothing was taken from your balance. Withdrawals you have already made go on.";
   if (error.code === "trading_unavailable") return "Trading cannot take the credits right now, so nothing was taken. Try again after the wait.";
   return null;
 }
@@ -97,7 +100,7 @@ export function WithdrawForm({ withdrawable = null }: { withdrawable?: number | 
       </button>
       {waiting ? <p className="hint">The next withdrawal can start once this one is done.</p> : null}
       {sending ? <StatusMessage>Sending the withdrawal...</StatusMessage> : null}
-      {failure ? <ProblemDisplay error={failure} heading="The withdrawal was not made" /> : null}
+      {failure ? <ProblemDisplay error={failure} heading="The withdrawal was not made" showTitle={!isPaused(failure)} /> : null}
       {advice ? <p>{advice}</p> : null}
       {withdrawals.map((made) => (
         <WithdrawalProgress key={made.id} initial={made} onUnderWay={track} />

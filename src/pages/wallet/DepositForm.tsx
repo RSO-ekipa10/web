@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { useApi } from "../../api/ApiContext";
+import { ApiError } from "../../api/errors";
 import { createDeposit, rememberDeposit } from "../../api/payments";
 import type { Deposit } from "../../api/payments";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
@@ -83,6 +84,7 @@ export function DepositForm() {
   }
 
   const busy = phase !== "idle";
+  const paused = failure instanceof ApiError && failure.code === "deposits_paused";
   const changeAmount = (value: string) => {
     setAmountText(value);
     setFieldError(null);
@@ -99,7 +101,8 @@ export function DepositForm() {
       {phase === "sending" ? <StatusMessage>Preparing the payment...</StatusMessage> : null}
       {phase === "leaving" ? <StatusMessage>Opening the payment page...</StatusMessage> : null}
       {notice ? <p role="status">{notice}</p> : null}
-      {failure ? <ProblemDisplay error={failure} heading="The deposit was not started" /> : null}
+      {failure ? <ProblemDisplay error={failure} heading="The deposit was not started" showTitle={!paused} /> : null}
+      {paused ? <p>You were not charged. Deposits you have already started go on.</p> : null}
     </form>
   );
 }

@@ -142,6 +142,20 @@ describe("deposit", () => {
     expect(keys).toEqual([keys[0], keys[0]]);
   });
 
+  it("says that deposits are paused, and that the ones under way are not", async () => {
+    server.use(contractHandler("createDeposit", () => reply(503, problem(503, "Service Unavailable", { code: "deposits_paused", detail: "New deposits are paused for now; try again later" }), { headers: { "Retry-After": "60" } })));
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    await startDeposit("300");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The deposit was not started");
+    expect(alert).toHaveTextContent("New deposits are paused for now");
+    expect(alert).not.toHaveTextContent("Service Unavailable");
+    expect(screen.getByText("You were not charged. Deposits you have already started go on.")).toBeInTheDocument();
+    expect(goToExternal).not.toHaveBeenCalled();
+  });
+
   it("sends the same key again when the gateway stopped waiting for the first answer", async () => {
     const keys: string[] = [];
     server.use(
@@ -428,6 +442,29 @@ describe("withdrawal", () => {
     expect(await screen.findByText("Paid out: 500 credits (EUR 5.00).")).toBeInTheDocument();
     expect(keys).toHaveLength(2);
     expect(keys[1]).not.toBe(keys[0]);
+  });
+
+  it("says that withdrawals are paused, and tries again with the same key", async () => {
+    const keys: string[] = [];
+    server.use(
+      contractHandler("createWithdrawal", ({ request }) => {
+        keys.push(keyOf(request));
+        return keys.length === 1
+          ? reply(503, problem(503, "Service Unavailable", { code: "withdrawals_paused", detail: "New withdrawals are paused for now; try again later" }), { headers: { "Retry-After": "60" } })
+          : reply(200, withdrawal({ status: "paid_out", completedAt: PAID }));
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    await withdraw("500");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("New withdrawals are paused for now");
+    expect(alert).not.toHaveTextContent("Service Unavailable");
+    expect(screen.getByText("Nothing was taken from your balance. Withdrawals you have already made go on.")).toBeInTheDocument();
+    await typing().click(screen.getByRole("button", { name: "Withdraw" }));
+
+    expect(await screen.findByText("Paid out: 500 credits (EUR 5.00).")).toBeInTheDocument();
+    expect(keys).toEqual([keys[0], keys[0]]);
   });
 
   it("keeps the key after a 503 that stored nothing, and after a lost answer", async () => {
