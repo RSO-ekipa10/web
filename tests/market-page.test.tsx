@@ -13,7 +13,7 @@ import { server } from "./support/server";
 const typing = () => userEvent.setup({ delay: null });
 const PATH = `/markets/${MARKET_ID}`;
 const OTHER_ADMIN = "b1c2d3e4-0000-4000-8000-000000000099";
-// Long gone: markets keeps such a market "open" until an admin closes it, but trading takes no buys any more.
+// Long gone: markets says "open" until it or an admin closes the market, but trading takes no buys any more.
 const PAST = "2020-01-01T12:00:00Z";
 
 beforeEach(() => server.use(...quietHandlers()));
@@ -66,6 +66,11 @@ describe("the market page", () => {
       "resolved",
       market({ status: "resolved", outcome: "NO", closedAt: "2027-03-31T12:00:00Z", resolvedAt: "2027-04-01T09:00:00Z", version: 4 }),
       "Trading has ended. Each NO share pays one credit into your balance",
+    ],
+    [
+      "cancelled",
+      market({ status: "resolved", outcome: "INVALID", closedAt: "2027-03-31T12:00:00Z", resolvedAt: "2027-04-01T09:00:00Z", version: 4 }),
+      "Trading has ended. The question could not be answered, so no side won, and what you paid for your shares comes back into your balance",
     ],
   ])("tells a trader where the payout of a %s market goes", async (_status, ended, text) => {
     marketReads(ended);
@@ -136,15 +141,15 @@ describe("an open market past its close time", () => {
     expect(screen.getByText(/^Trading ended .+ ago$/)).toBeInTheDocument();
     expect(screen.queryByText(/^Closes /)).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Buy shares" })).not.toBeInTheDocument();
-    expect(screen.getByText(/^Trading ended at the close time, so nothing more can be bought\. A tenant admin closes and resolves the market next/)).toBeInTheDocument();
+    expect(screen.getByText(/^Trading ended at the close time, so nothing more can be bought\. The market closes by itself and a tenant admin resolves it next/)).toBeInTheDocument();
   });
 
-  it("asks a tenant admin to close it and then resolve it", async () => {
+  it("tells a tenant admin that it closes by itself, and still offers to close it", async () => {
     marketReads(market({ closeTime: PAST }));
     renderApp({ user: tenantAdminOidc(), path: PATH });
 
     const region = await actions();
-    expect(within(region).getByText("The close time has passed, so nobody can buy any more. Close the market, then resolve it.")).toBeInTheDocument();
+    expect(within(region).getByText("The close time has passed, so nobody can buy any more. The market closes by itself in a moment, or close it now; then resolve it.")).toBeInTheDocument();
     expect(within(region).getByRole("button", { name: "Close trading" })).toBeInTheDocument();
     expect(details("Status")).toBe("Trading ended");
     expect(screen.queryByText(/do not trade in them/)).not.toBeInTheDocument();

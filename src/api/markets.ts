@@ -5,7 +5,17 @@ import type { ApiClient, Page } from "./types";
 export const MARKET_STATUSES = ["draft", "opening", "open", "closed", "resolved"] as const;
 export type MarketStatus = (typeof MARKET_STATUSES)[number];
 
-export type Outcome = "YES" | "NO";
+/** INVALID: the question could not be answered. No side won, and trading gives the traders back what they paid. */
+export type Outcome = "YES" | "NO" | "INVALID";
+
+/** Whom a share link is for: the organization's members, the verified e-mail addresses on its list, or anybody. */
+export type LinkType = "members" | "profiles" | "everyone";
+
+/** Who may make share links of a market, and of which types; chosen with the market and fixed from then on. */
+export interface SharingPolicy {
+  whoMayShare: "none" | "admins" | "members";
+  linkTypes: LinkType[];
+}
 
 export interface Market {
   id: string;
@@ -27,9 +37,11 @@ export interface Market {
   updatedAt: string;
   openedAt: string | null;
   closedAt: string | null;
+  /** The tenant admin's subject, or "system:auto-close" when the service closed it at its close time. */
   closedBy: string | null;
   resolvedAt: string | null;
   resolvedBy: string | null;
+  sharing: SharingPolicy;
 }
 
 export interface CreateMarketRequest {

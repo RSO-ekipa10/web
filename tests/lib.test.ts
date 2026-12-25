@@ -127,6 +127,7 @@ describe("a market past its close time", () => {
     expect(marketStatusText({ status: "open", outcome: null, closeTime: "2026-12-01T12:00:00Z" }, now)).toBe("Trading ended");
     expect(marketStatusText({ status: "open", outcome: null, closeTime: "2026-12-20T12:00:00Z" }, now)).toBe("Open");
     expect(marketStatusText({ status: "resolved", outcome: "YES", closeTime: "2026-12-01T12:00:00Z" }, now)).toBe("Resolved: YES");
+    expect(marketStatusText({ status: "resolved", outcome: "INVALID", closeTime: "2026-12-01T12:00:00Z" }, now)).toBe("Resolved: INVALID");
   });
 });
 

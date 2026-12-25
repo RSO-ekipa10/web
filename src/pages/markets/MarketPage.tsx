@@ -31,12 +31,20 @@ export const OPENING_SLOW_POLL_MS = 15_000;
 /** Why a trader cannot buy any more; winnings go into the balance, which the portfolio shows. */
 function traderNotice(market: Market, ended: boolean): ReactNode {
   if (ended) {
-    return "Trading ended at the close time, so nothing more can be bought. A tenant admin closes and resolves the market next; each winning share then pays one credit into your balance.";
+    return "Trading ended at the close time, so nothing more can be bought. The market closes by itself and a tenant admin resolves it next; each winning share then pays one credit into your balance.";
   }
   if (market.status === "closed") {
     return (
       <>
         Trading has ended. Once the market is resolved, each winning share pays one credit into your balance; what you hold is in <Link to="/portfolio">your portfolio</Link>.
+      </>
+    );
+  }
+  if (market.status === "resolved" && market.outcome === "INVALID") {
+    return (
+      <>
+        Trading has ended. The question could not be answered, so no side won, and what you paid for your shares comes back into your balance, shown in{" "}
+        <Link to="/portfolio">your portfolio</Link>.
       </>
     );
   }

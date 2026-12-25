@@ -113,6 +113,7 @@ export const market = (overrides: Partial<Market> = {}): Market => ({
   closedBy: null,
   resolvedAt: null,
   resolvedBy: null,
+  sharing: { whoMayShare: "members", linkTypes: ["members"] },
   ...overrides,
 });
 

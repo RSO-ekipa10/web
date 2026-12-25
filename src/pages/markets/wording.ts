@@ -12,7 +12,8 @@ export const TRADING_ENDED_LABEL = "Trading ended";
 
 /**
  * An open market past its close time: trading refuses quotes and buys from then on, while markets keeps it "open" until
- * an admin closes it. Takes trading's statuses too, whose close time may not be known yet.
+ * its next look for such markets (every 15 s unless set otherwise; it can be switched off) or an admin closes it. Takes
+ * trading's statuses too, whose close time may not be known yet.
  */
 export function tradingEnded(market: { status: string | null; closeTime: string | null }, now: number = Date.now()): boolean {
   return market.status === "open" && market.closeTime !== null && Date.parse(market.closeTime) <= now;
