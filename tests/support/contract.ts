@@ -146,7 +146,9 @@ export function checkRequest(opOrId: Operation | string, facts: RequestFacts): s
   }
 
   const secured = (op.def.security ?? documents.get(op.spec).security ?? []) as Json[];
-  if (secured.length > 0 && !/^Bearer \S+$/.test(facts.headers.get("Authorization") ?? "")) problems.push(`${label}: the bearer token is missing`);
+  // An empty requirement among them makes the token optional; one that is sent still has to be a bearer token.
+  const optional = secured.some((requirement) => Object.keys(requirement).length === 0) && !facts.headers.has("Authorization");
+  if (secured.length > 0 && !optional && !/^Bearer \S+$/.test(facts.headers.get("Authorization") ?? "")) problems.push(`${label}: the bearer token is missing`);
   if (!facts.headers.get("X-Correlation-Id")) problems.push(`${label}: X-Correlation-Id is missing`);
 
   const body: Json = op.def.requestBody;
@@ -211,8 +213,18 @@ export function reply(status: number, body?: unknown, init: { headers?: Record<s
   return new HttpResponse(JSON.stringify(body), { status, headers: { "Content-Type": type, ...init.headers } });
 }
 
+interface ProblemExtra {
+  code?: string;
+  detail?: string;
+  errors?: { field: string; message: string }[];
+  withdrawalId?: string;
+  /** With `next`: what markets adds for a link that is not for the caller. */
+  organization?: { name: string | null };
+  next?: string[];
+}
+
 /** A problem body as the services write it (RFC 9457). */
-export function problem(status: number, title: string, extra: { code?: string; detail?: string; errors?: { field: string; message: string }[]; withdrawalId?: string } = {}) {
+export function problem(status: number, title: string, extra: ProblemExtra = {}) {
   return { type: `urn:chance:problem:${extra.code ?? "problem"}`.replace(/_/g, "-"), title, status, ...extra };
 }
 

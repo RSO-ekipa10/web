@@ -1,3 +1,4 @@
+import { ApiError } from "./errors";
 import type { ApiClient, Page } from "./types";
 
 // What the web app asks the markets service. contracts/markets.openapi.yaml is the truth.
@@ -5,7 +6,23 @@ import type { ApiClient, Page } from "./types";
 export const MARKET_STATUSES = ["draft", "opening", "open", "closed", "resolved"] as const;
 export type MarketStatus = (typeof MARKET_STATUSES)[number];
 
-export type Outcome = "YES" | "NO";
+/** INVALID: the question could not be answered. No side won, and trading gives the traders back what they paid. */
+export type Outcome = "YES" | "NO" | "INVALID";
+
+/** Whom a share link is for: the organization's members, the verified e-mail addresses on its list, or anybody. */
+export type LinkType = "members" | "profiles" | "everyone";
+
+export const LINK_TYPE_LABELS: Readonly<Record<LinkType, string>> = {
+  members: "Members of the organization",
+  profiles: "Chosen people",
+  everyone: "Everyone who has the link",
+};
+
+/** Who may make share links of a market, and of which types; chosen with the market and fixed from then on. */
+export interface SharingPolicy {
+  whoMayShare: "none" | "admins" | "members";
+  linkTypes: LinkType[];
+}
 
 export interface Market {
   id: string;
@@ -27,9 +44,11 @@ export interface Market {
   updatedAt: string;
   openedAt: string | null;
   closedAt: string | null;
+  /** The tenant admin's subject, or "system:auto-close" when the service closed it at its close time. */
   closedBy: string | null;
   resolvedAt: string | null;
   resolvedBy: string | null;
+  sharing: SharingPolicy;
 }
 
 export interface CreateMarketRequest {
@@ -76,3 +95,40 @@ export const closeMarket = (api: ApiClient, id: string): Promise<Market> => api.
 /** Any tenant admin of the organization, while the market is closed. */
 export const resolveMarket = (api: ApiClient, id: string, outcome: Outcome): Promise<Market> =>
   api.post<Market>(`/v1/markets/${segment(id)}/resolve`, { outcome });
+
+/** 32 random bytes in base64url. */
+export const SHARE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
+const NEXT_ACTIONS = ["sign_in", "join", "switch_organization", "trade"] as const;
+/** What the caller can do with a share link, as markets sees it: it knows the organization of the token, no other membership. */
+export type NextAction = (typeof NEXT_ACTIONS)[number];
+
+/** What a share link shows of its market. */
+export interface SharedMarket {
+  linkType: LinkType;
+  market: Pick<Market, "id" | "question" | "status" | "closeTime">;
+  /** The alias is the tenant id; the name is null when markets does not know it. */
+  organization: { alias: string; name: string | null };
+  /** Empty: nothing to do now. The market is not open, or the organization is suspended. */
+  next: NextAction[];
+}
+
+/** Works without a session too. Whoever has the token has the link, so it goes in the body, never in an address. */
+export const lookupSharedMarket = (api: ApiClient, token: string, signal?: AbortSignal): Promise<SharedMarket> =>
+  api.post<SharedMarket>("/v1/shared-markets/lookup", { token }, signal ? { signal } : {});
+
+/** A link that works, but not for this caller. */
+export interface LinkRefusal {
+  /** Only for somebody who may be a member of the organization in another session. */
+  organization: string | null;
+  next: NextAction[];
+}
+
+/** The members a 403 share_link_not_permitted adds to its problem; null for any other error. */
+export function linkRefusalOf(error: unknown): LinkRefusal | null {
+  if (!(error instanceof ApiError) || error.code !== "share_link_not_permitted") return null;
+  const { organization, next } = error.extensions;
+  const name = typeof organization === "object" && organization !== null && "name" in organization ? organization.name : null;
+  const offered: unknown[] = Array.isArray(next) ? next : [];
+  return { organization: typeof name === "string" ? name : null, next: NEXT_ACTIONS.filter((action) => offered.includes(action)) };
+}

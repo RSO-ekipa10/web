@@ -4,6 +4,7 @@ import type { OidcClient } from "./auth/oidc";
 import { ConfigContext } from "./config/ConfigContext";
 import type { AppConfig } from "./config/types";
 import { AppRoutes } from "./routes/AppRoutes";
+import { ShareLinkProvider } from "./share/ShareLinkContext";
 
 interface AppProps {
   config: AppConfig;
@@ -17,9 +18,11 @@ export function App({ config, manager, fetchImpl }: AppProps) {
   return (
     <ConfigContext value={config}>
       <AuthProvider manager={manager}>
-        <ApiProvider {...(fetchImpl ? { fetchImpl } : {})}>
-          <AppRoutes />
-        </ApiProvider>
+        <ShareLinkProvider>
+          <ApiProvider {...(fetchImpl ? { fetchImpl } : {})}>
+            <AppRoutes />
+          </ApiProvider>
+        </ShareLinkProvider>
       </AuthProvider>
     </ConfigContext>
   );

@@ -13,7 +13,7 @@ import { formatCredits } from "../../lib/format";
 import { useCurrentSuspended } from "../../organizations/OrganizationsContext";
 import { tradingEnded } from "./wording";
 
-type Action = { kind: "open" } | { kind: "close" } | { kind: "resolve"; outcome: Outcome };
+type Action = { kind: "open" } | { kind: "close" } | { kind: "resolve"; outcome: Exclude<Outcome, "INVALID"> };
 
 const DONE_WORDS: Record<Action["kind"], string> = { open: "opened", close: "closed", resolve: "resolved" };
 
@@ -182,7 +182,7 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
         </div>
       ) : (
         <>
-          {overdue ? <p className="hint">The close time has passed, so nobody can buy any more. Close the market, then resolve it.</p> : null}
+          {overdue ? <p className="hint">The close time has passed, so nobody can buy any more. The market closes by itself in a moment, or close it now; then resolve it.</p> : null}
           {suspended && acting ? <p className="hint">No changes to the market while the organization is suspended.</p> : null}
           <div className="actions">{buttons}</div>
         </>

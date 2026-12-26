@@ -9,6 +9,7 @@ import { initialsOf } from "../lib/format";
 import { OrganizationsProvider } from "../organizations/OrganizationsContext";
 import { NAV_SECTIONS } from "../routes/route-table";
 import type { AppRoute, NavSection } from "../routes/route-table";
+import { CONTENT_ANCHOR } from "../share/link";
 import { BalanceBadge } from "./BalanceBadge";
 import { BalanceProvider } from "./BalanceContext";
 import { BrandMark, Icon } from "./Icon";
@@ -116,7 +117,7 @@ export function Layout({ user, routes }: { user: AuthUser; routes: readonly AppR
   return (
     <OrganizationsProvider>
       <BalanceProvider>
-        <a className="skip-link" href="#main">
+        <a className="skip-link" href={CONTENT_ANCHOR}>
           Skip to the content
         </a>
         <div className="shell">
