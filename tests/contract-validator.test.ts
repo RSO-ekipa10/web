@@ -28,6 +28,13 @@ describe("requests the contracts allow", () => {
     expect(checkRequest("listAuditEntries", request("/v1/audit?type=a,b&type=c&limit=10"))).toEqual([]);
     expect(checkRequest("acceptInviteCode", request("/v1/invites/accept", { body: { code: "abcdefghijklmnop" } }))).toEqual([]);
   });
+
+  it("pass with or without a token where the contract makes it optional, but not with another credential", () => {
+    const lookup = (headers: Record<string, string>) => checkRequest("lookupSharedMarket", request("/v1/shared-markets/lookup", { headers, body: { token: "s".repeat(43) } }));
+    expect(lookup(BEARER)).toEqual([]);
+    expect(lookup({ "X-Correlation-Id": "c-1" })).toEqual([]);
+    expect(lookup({ ...BEARER, Authorization: "Basic abc" })).toEqual(["lookupSharedMarket request: the bearer token is missing"]);
+  });
 });
 
 describe("requests the contracts forbid", () => {

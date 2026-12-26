@@ -13,8 +13,10 @@ import { PortfolioPage } from "../pages/markets/PortfolioPage";
 import { OwnedElsewherePage } from "../pages/OwnedElsewherePage";
 import { PlatformTenantsPage } from "../pages/platform/PlatformTenantsPage";
 import { ProfilePage } from "../pages/ProfilePage";
+import { SharePage } from "../pages/share/SharePage";
 import { DepositReturnPage } from "../pages/wallet/DepositReturnPage";
 import { WalletPage } from "../pages/wallet/WalletPage";
+import { SHARE_PATH } from "../share/link";
 
 /** The menu's groups, in the order they are shown. */
 export const NAV_SECTIONS = [
@@ -66,6 +68,8 @@ export function buildRoutes(config: AppConfig): AppRoute[] {
       nav: { label: "New organization", order: 25, section: "account", icon: "plus" },
       element: <CreateOrganizationPage />,
     },
+    // Also without a session (AppRoutes); the link itself decides what each visitor sees.
+    { path: SHARE_PATH, title: "Shared market", access: {}, element: <SharePage /> },
 
     // Trading, inside a tenant.
     {

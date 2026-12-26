@@ -6,6 +6,7 @@ import { listMyOrganizations } from "../api/tenants";
 import type { MyOrganization } from "../api/tenants";
 import { useAuth } from "../auth/AuthContext";
 import { forgetPickerAsked, pickerAskedFor, rememberPickerAsked } from "../auth/organization-picker";
+import { SHARE_PATH } from "../share/link";
 import { joinedOf } from "./joined";
 
 export interface OrganizationsValue {
@@ -125,6 +126,8 @@ export function OrganizationsProvider({ children }: { children: ReactNode }) {
       forgetPickerAsked();
       return;
     }
+    // A share link names its organization, so the picker has nothing to ask on its page; the next page may.
+    if (pathname === SHARE_PATH) return;
     if (leaving.current !== null || handedOver || snapshot.identityPending || snapshot.organizations.length < 2 || pickerAskedFor(user.id)) return;
     rememberPickerAsked(user.id);
     void login(`${pathname}${search}`);

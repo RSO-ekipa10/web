@@ -1,5 +1,5 @@
 import type { AuditEntry } from "../../src/api/audit";
-import type { Market } from "../../src/api/markets";
+import type { Market, SharedMarket } from "../../src/api/markets";
 import type { Deposit, Withdrawal } from "../../src/api/payments";
 import type { Me, Member, MyOrganization, Tenant, TenantListItem } from "../../src/api/tenants";
 import type { Portfolio } from "../../src/api/trading";
@@ -116,6 +116,15 @@ export const market = (overrides: Partial<Market> = {}): Market => ({
   sharing: { whoMayShare: "members", linkTypes: ["members"] },
   ...overrides,
 });
+
+/** The token of a share link; the address it opens is /share#<token>. */
+export const SHARE_TOKEN = "s".repeat(43);
+
+/** What a share link for everyone shows of the open market above; a test says what the caller can do next. */
+export const sharedMarket = (overrides: Partial<SharedMarket> = {}): SharedMarket => {
+  const { id, question, status, closeTime } = market();
+  return { linkType: "everyone", market: { id, question, status, closeTime }, organization: { alias: TENANT_ID, name: "Acme Traders" }, next: [], ...overrides };
+};
 
 /** One membership of GET /v1/me/organizations: the session's organization unless a test says otherwise. */
 export const organization = (overrides: Partial<MyOrganization> = {}): MyOrganization => ({

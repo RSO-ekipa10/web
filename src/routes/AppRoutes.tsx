@@ -1,15 +1,18 @@
 import { useMemo } from "react";
-import { Navigate, Route, Routes } from "react-router";
+import { Navigate, Route, Routes, useLocation } from "react-router";
 import { landingPath } from "../auth/access";
 import { useAuth } from "../auth/AuthContext";
 import { CALLBACK_PATH } from "../auth/oidc";
 import { Layout } from "../components/Layout";
+import { PageBoundary } from "../components/PageBoundary";
 import { PublicFrame } from "../components/PublicFrame";
 import { StatusMessage } from "../components/StatusMessage";
 import { useConfig } from "../config/ConfigContext";
 import { AuthErrorPage } from "../pages/AuthErrorPage";
 import { NotFoundPage } from "../pages/NotFoundPage";
+import { SharePage } from "../pages/share/SharePage";
 import { SignInPage } from "../pages/SignInPage";
+import { SHARE_PATH } from "../share/link";
 import { RouteView } from "./RouteView";
 import { buildRoutes } from "./route-table";
 
@@ -21,9 +24,10 @@ function SigningIn() {
   );
 }
 
-/** Without a session only the sign-in page exists; with one, the route table inside the layout. */
+/** Without a session only the page of a share link and the sign-in page exist; with one, the route table inside the layout. */
 export function AppRoutes() {
   const { status, user } = useAuth();
+  const { pathname } = useLocation();
   const config = useConfig();
   const routes = useMemo(() => buildRoutes(config), [config]);
 
@@ -38,7 +42,13 @@ export function AppRoutes() {
   if (user === null) {
     return (
       <PublicFrame>
-        <SignInPage />
+        {pathname === SHARE_PATH ? (
+          <PageBoundary at={pathname}>
+            <SharePage />
+          </PageBoundary>
+        ) : (
+          <SignInPage />
+        )}
       </PublicFrame>
     );
   }
