@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router";
 import { useApi } from "../../api/ApiContext";
-import { ApiError } from "../../api/errors";
+import { ApiError, isOutcomeUnknown } from "../../api/errors";
 import { getQuote, placeOrder } from "../../api/trading";
 import type { Order, Quote, Side } from "../../api/trading";
 import { useBalanceSignal } from "../../components/BalanceContext";
@@ -12,7 +12,7 @@ import { StatusMessage } from "../../components/StatusMessage";
 import { useFocusBack } from "../../lib/focus";
 import { formatCredits, formatMicro, formatMicroCredits } from "../../lib/format";
 import { formatPrice, formatPriceLimit, formatShares, maxAveragePriceFor } from "../../lib/units";
-import { outcomeOpen, useIdempotencyKey } from "../../lib/use-idempotency-key";
+import { useIdempotencyKey } from "../../lib/use-idempotency-key";
 import { useCurrentSuspended } from "../../organizations/OrganizationsContext";
 import { AMOUNT_RULE, AmountField, parseAmount } from "../wallet/AmountField";
 import { amountOf, isMarketNotOpen, SideChoice } from "./trade-parts";
@@ -142,7 +142,7 @@ export function BuyForm({ marketId, onMarketChanged, onTraded }: BuyFormProps) {
       } else {
         // A refusal answered the quote's buy, so its button goes. After a lost answer or a 503 the quote stays: the
         // same order goes again under the same key.
-        if (!outcomeOpen(error)) setQuote(null);
+        if (!isOutcomeUnknown(error) && !(error instanceof ApiError && error.isRetryable)) setQuote(null);
         setFailure({ step: "buy", error, side: request.side });
         if (isMarketNotOpen(error)) onMarketChanged();
       }

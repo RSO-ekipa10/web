@@ -75,6 +75,9 @@ the other.
   it, never raw JSON;
 - buys, sales, deposits and withdrawals send an `Idempotency-Key`; the forms that send one (buy, sell, deposit, withdraw) get it from
   `useIdempotencyKey(scope)`;
+- `ApiError.outcomeUnknown` says that a change may have been made although it failed: no answer, a success the app cannot
+  read, a `5xx` without a code (the gateway's `502` and `504`) or with `internal_error`, `database_unavailable`,
+  `deposit_busy` or `withdrawal_busy`. Any other code is a refusal, such as markets' `502 funding_rejected`;
 - `request()` also returns the status and the headers, e.g. the `Location` of a `202`; `file()` does the same for an
   answer that is a file, with its body as it came;
 - a path that is an absolute address goes out without `apiBase`, with the same token: that is how the audit page
@@ -267,9 +270,11 @@ counts as following), the amount empties after each accepted one, and every with
 `409 insufficient_credits` or a `503 trading_unavailable` is stored by the service as a rejected withdrawal, so the
 next try gets a new key; after a `409` the balance is read again, since it moved elsewhere.
 
-**One key per attempt.** The key stays while the same request is sent again after no answer, a `5xx` or a `429`, so the
-service finishes the first try instead of making a second deposit or withdrawal: a `504` only says that the gateway
-stopped waiting. A refusal (`4xx`), or another amount, gets a new key. A failed status read that may pass is tried
+**One key per attempt.** The key stays while the same request is sent again after an answer that leaves the outcome
+unknown (`ApiError.outcomeUnknown`) or asks to come back (`429`, `503`), so the service finishes the first try instead of
+making a second deposit or withdrawal: a `504` only says that the gateway stopped waiting. Any other refusal, or another
+amount, gets a new key. Once an outcome is unknown, a repeat refused before the service looked for the first try (a `401`,
+the gateway's `429`, `tenant_not_ready`) keeps the key as well: it says nothing about that try. A failed status read that may pass is tried
 again after the interval or the `Retry-After`, whichever is longer; any other failure (a `404`) stops the reading.
 
 **Balance.** A trader or tenant admin sees the balance of the session's organization in the header, from

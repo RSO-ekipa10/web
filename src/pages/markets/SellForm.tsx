@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useApi } from "../../api/ApiContext";
-import { ApiError } from "../../api/errors";
+import { ApiError, isOutcomeUnknown } from "../../api/errors";
 import { getSaleQuote, sellShares } from "../../api/trading";
 import type { PortfolioPosition, Sale, SaleQuote, Side } from "../../api/trading";
 import { useBalanceSignal } from "../../components/BalanceContext";
@@ -12,7 +12,7 @@ import { StatusMessage } from "../../components/StatusMessage";
 import { useFocusBack } from "../../lib/focus";
 import { formatMicro, formatMicroCredits } from "../../lib/format";
 import { formatPrice, formatShares, minProceedsFor, parseShares, sharesText } from "../../lib/units";
-import { outcomeOpen, useIdempotencyKey } from "../../lib/use-idempotency-key";
+import { useIdempotencyKey } from "../../lib/use-idempotency-key";
 import { useCurrentSuspended } from "../../organizations/OrganizationsContext";
 import { amountOf, isMarketNotOpen, SideChoice } from "./trade-parts";
 
@@ -137,7 +137,7 @@ export function SellForm({ marketId, position, onMarketChanged, onTraded }: Sell
         await requote(request.side, request.sharesMicro);
       } else {
         // As for a purchase: only a lost answer or a 503 leaves the quote, to send the same sale under the same key.
-        if (!outcomeOpen(error)) setQuote(null);
+        if (!isOutcomeUnknown(error) && !(error instanceof ApiError && error.isRetryable)) setQuote(null);
         setFailure({ step: "sell", error, side: request.side });
         if (isMarketNotOpen(error)) onMarketChanged();
         if (error instanceof ApiError && error.code === "insufficient_shares") refresh();
