@@ -202,7 +202,7 @@ describe("deposit", () => {
     server.use(
       contractHandler("createDeposit", ({ request }) => {
         keys.push(keyOf(request));
-        return keys.length === 1 ? unavailable("provider_unavailable", 1) : reply(409, problem(409, "Key reused", { code: "idempotency_key_reused", detail: "This key came with another body." }));
+        return keys.length === 1 ? unavailable("provider_unavailable", 1) : reply(422, problem(422, "Key reused", { code: "idempotency_key_reused", detail: "This key came with another body." }));
       }),
     );
     renderApp({ user: traderOidc(), path: "/wallet" });
