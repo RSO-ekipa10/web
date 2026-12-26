@@ -19,6 +19,7 @@ import { formatStartingPrice, noStartingPrice, startingPriceMicro } from "../../
 import { AdminActions } from "./AdminActions";
 import { marketStatusClass, OddsBar } from "./MarketVisuals";
 import { PricePanel } from "./PricePanel";
+import { useHasOpenTrade } from "./sent-trades";
 import { ShareMarket } from "./ShareMarket";
 import { TradePanel } from "./TradePanel";
 import { marketStatusText, tradingEnded } from "./wording";
@@ -78,7 +79,8 @@ export function MarketPage() {
   const [round, setRound] = useState(0);
   // With its market: a sequence counts within one market, and the page can move on to another.
   const [traded, setTraded] = useState<{ marketId: string; sequence: number } | null>(null);
-  // The market in which an order or a sale has no answer yet: its forms outlive the trading, to send it again.
+  // The market in which an order or a sale has no answer yet: its forms outlive the trading, to send it again. The forms
+  // say so once they are there; what an earlier visit left brings them up.
   const [unsettledIn, setUnsettledIn] = useState<string | null>(null);
   const openingReads = useRef(0);
   const noticeRef = useRef<HTMLParagraphElement>(null);
@@ -132,13 +134,18 @@ export function MarketPage() {
   const ended = market !== null && tradingEnded(market);
   const trading = market !== null && isTrader && market.status === "open" && !ended;
 
+  const hasOpenTrade = useHasOpenTrade(market?.id ?? marketId);
+  const panel = trading || (market !== null && isTrader && (unsettledIn === market.id || hasOpenTrade));
+
   // When trading reports the market closed, the trade forms go and their focus with them; the notice that replaces them takes
-  // the focus, so a screen reader says why. Focus elsewhere on the page stays where it is.
-  const wasTrading = useRef(trading);
+  // the focus, so a screen reader says why. So it is when the last open order is forgotten after that. Focus elsewhere on
+  // the page stays where it is.
+  const before = useRef({ trading, panel });
   useEffect(() => {
-    if (wasTrading.current && !trading && document.activeElement === document.body) noticeRef.current?.focus();
-    wasTrading.current = trading;
-  }, [trading]);
+    const gone = (before.current.trading && !trading) || (before.current.panel && !panel);
+    if (gone && document.activeElement === document.body) noticeRef.current?.focus();
+    before.current = { trading, panel };
+  }, [trading, panel]);
 
   // A resolution takes "Run the market" away, and a read after a lost answer the button that was pressed: the focus goes to
   // the market's name. Not while a market opens: that status moves by itself, and nothing was pressed.
@@ -178,7 +185,6 @@ export function MarketPage() {
   }
 
   const opened = market.status !== "draft" && market.status !== "opening";
-  const panel = trading || (isTrader && unsettledIn === market.id);
   const notice = isTrader ? traderNotice(market, ended) : null;
   // The answer to an older trade can come last, or again; the chart already waits for the newer one.
   const onTraded = (sequence: number) =>
@@ -252,7 +258,8 @@ export function MarketPage() {
           ) : null}
           {user ? <ShareMarket key={market.id} market={market} userId={user.id} isAdmin={isAdmin} /> : null}
         </div>
-        {panel ? <TradePanel marketId={market.id} onMarketChanged={reload} onTraded={onTraded} open={trading} onUnsettled={setUnsettledIn} /> : null}
+        {/* The forms read the open orders and sales once, and those belong to one user in one organization. */}
+        {panel && user ? <TradePanel key={`${user.id}.${user.tenantId ?? ""}`} marketId={market.id} onMarketChanged={reload} onTraded={onTraded} open={trading} onUnsettled={setUnsettledIn} /> : null}
       </div>
     </section>
   );

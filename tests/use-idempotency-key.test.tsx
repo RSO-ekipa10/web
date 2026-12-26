@@ -199,6 +199,18 @@ describe("a key across a reload", () => {
     expect(sessionStorage.getItem(NAME)).toBeNull();
   });
 
+  it("goes when it is forgotten, which makes room for one that was pushed out", () => {
+    const { keyFor, done, forget, holds } = form();
+    for (let amount = 0; amount <= MOST_STORED; amount += 1) {
+      keyFor(`buy:${amount}`);
+      done(failed(504));
+    }
+    expect(form().openSignatures()).not.toContain("buy:0");
+    forget("buy:3");
+    expect([holds("buy:3"), holds("buy:0")]).toEqual([false, true]);
+    expect(form().openSignatures()).toEqual(["buy:0", "buy:1", "buy:2", "buy:4", "buy:5"]);
+  });
+
   it("is settled by an answer that comes after the form is gone", () => {
     const { result, unmount } = renderHook(() => useIdempotencyKey("test"), {
       wrapper: ({ children }: { children: ReactNode }) => <AuthContext value={session(USER_ID, TENANT_ID)}>{children}</AuthContext>,

@@ -88,7 +88,9 @@ function changeStored(name: string | null, { kept, displaced }: PageMemory, chan
  * when it is refused before the service looked for the first try. `scope` names the form, so two forms never share a key.
  *
  * The newest attempts also rest in the tab's sessionStorage, for this user in this organization only, so a reload does
- * not turn a repeat into a second request. A key is used for a day.
+ * not turn a repeat into a second request. A key is used for a day. A form that shows its open requests asks for them with
+ * openSignatures() when it appears, checks with holds() that a repeat still goes under the first key, and drops one the
+ * user gives up with forget().
  */
 export function useIdempotencyKey(scope: string) {
   const { user } = useAuth();
@@ -135,5 +137,26 @@ export function useIdempotencyKey(scope: string) {
     [name, place],
   );
 
-  return { keyFor, done };
+  /** The attempts in the storage whose outcome is unknown, oldest first: one that is under way counts. */
+  const openSignatures = useCallback((): string[] => Array.from(readStored(name)).flatMap(([signature, { open }]) => (open ? [signature] : [])), [name]);
+
+  /** Whether keyFor(signature) would give the key of an earlier request. */
+  const holds = useCallback(
+    (signature: string): boolean => {
+      const attempt = (memory.current.get(place)?.kept ?? readStored(name)).get(signature);
+      return attempt !== undefined && isUsable(attempt);
+    },
+    [name, place],
+  );
+
+  const forget = useCallback(
+    (signature: string): void => {
+      const page = memory.current.get(place) ?? { kept: new Map<string, Attempt>(), displaced: new Set<string>(), last: null };
+      page.kept.delete(signature);
+      changeStored(name, page, (stored) => void stored.delete(signature));
+    },
+    [name, place],
+  );
+
+  return { keyFor, done, openSignatures, holds, forget };
 }

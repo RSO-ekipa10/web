@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { useApi } from "../../api/ApiContext";
 import { ApiError } from "../../api/errors";
 import { getSaleQuote, sellShares } from "../../api/trading";
-import type { PortfolioPosition, Sale, SaleQuote, SaleRequest, Side } from "../../api/trading";
+import type { PortfolioPosition, Sale, SaleQuote, Side } from "../../api/trading";
 import { useBalanceSignal } from "../../components/BalanceContext";
 import { Field } from "../../components/Field";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
@@ -14,7 +14,9 @@ import { formatMicro, formatMicroCredits } from "../../lib/format";
 import { formatPrice, formatShares, minProceedsFor, parseShares, sharesText } from "../../lib/units";
 import { useIdempotencyKey } from "../../lib/use-idempotency-key";
 import { useCurrentSuspended } from "../../organizations/OrganizationsContext";
-import { amountOf, isMarketNotOpen, OpenTradeNotice, OpenTradeWarning, SideChoice } from "./trade-parts";
+import { earlierTrades, saleOf, saleSignature } from "./sent-trades";
+import type { SentSale } from "./sent-trades";
+import { amountOf, isMarketNotOpen, LapsedTradeNotice, OpenTradeNotice, OpenTradeWarning, SideChoice } from "./trade-parts";
 import type { OpenTrade } from "./trade-parts";
 
 const SHARES_RULE = "Enter a number of shares, with at most six decimals.";
@@ -35,9 +37,6 @@ function adviceFor(error: unknown): string | null {
       return null;
   }
 }
-
-/** What makes two sales the same one; an Idempotency-Key belongs to it. */
-const signatureOf = (request: SaleRequest): string => `${request.side}:${request.sharesMicro}:${request.minProceedsMicro}`;
 
 interface SellFormProps {
   marketId: string;
@@ -71,7 +70,9 @@ export function SellForm({ marketId, position, onMarketChanged, onTraded, open, 
   const [busy, setBusy] = useState<"quote" | "sell" | null>(null);
   const [failure, setFailure] = useState<{ step: "quote" | "sell"; error: unknown; side: Side } | null>(null);
   const [sale, setSale] = useState<{ data: Sale; repeated: boolean } | null>(null);
-  const [openSales, setOpenSales] = useState<OpenTrade<SaleRequest>[]>([]);
+  const [openSales, setOpenSales] = useState<OpenTrade<SentSale>[]>(() => earlierTrades(keys.openSignatures(), marketId, saleOf));
+  // The key of the one to be sent again was gone.
+  const [lapsed, setLapsed] = useState(false);
   // The last request was one of those: what became of it is still told when trading has ended meanwhile.
   const [resent, setResent] = useState(false);
   // Trading still quotes for a suspended organization, but refuses its sales.
@@ -80,7 +81,7 @@ export function SellForm({ marketId, position, onMarketChanged, onTraded, open, 
   const heading = useRef<HTMLHeadingElement>(null);
   useFocusBack(busy !== null, open ? quoteButton : heading);
 
-  const unsettled = busy === "sell" || openSales.length > 0 || (!open && sale !== null) || (resent && (failure !== null || priceMoved));
+  const unsettled = busy === "sell" || openSales.length > 0 || (!open && sale !== null) || lapsed || (resent && (failure !== null || priceMoved));
   useEffect(() => onUnsettled(unsettled), [unsettled, onUnsettled]);
 
   const side = chosenSide ?? (position && position.yesMicro === 0 && position.noMicro > 0 ? "NO" : "YES");
@@ -114,6 +115,7 @@ export function SellForm({ marketId, position, onMarketChanged, onTraded, open, 
     setSale(null);
     setPriceMoved(false);
     setResent(false);
+    setLapsed(false);
   }
 
   async function quoteFor(forSide: Side, sharesMicro: number) {
@@ -137,11 +139,24 @@ export function SellForm({ marketId, position, onMarketChanged, onTraded, open, 
     await quoteFor(forSide, most);
   }
 
-  async function sell(request: SaleRequest) {
-    const signature = signatureOf(request);
-    const withoutThis = (sales: OpenTrade<SaleRequest>[]) => sales.filter((other) => other.signature !== signature);
+  function forget(signature: string) {
+    keys.forget(signature);
+    setOpenSales((sales) => sales.filter((other) => other.signature !== signature));
+    // The button that was pressed goes.
+    heading.current?.focus();
+  }
+
+  async function sell(request: SentSale) {
+    const signature = saleSignature(request);
+    const withoutThis = (sales: OpenTrade<SentSale>[]) => sales.filter((other) => other.signature !== signature);
+    const repeat = openSales.some((other) => other.signature === signature);
     startOver();
-    setResent(openSales.some((other) => other.signature === signature));
+    if (repeat && !keys.holds(signature)) {
+      forget(signature);
+      setLapsed(true);
+      return;
+    }
+    setResent(repeat);
     setBusy("sell");
     try {
       const { data, status } = await sellShares(api, request, keys.keyFor(signature));
@@ -180,11 +195,11 @@ export function SellForm({ marketId, position, onMarketChanged, onTraded, open, 
 
   if (!open && !unsettled) return null;
   // Once the trader has begun here the form stays, also when the last share is sold.
-  const untouched = quote === null && sale === null && failure === null && openSales.length === 0 && busy === null;
+  const untouched = quote === null && sale === null && failure === null && openSales.length === 0 && !lapsed && busy === null;
   if (untouched && position !== null && position.yesMicro === 0 && position.noMicro === 0) {
     return (
       <section className="card ticket" aria-labelledby="sell-heading">
-        <h2 id="sell-heading">Sell shares</h2>
+        <h2 id="sell-heading" ref={heading} tabIndex={-1}>Sell shares</h2>
         <p className="hint">You hold no shares in this market.</p>
       </section>
     );
@@ -224,7 +239,7 @@ export function SellForm({ marketId, position, onMarketChanged, onTraded, open, 
       ) : null}
       {shownQuote && next ? (
         <div className="quote">
-          {openSales.length > 0 ? <OpenTradeWarning kind="sale" same={openSales.some(({ signature }) => signature === signatureOf(next))} /> : null}
+          {openSales.length > 0 ? <OpenTradeWarning kind="sale" same={openSales.some(({ signature }) => signature === saleSignature(next))} /> : null}
           <dl className="stats stats-compact">
             <Stat label="Shares">
               {formatShares(shownQuote.sharesMicro)} {shownQuote.side}
@@ -258,11 +273,14 @@ export function SellForm({ marketId, position, onMarketChanged, onTraded, open, 
           key={signature}
           what={`you sold ${sharesText(request.sharesMicro)} ${request.side} shares`}
           kind="sale"
+          limit={`for at least ${formatMicro(request.minProceedsMicro)} credits`}
           error={error}
           disabled={busy !== null}
           onRepeat={() => void sell(request)}
+          onForget={() => forget(signature)}
         />
       ))}
+      {lapsed ? <LapsedTradeNotice kind="sale" /> : null}
       {failure ? <ProblemDisplay error={failure.error} heading={failure.step === "quote" ? "No quote" : "Nothing was sold"} /> : null}
       {failure && limit ? (
         <>
