@@ -11,6 +11,7 @@ import { formatCreditsLikeBalance, formatMicro, formatMicroCredits } from "../..
 import { formatPrice, formatShares, noPriceFor, valueAtPrice } from "../../lib/units";
 import { usePortfolio } from "../use-portfolio";
 import { MarketLink } from "./MarketVisuals";
+import { Payouts, Trades } from "./PortfolioHistory";
 import { usePortfolioMarkets } from "./use-portfolio-markets";
 import { TRADING_ENDED_LABEL, tradingEnded } from "./wording";
 
@@ -49,8 +50,8 @@ function totalValue(positions: readonly PortfolioPosition[], markets: ReadonlyMa
 
 /**
  * What the user holds in the organization of the session (GET /v1/trading/portfolio): the balance, what may be
- * withdrawn, the markets with shares and, for a tenant admin, the markets funded. The prices are market-data's; without
- * them the rest still shows.
+ * withdrawn, the markets with shares, the recent trades and payouts and, for a tenant admin, the markets funded. The
+ * prices are market-data's; without them the rest still shows.
  */
 export function PortfolioPage() {
   const { user } = useAuth();
@@ -64,6 +65,10 @@ export function PortfolioPage() {
     marketsHeading.current?.focus();
   };
 
+  const questions = new Map<string, string>();
+  for (const { marketId, question } of [...prices.markets.values(), ...(portfolio?.positions ?? []), ...(portfolio?.fundedMarkets ?? [])]) {
+    if (question !== null) questions.set(marketId, question);
+  }
   const total = portfolio && portfolio.positions.length > 0 ? totalValue(portfolio.positions, prices.markets) : null;
 
   return (
@@ -92,13 +97,21 @@ export function PortfolioPage() {
           </h2>
           {prices.failed ? (
             <div className="notice-box" role="status">
-              <p>The current prices are not available right now.</p>
+              <p>The current prices, and the questions of some markets, are not available right now.</p>
               <button type="button" className="button button-quiet" onClick={readPricesAgain}>
                 Read the prices again
               </button>
             </div>
           ) : null}
           <Positions positions={portfolio.positions} markets={prices.markets} />
+          {isAdmin && portfolio.recentTrades.length === 0 ? null : (
+            <>
+              <h2>Recent trades</h2>
+              <Trades trades={portfolio.recentTrades} questions={questions} />
+            </>
+          )}
+          <h2>Paid out to you</h2>
+          <Payouts payouts={portfolio.payouts} questions={questions} />
           {isAdmin && portfolio.fundedMarkets ? (
             <>
               <h2>Markets you funded</h2>

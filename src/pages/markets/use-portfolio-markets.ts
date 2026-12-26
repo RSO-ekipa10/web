@@ -13,14 +13,23 @@ export interface PortfolioMarkets {
   reload: () => void;
 }
 
-/** What market-data knows of the markets with shares, in one request for each portfolio read. */
+/** Each market the portfolio names, once; those with shares first, since only they need a price. */
+function marketIdsOf({ positions, recentTrades, payouts }: Portfolio): string[] {
+  const ids = new Set([...positions, ...recentTrades, ...payouts].map(({ marketId }) => marketId));
+  return [...ids].slice(0, NAMED_MARKETS_MAX);
+}
+
+/**
+ * What market-data knows of the portfolio's markets, in one request for each portfolio read: the prices, and the
+ * questions of the trades and payouts, which trading sends without them.
+ */
 export function usePortfolioMarkets(portfolio: Portfolio | null): PortfolioMarkets {
   const api = useApi();
   const [round, setRound] = useState(0);
   const [answer, setAnswer] = useState<{ markets: ReadonlyMap<string, PricedMarket>; failedRound: number | null }>({ markets: NONE, failedRound: null });
 
   useEffect(() => {
-    const ids = portfolio ? portfolio.positions.slice(0, NAMED_MARKETS_MAX).map(({ marketId }) => marketId) : [];
+    const ids = portfolio ? marketIdsOf(portfolio) : [];
     if (ids.length === 0) return;
     const controller = new AbortController();
     getPricedMarkets(api, ids, controller.signal).then(
