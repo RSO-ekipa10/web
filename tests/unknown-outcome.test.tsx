@@ -71,7 +71,7 @@ describe("an order whose answer was lost", () => {
     await user.click(button);
 
     expect(await form.findByText("It is not known yet whether you bought YES for 30 credits")).toBeInTheDocument();
-    expect(form.getByRole("alert")).toHaveTextContent("Send the same order again to find out. That is safe: it is never carried out twice. This page forgets the order once you leave it, so look at your portfolio before you buy again.");
+    expect(form.getByRole("alert")).toHaveTextContent("Send the same order again to find out. That is safe: it is never carried out twice. If the first try did not go through, this one may, but only at an average price of at most 0.6189. This tab may keep the order for a day at most, so look at your portfolio before you buy again.");
     expect(screen.queryByText("Nothing was bought")).not.toBeInTheDocument();
     expect(screen.queryByText(/[Tt]ry again/)).not.toBeInTheDocument();
 

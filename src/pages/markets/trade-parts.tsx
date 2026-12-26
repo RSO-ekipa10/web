@@ -20,6 +20,7 @@ export function amountOf(error: unknown, code: string, member: string): number |
 export interface OpenTrade<R> {
   signature: string;
   request: R;
+  /** How the answer was lost; null when an earlier visit to the page sent it. */
   error: unknown;
 }
 
@@ -29,13 +30,16 @@ interface OpenTradeNoticeProps {
   /** What may have happened, e.g. "you bought YES for 30 credits". */
   what: string;
   kind: TradeKind;
+  /** The limit it was sent with, e.g. "at an average price of at most 0.6189". */
+  limit: string;
   error: unknown;
   disabled: boolean;
   onRepeat: () => void;
+  onForget: () => void;
 }
 
-/** Says that nobody knows yet how an order or a sale ended, and sends the same one again. */
-export function OpenTradeNotice({ what, kind, error, disabled, onRepeat }: OpenTradeNoticeProps) {
+/** Says that nobody knows yet how an order or a sale ended, and sends the same one again or drops it. */
+export function OpenTradeNotice({ what, kind, limit, error, disabled, onRepeat, onForget }: OpenTradeNoticeProps) {
   return (
     <>
       <ProblemDisplay
@@ -43,7 +47,9 @@ export function OpenTradeNotice({ what, kind, error, disabled, onRepeat }: OpenT
         heading={`It is not known yet whether ${what}`}
         advice={
           <>
-            Send the same {kind} again to find out. That is safe: it is never carried out twice. This page forgets the {kind} once you leave it, so look at{" "}
+            {error === null ? "It was sent earlier from this tab, and its answer is not known here. " : ""}
+            Send the same {kind} again to find out. That is safe: it is never carried out twice. If the first try did not go through, this one may, but only {limit}. This
+            tab may keep the {kind} for a day at most, so look at{" "}
             <Link to="/portfolio">your portfolio</Link> before you {kind === "order" ? "buy" : "sell"} again.
           </>
         }
@@ -52,8 +58,21 @@ export function OpenTradeNotice({ what, kind, error, disabled, onRepeat }: OpenT
         <button type="button" className="button button-quiet" disabled={disabled} onClick={onRepeat}>
           Send the same {kind} again
         </button>
+        <button type="button" className="button button-quiet" disabled={disabled} onClick={onForget}>
+          Forget this {kind}
+        </button>
       </div>
     </>
+  );
+}
+
+/** In place of a repeat that would go under a new key, and so could be carried out a second time. */
+export function LapsedTradeNotice({ kind }: { kind: TradeKind }) {
+  return (
+    <p role="status">
+      Nothing was sent. The earlier {kind} has been answered meanwhile or is more than a day old, so it cannot be sent again safely. See in{" "}
+      <Link to="/portfolio">your portfolio</Link> whether it went through.
+    </p>
   );
 }
 

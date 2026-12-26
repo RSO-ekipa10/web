@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { useApi } from "../../api/ApiContext";
 import { ApiError } from "../../api/errors";
 import { getQuote, placeOrder } from "../../api/trading";
-import type { Order, OrderRequest, Quote, Side } from "../../api/trading";
+import type { Order, Quote, Side } from "../../api/trading";
 import { useBalanceSignal } from "../../components/BalanceContext";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { Stat } from "../../components/Stat";
@@ -15,7 +15,9 @@ import { formatPrice, formatPriceLimit, formatShares, maxAveragePriceFor } from 
 import { useIdempotencyKey } from "../../lib/use-idempotency-key";
 import { useCurrentSuspended } from "../../organizations/OrganizationsContext";
 import { AMOUNT_RULE, AmountField, parseAmount } from "../wallet/AmountField";
-import { amountOf, isMarketNotOpen, OpenTradeNotice, OpenTradeWarning, SideChoice } from "./trade-parts";
+import { earlierTrades, orderOf, orderSignature } from "./sent-trades";
+import type { SentOrder } from "./sent-trades";
+import { amountOf, isMarketNotOpen, LapsedTradeNotice, OpenTradeNotice, OpenTradeWarning, SideChoice } from "./trade-parts";
 import type { OpenTrade } from "./trade-parts";
 
 /**
@@ -45,9 +47,6 @@ function adviceFor(error: unknown) {
   }
 }
 
-/** What makes two orders the same one; an Idempotency-Key belongs to it. */
-const signatureOf = (request: OrderRequest): string => `${request.side}:${request.amount}:${request.maxAveragePriceMicro}`;
-
 interface BuyFormProps {
   marketId: string;
   /** Trading says the market is not open (it closed meanwhile): the page reads the market again. */
@@ -64,7 +63,8 @@ interface BuyFormProps {
  * A trader buys YES or NO shares for whole credits in two steps: a quote (what the cheapest offers give for that amount),
  * then the order. The order carries an Idempotency-Key and a price limit of the quoted average plus 1 %: when the offers
  * moved in between, trading refuses instead of charging more, and the form shows the new quote. An order whose answer was
- * lost stays listed, to be sent again as it was under the same key, also while the trader asks for other quotes.
+ * lost stays listed, to be sent again as it was under the same key, also while the trader asks for other quotes and after
+ * a reload.
  */
 export function BuyForm({ marketId, onMarketChanged, onTraded, open, onUnsettled }: BuyFormProps) {
   const api = useApi();
@@ -79,7 +79,9 @@ export function BuyForm({ marketId, onMarketChanged, onTraded, open, onUnsettled
   // The side is kept for the amount the offers can take, which holds for that side only.
   const [failure, setFailure] = useState<{ step: "quote" | "buy"; error: unknown; side: Side } | null>(null);
   const [order, setOrder] = useState<{ data: Order; repeated: boolean } | null>(null);
-  const [openOrders, setOpenOrders] = useState<OpenTrade<OrderRequest>[]>([]);
+  const [openOrders, setOpenOrders] = useState<OpenTrade<SentOrder>[]>(() => earlierTrades(keys.openSignatures(), marketId, orderOf));
+  // The key of the one to be sent again was gone.
+  const [lapsed, setLapsed] = useState(false);
   // The last request was one of those: what became of it is still told when trading has ended meanwhile.
   const [resent, setResent] = useState(false);
   // Trading still quotes for a suspended organization, but refuses its orders.
@@ -88,7 +90,7 @@ export function BuyForm({ marketId, onMarketChanged, onTraded, open, onUnsettled
   const heading = useRef<HTMLHeadingElement>(null);
   useFocusBack(busy !== null, open ? quoteButton : heading);
 
-  const unsettled = busy === "buy" || openOrders.length > 0 || (!open && order !== null) || (resent && (failure !== null || priceMoved));
+  const unsettled = busy === "buy" || openOrders.length > 0 || (!open && order !== null) || lapsed || (resent && (failure !== null || priceMoved));
   useEffect(() => onUnsettled(unsettled), [unsettled, onUnsettled]);
 
   const amount = parseAmount(amountText);
@@ -120,6 +122,7 @@ export function BuyForm({ marketId, onMarketChanged, onTraded, open, onUnsettled
     setOrder(null);
     setPriceMoved(false);
     setResent(false);
+    setLapsed(false);
   }
 
   async function askQuote(event: FormEvent) {
@@ -137,11 +140,24 @@ export function BuyForm({ marketId, onMarketChanged, onTraded, open, onUnsettled
     await quoteFor(forSide, most);
   }
 
-  async function buy(request: OrderRequest) {
-    const signature = signatureOf(request);
-    const withoutThis = (orders: OpenTrade<OrderRequest>[]) => orders.filter((other) => other.signature !== signature);
+  function forget(signature: string) {
+    keys.forget(signature);
+    setOpenOrders((orders) => orders.filter((other) => other.signature !== signature));
+    // The button that was pressed goes.
+    heading.current?.focus();
+  }
+
+  async function buy(request: SentOrder) {
+    const signature = orderSignature(request);
+    const withoutThis = (orders: OpenTrade<SentOrder>[]) => orders.filter((other) => other.signature !== signature);
+    const repeat = openOrders.some((other) => other.signature === signature);
     startOver();
-    setResent(openOrders.some((other) => other.signature === signature));
+    if (repeat && !keys.holds(signature)) {
+      forget(signature);
+      setLapsed(true);
+      return;
+    }
+    setResent(repeat);
     setBusy("buy");
     try {
       const { data, status } = await placeOrder(api, request, keys.keyFor(signature));
@@ -209,7 +225,7 @@ export function BuyForm({ marketId, onMarketChanged, onTraded, open, onUnsettled
       ) : null}
       {shownQuote && next ? (
         <div className={`quote quote-${shownQuote.side.toLowerCase()}`}>
-          {openOrders.length > 0 ? <OpenTradeWarning kind="order" same={openOrders.some(({ signature }) => signature === signatureOf(next))} /> : null}
+          {openOrders.length > 0 ? <OpenTradeWarning kind="order" same={openOrders.some(({ signature }) => signature === orderSignature(next))} /> : null}
           <dl className="stats stats-compact">
             <Stat label="Shares">
               {formatShares(shownQuote.sharesMicro)} {shownQuote.side}
@@ -239,11 +255,14 @@ export function BuyForm({ marketId, onMarketChanged, onTraded, open, onUnsettled
           key={signature}
           what={`you bought ${request.side} for ${formatCredits(request.amount)}`}
           kind="order"
+          limit={`at an average price of at most ${formatPriceLimit(request.maxAveragePriceMicro)}`}
           error={error}
           disabled={busy !== null}
           onRepeat={() => void buy(request)}
+          onForget={() => forget(signature)}
         />
       ))}
+      {lapsed ? <LapsedTradeNotice kind="order" /> : null}
       {failure ? <ProblemDisplay error={failure.error} heading={failure.step === "quote" ? "No quote" : "Nothing was bought"} /> : null}
       {failure && limit !== null && limit > 0 ? (
         <>

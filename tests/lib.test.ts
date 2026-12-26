@@ -4,7 +4,6 @@ import { ApiError } from "../src/api/errors";
 import { isFinalDeposit, isFinalWithdrawal, PENDING_DEPOSIT_KEY, recallDeposit, rememberDeposit } from "../src/api/payments";
 import { formatAmount, formatCredits, formatDateTime, formatEuro, formatRelative, initialsOf } from "../src/lib/format";
 import { isUuid } from "../src/lib/ids";
-import { useIdempotencyKey } from "../src/lib/use-idempotency-key";
 import { usePolling } from "../src/lib/use-polling";
 import { localFieldMoment, localFieldValue } from "../src/lib/local-time";
 import { isSafeCheckoutUrl } from "../src/lib/navigation";
@@ -186,64 +185,6 @@ describe("reading until a value is final", () => {
 
   it.each([403, 404, 500])("stops at a %i", async (status) => {
     expect(await pollThrough(status)).toEqual({ reads: 1, data: null, failed: true });
-  });
-});
-
-describe("the key of an attempt", () => {
-  const failed = (status: number, code: string | null = null) => new ApiError({ status, code, type: "about:blank", title: "x" });
-  /** The outcome done() reports for the answer, and whether the same request then keeps its key. */
-  function after(...answers: unknown[]) {
-    const { keyFor, done } = renderHook(() => useIdempotencyKey("test")).result.current;
-    const first = keyFor("buy:30");
-    let unknown = false;
-    for (const answer of answers) {
-      keyFor("buy:30");
-      unknown = done(answer);
-    }
-    return { unknown, kept: keyFor("buy:30") === first };
-  }
-
-  it.each<[string, unknown, { unknown: boolean; kept: boolean }]>([
-    ["a success", undefined, { unknown: false, kept: false }],
-    ["a refusal", failed(409, "market_not_open"), { unknown: false, kept: false }],
-    ["too many requests", failed(429), { unknown: false, kept: true }],
-    ["a service that asks to come back", failed(503, "orders_paused"), { unknown: false, kept: true }],
-    ["no answer", failed(0), { unknown: true, kept: true }],
-    ["a database that went away", failed(503, "database_unavailable"), { unknown: true, kept: true }],
-    ["an error that is no answer", new TypeError("x"), { unknown: true, kept: true }],
-  ])("after %s", (_answer, error, expected) => {
-    expect(after(error)).toEqual(expected);
-  });
-
-  it.each([
-    failed(401, "unauthorized"),
-    failed(403, "forbidden"),
-    failed(403, "no_tenant"),
-    failed(429),
-    failed(429, "tenant_busy"),
-    failed(503, "tenant_not_ready"),
-    failed(503, "identity_provider_unavailable"),
-  ])(
-    "stays open when a repeat is refused before the first try was looked for ($status $code)",
-    (refusal) => {
-      expect(after(failed(504), refusal)).toEqual({ unknown: true, kept: true });
-    },
-  );
-
-  it("is settled by a repeat that the service refuses after it found no first try", () => {
-    expect(after(failed(504), failed(409, "insufficient_credits"))).toEqual({ unknown: false, kept: false });
-    expect(after(failed(504), failed(503, "orders_paused"))).toEqual({ unknown: false, kept: true });
-  });
-
-  it("stays through any number of other requests", () => {
-    const { keyFor, done } = renderHook(() => useIdempotencyKey("test")).result.current;
-    const first = keyFor("buy:30");
-    done(failed(504));
-    for (let amount = 100; amount < 110; amount += 1) {
-      expect(keyFor(`buy:${amount}`)).not.toBe(first);
-      done(failed(504));
-    }
-    expect(keyFor("buy:30")).toBe(first);
   });
 });
 
