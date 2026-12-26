@@ -45,6 +45,9 @@ spec:
             {{- include "web.containerSecurityContext" . | nindent 12 }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
+          env:
+            # In full: nginx knows no search domains.
+            - { name: CHANCE_PEERS, value: "{{ include "web.fullname" . }}-pods.{{ .Release.Namespace }}.svc.cluster.local" }
           ports:
             - { name: http, containerPort: {{ .Values.service.port }}, protocol: TCP }
           volumeMounts:

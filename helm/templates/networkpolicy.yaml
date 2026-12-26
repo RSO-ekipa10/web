@@ -19,6 +19,10 @@ spec:
             matchLabels: {{- toYaml .Values.networkPolicy.gatewayNamespaceLabels | nindent 14 }}
           podSelector:
             matchLabels: {{- toYaml .Values.networkPolicy.gatewayPodLabels | nindent 14 }}
+        # Its own Pods, for the files of another version.
+        - podSelector:
+            matchLabels:
+              {{- include "web.selectorLabels" . | nindent 14 }}
         # The smoke test of this release.
         - podSelector:
             matchLabels:

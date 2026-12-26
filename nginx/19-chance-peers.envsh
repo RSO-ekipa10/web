@@ -1,0 +1,15 @@
+#!/bin/sh
+# Sourced like 18-chance-csp.envsh. CHANCE_PEERS is a name that stands for all Pods of this service (the chart's headless
+# Service), so that one version finds the files of the other during an update. Empty where there are no other Pods.
+case ${CHANCE_PEERS:-} in
+    *[!a-z0-9.-]*)
+        echo "19-chance-peers.envsh: CHANCE_PEERS has to be a host name" >&2
+        exit 1
+        ;;
+esac
+export CHANCE_PEERS="${CHANCE_PEERS:-}"
+
+# nginx looks the name up while it runs, and wants to be told where.
+chance_resolver=$(sed -n -E 's/^nameserver[[:space:]]+([0-9.]+)[[:space:]]*$/\1/p' /etc/resolv.conf | head -n 1)
+export CHANCE_RESOLVER="${chance_resolver:-127.0.0.1}"
+unset chance_resolver
