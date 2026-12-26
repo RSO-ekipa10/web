@@ -221,7 +221,7 @@ a sidebar; on a narrow one it folds behind a button, and closes on any move to a
 How the pages of the tenants, payments, trading, markets, market-data and audit services work: each reads and writes through the API client,
 shows a failure with `ProblemDisplay`, checks a form against the contract's limits before sending it, and keeps its
 buttons off while a request runs. A form or a question that takes the place of a button takes the focus and gives it
-back on Cancel, Escape or the answer (the row's or the section's own control when that button is gone), so the keyboard
+back on Cancel, Escape or the answer (the row's or the section's own control when that button is gone, the market's name when a resolution takes the whole section), so the keyboard
 never falls back to the start of the page (`lib/focus.ts`). A page that breaks while it renders is replaced by a message
 with a second try (`PageBoundary` in `routes/RouteView.tsx`); the menu and the other pages go on.
 

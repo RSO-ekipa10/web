@@ -12,6 +12,7 @@ import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { Stat } from "../../components/Stat";
 import { StatusMessage } from "../../components/StatusMessage";
 import { Time } from "../../components/Time";
+import { focusLost } from "../../lib/focus";
 import { formatCredits, formatRelative } from "../../lib/format";
 import { isUuid } from "../../lib/ids";
 import { formatStartingPrice, noStartingPrice, startingPriceMicro } from "../../lib/units";
@@ -81,6 +82,7 @@ export function MarketPage() {
   const [unsettledIn, setUnsettledIn] = useState<string | null>(null);
   const openingReads = useRef(0);
   const noticeRef = useRef<HTMLParagraphElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const reload = useCallback(() => {
     setLoaded((previous) => ({ ...previous, loading: true }));
     setRound((value) => value + 1);
@@ -138,6 +140,15 @@ export function MarketPage() {
     wasTrading.current = trading;
   }, [trading]);
 
+  // A resolution takes "Run the market" away, and a read after a lost answer the button that was pressed: the focus goes to
+  // the market's name. Not while a market opens: that status moves by itself, and nothing was pressed.
+  const statusBefore = useRef(status);
+  useEffect(() => {
+    const before = statusBefore.current;
+    statusBefore.current = status;
+    if ((before === "open" || before === "closed") && status !== before && focusLost()) headingRef.current?.focus();
+  }, [status]);
+
   const malformed = !isUuid(marketId);
   if (!market || malformed) {
     if (loading && !malformed) return <StatusMessage>Loading the market...</StatusMessage>;
@@ -179,7 +190,9 @@ export function MarketPage() {
         All markets
       </Link>
       <div className="market-header">
-        <h1>{market.question}</h1>
+        <h1 ref={headingRef} tabIndex={-1}>
+          {market.question}
+        </h1>
         {market.description ? <p className="market-description">{market.description}</p> : null}
         {market.status === "open" || market.status === "draft" ? (
           <p className="market-meta">

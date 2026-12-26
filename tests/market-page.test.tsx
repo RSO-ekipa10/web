@@ -289,6 +289,8 @@ describe("running a market", () => {
     expect(await screen.findByText("Resolved: NO")).toBeInTheDocument();
     expect(outcomes).toEqual([{ outcome: "NO" }]);
     expect(screen.queryByRole("region", { name: "Run the market" })).not.toBeInTheDocument();
+    // The section went with the button; the keyboard goes on from the market's name.
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
   });
 
   it("cancels a market whose question cannot be answered, after saying who gets what back", async () => {

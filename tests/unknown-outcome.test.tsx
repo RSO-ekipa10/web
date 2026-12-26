@@ -366,6 +366,8 @@ describe("an admin action whose answer was lost", () => {
     expect(await screen.findByText("The answer was lost, but the market has moved on: its status is now Closed.")).toHaveAttribute("role", "status");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Resolve as YES" })).toBeInTheDocument();
+    // The button that was pressed went with the read.
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
   });
 
   it("is not called undone when the repeat finds the market in another state", async () => {
