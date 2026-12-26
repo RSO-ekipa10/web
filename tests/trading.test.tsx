@@ -2,9 +2,9 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Market } from "../src/api/markets";
-import type { Order, OrderRequest, Quote } from "../src/api/trading";
+import type { OrderRequest } from "../src/api/trading";
 import { contractHandler, problem, reply, unavailable } from "./support/contract";
-import { market, MARKET_ID, organization, portfolio, quietHandlers, tenantAdminOidc, traderOidc } from "./support/fixtures";
+import { market, MARKET_ID, order, organization, portfolio, quietHandlers, quote, tenantAdminOidc, traderOidc } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
@@ -13,37 +13,6 @@ const PATH = `/markets/${MARKET_ID}`;
 const keyOf = (request: Request) => request.headers.get("Idempotency-Key") ?? "";
 
 beforeEach(() => server.use(...quietHandlers()));
-
-/** 30 credits of YES at the offers 0.61 and 0.62, as the demo's market maker quotes a fresh market. */
-const quote = (overrides: Partial<Quote> = {}): Quote => ({
-  marketId: MARKET_ID,
-  side: "YES",
-  amount: 30,
-  sharesMicro: 48_950_000,
-  costMicro: 30_000_000,
-  averagePriceMicro: 612_870,
-  worstPriceMicro: 620_000,
-  fills: [
-    { priceMicro: 610_000, sharesMicro: 24_590_000, costMicro: 15_000_000 },
-    { priceMicro: 620_000, sharesMicro: 24_360_000, costMicro: 15_000_000 },
-  ],
-  tradeSequence: 0,
-  quotedAt: "2026-12-12T10:00:00Z",
-  ...overrides,
-});
-
-const order = (overrides: Partial<Order> = {}): Order => {
-  const { quotedAt: _quotedAt, ...priced } = quote();
-  return {
-    ...priced,
-    tradeId: "01a26b00-0000-7000-8000-00000000b001",
-    tradeSequence: 1,
-    executedAt: "2026-12-12T10:00:01Z",
-    balanceMicro: 2_470_000_000,
-    position: { marketId: MARKET_ID, yesMicro: 48_950_000, noMicro: 0 },
-    ...overrides,
-  };
-};
 
 function showMarket(...reads: Market[]) {
   let count = 0;
@@ -329,6 +298,27 @@ describe("buying shares", () => {
     await askQuote("YES", "30");
     expect(await screen.findByRole("button", { name: "Buy YES for 30 credits" })).toBeDisabled();
     expect(orders).toBe(0);
+  });
+
+  it("works from the keyboard: the focus comes back to the form after the quote and after the buy", async () => {
+    showMarket(market());
+    server.use(
+      contractHandler("getQuote", () => reply(200, quote())),
+      contractHandler("placeOrder", () => reply(201, order())),
+    );
+    renderApp({ user: traderOidc(), path: PATH });
+    const user = typing();
+    const region = within(await form());
+    await user.click(region.getByLabelText("Credits to spend"));
+    await user.keyboard("30{Enter}");
+    const buyButton = await region.findByRole("button", { name: "Buy YES for 30 credits" });
+    // Enter left the focus in the field, which was off meanwhile.
+    await waitFor(() => expect(region.getByRole("button", { name: "Get a quote" })).toHaveFocus());
+    await user.tab();
+    expect(buyButton).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(await region.findByText(/You bought/)).toHaveAttribute("role", "status");
+    await waitFor(() => expect(region.getByRole("button", { name: "Get a quote" })).toHaveFocus());
   });
 
   it("offers no buying to a tenant admin, who runs the market instead", async () => {

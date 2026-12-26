@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router";
 import { useApi } from "../../api/ApiContext";
@@ -9,28 +9,19 @@ import { useBalanceSignal } from "../../components/BalanceContext";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { Stat } from "../../components/Stat";
 import { StatusMessage } from "../../components/StatusMessage";
+import { useFocusBack } from "../../lib/focus";
 import { formatCredits, formatMicro, formatMicroCredits } from "../../lib/format";
 import { formatPrice, formatPriceLimit, formatShares, maxAveragePriceFor } from "../../lib/units";
 import { outcomeOpen, useIdempotencyKey } from "../../lib/use-idempotency-key";
 import { useCurrentSuspended } from "../../organizations/OrganizationsContext";
 import { AMOUNT_RULE, AmountField, parseAmount } from "../wallet/AmountField";
-
-const SIDES: readonly Side[] = ["YES", "NO"];
+import { amountOf, isMarketNotOpen, SideChoice } from "./trade-parts";
 
 /**
  * Amounts one tap away; any other is typed. Small, because the market maker's offers on a market funded with 1,000
  * credits take only about 60 credits a side.
  */
 export const QUICK_AMOUNTS: readonly number[] = [10, 20, 30, 50];
-
-const isMarketNotOpen = (error: unknown): boolean => error instanceof ApiError && error.code === "market_not_open";
-
-/** The most credits the offers take now, from an insufficient_liquidity answer; null when it does not say. */
-function liquidityLimitOf(error: unknown): number | null {
-  if (!(error instanceof ApiError) || error.code !== "insufficient_liquidity") return null;
-  const most = error.extensions["maxAmount"];
-  return typeof most === "number" && Number.isSafeInteger(most) && most >= 0 ? most : null;
-}
 
 /** What the trader can do about a refusal; the problem display gives trading's own words. */
 function adviceFor(error: unknown) {
@@ -80,6 +71,8 @@ export function BuyForm({ marketId, onMarketChanged }: BuyFormProps) {
   const [order, setOrder] = useState<Order | null>(null);
   // Trading still quotes for a suspended organization, but refuses its orders.
   const suspended = useCurrentSuspended();
+  const quoteButton = useRef<HTMLButtonElement>(null);
+  useFocusBack(busy !== null, quoteButton);
 
   const amount = parseAmount(amountText);
   const changeAmount = (value: string) => {
@@ -156,20 +149,13 @@ export function BuyForm({ marketId, onMarketChanged }: BuyFormProps) {
   }
 
   const advice = failure ? adviceFor(failure.error) : null;
-  const limit = failure ? liquidityLimitOf(failure.error) : null;
+  const limit = failure ? amountOf(failure.error, "insufficient_liquidity", "maxAmount") : null;
   return (
     <section className="card ticket" aria-labelledby="buy-heading" aria-busy={busy !== null}>
       <h2 id="buy-heading">Buy shares</h2>
       {suspended ? <p className="hint">No buying while the organization is suspended. Quotes still work.</p> : null}
       <form noValidate onSubmit={(event) => void askQuote(event)}>
-        <fieldset className="side-choice">
-          <legend>Side</legend>
-          {SIDES.map((value) => (
-            <label key={value} className={`side side-${value.toLowerCase()}`}>
-              <input type="radio" name="buy-side" value={value} checked={side === value} disabled={busy !== null} onChange={() => setSide(value)} /> {value}
-            </label>
-          ))}
-        </fieldset>
+        <SideChoice name="buy-side" value={side} disabled={busy !== null} onChange={setSide} />
         <AmountField id="buy-amount" label="Credits to spend" value={amountText} error={fieldError} disabled={busy !== null} onChange={changeAmount} />
         <div className="quick-amounts" role="group" aria-label="Quick amounts">
           {QUICK_AMOUNTS.map((value) => (
@@ -178,7 +164,7 @@ export function BuyForm({ marketId, onMarketChanged }: BuyFormProps) {
             </button>
           ))}
         </div>
-        <button type="submit" className="button button-quiet button-block" disabled={busy !== null}>
+        <button type="submit" className="button button-quiet button-block" ref={quoteButton} disabled={busy !== null}>
           Get a quote
         </button>
       </form>

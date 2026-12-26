@@ -63,3 +63,23 @@ export function formatShares(micro: number): string {
   const hundredths = Math.floor(micro / 10_000);
   return `${Math.floor(hundredths / 100).toLocaleString("en-US")}.${String(hundredths % 100).padStart(2, "0")}`;
 }
+
+/** "12", "12.5" or ".5" shares in micro-units, more than none and with at most six decimals; null for anything else. */
+export function parseShares(text: string): number | null {
+  const match = /^(\d*)(?:\.(\d{1,6}))?$/.exec(text.trim());
+  if (!match) return null;
+  const micro = Number(match[1]) * 1_000_000 + Number((match[2] ?? "").padEnd(6, "0"));
+  return micro > 0 && Number.isSafeInteger(micro) ? micro : null;
+}
+
+/** Every micro-share as text that parseShares reads back: 131,578,947 is "131.578947", 48,950,000 is "48.95". */
+export function sharesText(micro: number): string {
+  const fraction = micro % 1_000_000;
+  const whole = String((micro - fraction) / 1_000_000);
+  return fraction === 0 ? whole : `${whole}.${String(fraction).padStart(6, "0").replace(/0+$/, "")}`;
+}
+
+/** The least a sale quoted at `proceedsMicro` may bring: one percent below, rounded down, and never nothing. */
+export function minProceedsFor(proceedsMicro: number): number {
+  return Math.max(1, proceedsMicro - Math.ceil((proceedsMicro * PRICE_TOLERANCE_PERCENT) / 100));
+}

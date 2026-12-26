@@ -268,7 +268,7 @@ td .pill {
   }
 }
 
-/* In the buy form: a receipt, one figure per line. */
+/* Beside a market: a receipt, one figure per line. */
 .stats-compact {
   grid-template-columns: 1fr;
   gap: 0;
@@ -561,17 +561,21 @@ td .pill {
 }
 
 @media (min-width: 64rem) {
-  .market-layout-buying {
+  .market-layout-trading {
     grid-template-columns: minmax(0, 1fr) 20rem;
-  }
-
-  .market-side {
-    position: sticky;
-    top: 2rem;
   }
 }
 
-/* The buy form */
+/* What a trader holds, buying and selling */
+
+.market-side {
+  display: grid;
+  gap: 1rem;
+}
+
+.market-side > .card {
+  margin: 0;
+}
 
 .ticket h2 {
   margin-bottom: 1rem;
