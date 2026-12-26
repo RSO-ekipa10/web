@@ -14,6 +14,7 @@ function adviceFor(error: unknown): string | null {
   if (!(error instanceof ApiError)) return null;
   if (error.status === 404) return "The link ended in the meantime. Ask the person who sent it for a new one.";
   if (error.code === "tenant_suspended") return "The link works again once the platform operator reactivates the organization.";
+  if (error.code === "share_links_not_enabled") return "Ask an admin of the organization for an invite code instead.";
   if (error.code === "share_link_not_permitted") return "Ask the person who sent it for a link to your address.";
   return null;
 }
