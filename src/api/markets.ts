@@ -6,7 +6,7 @@ import type { ApiClient, Page } from "./types";
 export const MARKET_STATUSES = ["draft", "opening", "open", "closed", "resolved"] as const;
 export type MarketStatus = (typeof MARKET_STATUSES)[number];
 
-/** INVALID: the question could not be answered. No side won, and trading gives the traders back what they paid. */
+/** INVALID: the question could not be answered. No side won, and trading gives the traders back what they paid less what their sales brought. */
 export type Outcome = "YES" | "NO" | "INVALID";
 
 /** Whom a share link is for: the organization's members, the verified e-mail addresses on its list, or anybody. */

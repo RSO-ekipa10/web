@@ -1,10 +1,11 @@
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../src/api/errors";
 import { isFinalDeposit, isFinalWithdrawal, PENDING_DEPOSIT_KEY, recallDeposit, rememberDeposit } from "../src/api/payments";
 import { formatAmount, formatCredits, formatDateTime, formatEuro, formatRelative, initialsOf } from "../src/lib/format";
 import { isUuid } from "../src/lib/ids";
 import { useIdempotencyKey } from "../src/lib/use-idempotency-key";
+import { usePolling } from "../src/lib/use-polling";
 import { localFieldMoment, localFieldValue } from "../src/lib/local-time";
 import { isSafeCheckoutUrl } from "../src/lib/navigation";
 import { parseWholeNumber } from "../src/lib/numbers";
@@ -164,6 +165,27 @@ describe("ids and addresses", () => {
     expect(pathAfterSwitch("/markets", "", config)).toBe("/markets");
     expect(pathAfterSwitch("/wallet", "?tab=withdraw", config)).toBe("/wallet?tab=withdraw");
     expect(pathAfterSwitch("/profile", "", config)).toBe("/profile");
+  });
+});
+
+describe("reading until a value is final", () => {
+  /** A first read that fails with this status, then the final value; polled for ten intervals. */
+  async function pollThrough(status: number) {
+    vi.useFakeTimers();
+    const load = vi.fn<() => Promise<string>>().mockResolvedValue("done").mockRejectedValueOnce(new ApiError({ status, type: "about:blank", title: "x" }));
+    // Both stay the same functions: a new one starts the polling over.
+    const isDone = (value: string) => value === "done";
+    const { result } = renderHook(() => usePolling({ load, isDone, intervalMs: 1000, maxAttempts: 5 }));
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    return { reads: load.mock.calls.length, data: result.current.data, failed: result.current.error !== null };
+  }
+
+  it.each([0, 429, 502, 503, 504])("goes on after a %i", async (status) => {
+    expect(await pollThrough(status)).toEqual({ reads: 2, data: "done", failed: false });
+  });
+
+  it.each([403, 404, 500])("stops at a %i", async (status) => {
+    expect(await pollThrough(status)).toEqual({ reads: 1, data: null, failed: true });
   });
 });
 

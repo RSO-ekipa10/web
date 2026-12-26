@@ -1,11 +1,12 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Market } from "../src/api/markets";
 import { BALANCE_RECHECK_PAUSES_MS } from "../src/components/BalanceContext";
 import { OPENING_FAST_READS, OPENING_POLL_MS, OPENING_SLOW_POLL_MS } from "../src/pages/markets/MarketPage";
 import { useFakeClock } from "./support/clock";
-import { contractHandler, problem, reply, unavailable } from "./support/contract";
+import { API_BASE, contractHandler, problem, reply, unavailable } from "./support/contract";
 import { market, MARKET_ID, organization, portfolio, quietHandlers, tenantAdminOidc, traderOidc } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
@@ -71,7 +72,7 @@ describe("the market page", () => {
     [
       "cancelled",
       market({ status: "resolved", outcome: "INVALID", closedAt: "2027-03-31T12:00:00Z", resolvedAt: "2027-04-01T09:00:00Z", version: 4 }),
-      "Trading has ended. The question could not be answered, so no side won, and what you paid for your shares comes back into your balance",
+      "Trading has ended. The question could not be answered, so no side won, and what you paid for shares, less what you got for those you sold, comes back into your balance. If sales at a profit left the market with too little for that, every refund is cut by the same share.",
     ],
   ])("tells a trader where the payout of a %s market goes", async (_status, ended, text) => {
     marketReads(ended);
@@ -247,6 +248,25 @@ describe("running a market", () => {
     expect(screen.getByText(/This page checks again by itself/)).toBeInTheDocument();
   });
 
+  it.each([502, 504])("follows an opening through the gateway's own %i", async (status) => {
+    useFakeClock();
+    let reads = 0;
+    // Plain msw: the gateway's answers are in no contract.
+    server.use(
+      http.get(`${API_BASE}/v1/markets/${MARKET_ID}`, () => {
+        reads += 1;
+        return reads === 2 ? new HttpResponse("Bad Gateway", { status }) : reply(200, reads === 1 ? market({ status: "opening" }) : market());
+      }),
+    );
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    expect(await screen.findByText(/Trading is taking the funding/)).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(OPENING_POLL_MS));
+    expect(await screen.findByText("Could not read the market again")).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(OPENING_POLL_MS));
+    expect(await screen.findByRole("button", { name: "Close trading" })).toBeInTheDocument();
+    expect(screen.queryByText("Could not read the market again")).not.toBeInTheDocument();
+  });
+
   it("explains a draft its creator cannot fund, and shows it as a draft again", async () => {
     const reads = marketReads(draft());
     server.use(
@@ -289,6 +309,35 @@ describe("running a market", () => {
     expect(await screen.findByText("Resolved: NO")).toBeInTheDocument();
     expect(outcomes).toEqual([{ outcome: "NO" }]);
     expect(screen.queryByRole("region", { name: "Run the market" })).not.toBeInTheDocument();
+    // The section went with the button; the keyboard goes on from the market's name.
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).toHaveFocus());
+  });
+
+  it("cancels a market whose question cannot be answered, after saying who gets what back", async () => {
+    const outcomes: unknown[] = [];
+    const closed = market({ status: "closed", closedAt: "2027-03-31T12:00:00Z", version: 3 });
+    marketReads(closed);
+    server.use(
+      contractHandler("resolveMarket", ({ body }) => {
+        outcomes.push(body);
+        return reply(200, { ...closed, status: "resolved", outcome: "INVALID", resolvedAt: "2027-04-01T09:00:00Z", version: 4 });
+      }),
+    );
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    const user = typing();
+
+    await user.click(within(await actions()).getByRole("button", { name: "Resolve as INVALID" }));
+    const confirm = screen.getByRole("group", { name: "Confirm" });
+    expect(confirm).toHaveTextContent("each trader gets back what they paid for shares, less what they got for those they sold, and what is left goes to the market's creator");
+    expect(confirm).not.toHaveTextContent("pays one credit");
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Resolve as INVALID" })).toHaveFocus();
+    expect(outcomes).toEqual([]);
+
+    await user.keyboard("{Enter}");
+    await user.click(within(screen.getByRole("group", { name: "Confirm" })).getByRole("button", { name: "Resolve as INVALID" }));
+    expect(await screen.findByText("Resolved: INVALID")).toBeInTheDocument();
+    expect(outcomes).toEqual([{ outcome: "INVALID" }]);
   });
 
   it("moves the focus into the question, back to its button on Cancel or Escape, and to the heading once the market moved on", async () => {
@@ -313,7 +362,7 @@ describe("running a market", () => {
     await user.keyboard("{Enter}");
     await user.keyboard("{Enter}");
     expect(await screen.findByText("Closed", { selector: "dd" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Run the market" })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Run the market" })).toHaveFocus());
   });
 
   it("reads the balance after a resolution until trading has paid out, then stops", async () => {
@@ -380,7 +429,7 @@ describe("running a market", () => {
 
   it.each([
     ["opening a draft", draft(), ["Open the market"]],
-    ["resolving a closed market", market({ status: "closed", closedAt: "2027-03-31T12:00:00Z", version: 3 }), ["Resolve as YES", "Resolve as NO"]],
+    ["resolving a closed market", market({ status: "closed", closedAt: "2027-03-31T12:00:00Z", version: 3 }), ["Resolve as YES", "Resolve as NO", "Resolve as INVALID"]],
   ])("disables %s too while the organization is suspended", async (_case, shown, names) => {
     server.use(contractHandler("listMyOrganizations", () => reply(200, { items: [organization({ role: "tenant-admin", status: "suspended" })], nextCursor: null, identityPending: false })));
     marketReads(shown);
