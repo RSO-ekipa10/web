@@ -7,10 +7,10 @@ import { MembersPage } from "../pages/admin/MembersPage";
 import { AuditPage } from "../pages/audit/AuditPage";
 import { CreateOrganizationPage } from "../pages/CreateOrganizationPage";
 import { JoinPage } from "../pages/JoinPage";
+import { MarketDataPage } from "../pages/markets/MarketDataPage";
 import { MarketPage } from "../pages/markets/MarketPage";
 import { MarketsPage } from "../pages/markets/MarketsPage";
 import { PortfolioPage } from "../pages/markets/PortfolioPage";
-import { OwnedElsewherePage } from "../pages/OwnedElsewherePage";
 import { PlatformTenantsPage } from "../pages/platform/PlatformTenantsPage";
 import { ProfilePage } from "../pages/ProfilePage";
 import { SharePage } from "../pages/share/SharePage";
@@ -43,8 +43,6 @@ export interface AppRoute {
 const TRADING: RouteAccess = { roles: ["trader", "tenant-admin"], tenant: "required" };
 const TENANT_ADMIN: RouteAccess = { roles: ["tenant-admin"], tenant: "required" };
 const PLATFORM_ADMIN: RouteAccess = { roles: ["platform-admin"] };
-
-const placeholder = (title: string, coming: string) => <OwnedElsewherePage title={title} coming={coming} />;
 
 /**
  * Every page and who may open it: the router, the menu and the guard all read this one list. The gateway keeps
@@ -96,7 +94,7 @@ export function buildRoutes(config: AppConfig): AppRoute[] {
       title: "Market data",
       access: TRADING,
       nav: { label: "Market data", order: 50, section: "trading", icon: "market-data" },
-      element: placeholder("Market data", "Price history and charts of the markets"),
+      element: <MarketDataPage />,
     },
 
     // The wallet and the two pages the payment provider sends the buyer back to.

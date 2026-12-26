@@ -288,13 +288,6 @@ describe("the guard", () => {
     await titled("Audit log");
   });
 
-  it("says what is coming on a page that is not built yet", async () => {
-    renderApp({ user: traderOidc(), path: "/market-data" });
-    expect(await heading("Market data")).toBeInTheDocument();
-    expect(screen.getByText("Coming soon.").closest("p")).toHaveTextContent("Coming soon. Price history and charts of the markets will be here.");
-    await titled("Market data");
-  });
-
   it("points a user without a tenant to the invite code", async () => {
     renderApp({ user: newcomerOidc(), path: "/markets" });
     expect(await screen.findByRole("alert")).toHaveTextContent("This page is for members of a tenant.");

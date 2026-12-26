@@ -1,10 +1,9 @@
 import type { History } from "../../api/market-data";
 import { formatDateTime, formatMicro } from "../../lib/format";
 import { formatPrice } from "../../lib/units";
-import { priceLine } from "./price-line";
+import { linePath, plotY, priceLine } from "./price-line";
 import type { PricePoint } from "./price-line";
 
-const ONE_CREDIT = 1_000_000;
 /** From the top down, as the labels stand beside the plot. */
 const GRID = [1_000_000, 750_000, 500_000, 250_000, 0];
 const TABLE_ROWS = 50;
@@ -28,11 +27,6 @@ export function PriceChart({ history }: { history: History }) {
   const last = line.at(-1);
   if (!first || !last) return <p>There is no price to draw yet.</p>;
 
-  const span = Math.max(1, last.time - first.time);
-  const x = (time: number) => ((time - first.time) / span) * 100;
-  const y = (yesMicro: number) => 100 - (yesMicro / ONE_CREDIT) * 100;
-  const place = ({ time, yesMicro }: PricePoint) => `${x(time).toFixed(2)} ${y(yesMicro).toFixed(2)}`;
-
   return (
     <figure className="price-chart">
       <div className="chart-prices" aria-hidden="true">
@@ -42,11 +36,11 @@ export function PriceChart({ history }: { history: History }) {
       </div>
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label={describe(history, first, last)}>
         {GRID.map((price) => (
-          <line key={price} className="chart-grid" x1="0" x2="100" y1={y(price)} y2={y(price)} />
+          <line key={price} className="chart-grid" x1="0" x2="100" y1={plotY(price)} y2={plotY(price)} />
         ))}
-        <path className="chart-line" d={`M${line.map(place).join(" L")}`} />
+        <path className="chart-line" d={linePath(line)} />
         {/* A line of no length with round ends: a circle would stretch with the plot. */}
-        <path className="chart-end" d={`M${place(last)} h0`} />
+        <path className="chart-end" d={`M100 ${plotY(last.yesMicro).toFixed(2)} h0`} />
       </svg>
       <div className="chart-times" aria-hidden="true">
         <span>{when(first.time)}</span>
