@@ -5,6 +5,9 @@ export const SHARE_PATH = "/share";
 
 export const SHARE_READY_PATH = "/share/ready";
 
+/** Where "Skip to the content" leads on every page. On the link's page it is the one fragment that is no share link. */
+export const CONTENT_ANCHOR = "#main";
+
 /**
  * Where a join with a share link ends, once the session is in the new organization. Neither id is a secret; the
  * organization is there to tell when the session is in another one after all.

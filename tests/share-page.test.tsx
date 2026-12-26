@@ -425,6 +425,23 @@ describe("a share link of an organization the session is not in", () => {
     expect(await screen.findByRole("button", { name: "Switch to Globex" })).toBeEnabled();
   });
 
+  it("does not take a member of a suspended organization for a stranger while the memberships cannot be read", async () => {
+    let broken = true;
+    shows([], { organization: GLOBEX });
+    server.use(
+      contractHandler("listMyOrganizations", () =>
+        broken ? unavailable("database_unavailable") : reply(200, { items: [organization(), otherOrganization({ status: "suspended" })], nextCursor: null, identityPending: false }),
+      ),
+    );
+    renderApp({ user: traderOidc(), path: LINK, router });
+    expect(await screen.findByText("Your organizations could not be loaded")).toBeInTheDocument();
+    expect(screen.queryByText(/takes no new members/)).not.toBeInTheDocument();
+
+    broken = false;
+    await typing().click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Switch to Globex" })).toBeInTheDocument();
+  });
+
   it("tells a platform admin, who joins no organization, to use another account", async () => {
     shows(["join"], { organization: GLOBEX });
     renderApp({ user: platformAdminOidc(), path: LINK, router });
@@ -590,6 +607,22 @@ describe("the token of a share link", () => {
     await act(() => navigate("/share#half"));
     expect(await heading("This page needs a share link")).toBeInTheDocument();
     expect(restingToken()).toBeNull();
+  });
+
+  it("survives the way to the content, whose anchor is no share link", async () => {
+    const seen = shows(["trade"]);
+    let navigate!: NavigateFunction;
+    renderApp({ user: traderOidc(), path: LINK, router, onNavigate: (to) => (navigate = to) });
+    await heading(market().question);
+
+    const anchor = screen.getByRole("link", { name: "Skip to the content" }).getAttribute("href");
+    await act(() => navigate(`/share${anchor}`));
+    await settled();
+
+    expect(address()).toBe("/share#main");
+    expect(await heading(market().question)).toBeInTheDocument();
+    expect(restingToken()).toBe(SHARE_TOKEN);
+    expect(seen).toHaveLength(1);
   });
 
   it("is not lost to the organization picker, which has nothing to ask on this page", async () => {

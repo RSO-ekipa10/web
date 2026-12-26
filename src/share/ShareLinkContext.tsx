@@ -2,7 +2,7 @@ import { createContext, use, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { CALLBACK_PATH } from "../auth/oidc";
-import { forgetToken, restingToken, restToken, SHARE_PATH, tokenIn } from "./link";
+import { CONTENT_ANCHOR, forgetToken, restingToken, restToken, SHARE_PATH, tokenIn } from "./link";
 
 const ShareLinkContext = createContext<string | null>(null);
 
@@ -25,7 +25,7 @@ export function ShareLinkProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const onSharePage = pathname === SHARE_PATH;
   const keeps = onSharePage || pathname === CALLBACK_PATH;
-  const fragment = onSharePage && hash !== "" ? hash : null;
+  const fragment = onSharePage && hash !== "" && hash !== CONTENT_ANCHOR ? hash : null;
   const [link, setLink] = useState(() => ({ fragment, token: fragment !== null ? tokenIn(fragment) : keeps ? restingToken() : null }));
   // Another link pasted over the open page changes only the fragment, which loads nothing.
   if (fragment !== null && fragment !== link.fragment) setLink({ fragment, token: tokenIn(fragment) });

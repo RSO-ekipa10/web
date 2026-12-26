@@ -143,7 +143,7 @@ const NO_JOIN = "Platform admins run the platform and do not join organizations.
 
 function NextStep({ shared: { market, organization, next }, token }: { shared: SharedMarket; token: string }) {
   const { user } = useAuth();
-  const { organizations, loading } = useOrganizations();
+  const { organizations, loading, error, reload } = useOrganizations();
   const membership = currentOrganization(organizations, organization.alias);
   const name = organization.name ?? membership?.name ?? "the organization";
   const trading = market.status === "open" && !tradingEnded(market);
@@ -172,7 +172,21 @@ function NextStep({ shared: { market, organization, next }, token }: { shared: S
   // Until the memberships are read, a member in another session would be offered to join.
   if (loading) return <StatusMessage>Looking up your organizations...</StatusMessage>;
   if (membership) return <SwitchForLink organization={membership} />;
-  if (!next.includes("join")) return <p>{name} is suspended by the platform operator and takes no new members. Open the link again once it is reactivated.</p>;
+  if (!next.includes("join")) {
+    // Without the list a member would be told the same, and there is something to do: members of a suspended
+    // organization still read there. A join needs no such care, since it tells a member so.
+    if (error !== null) {
+      return (
+        <>
+          <ProblemDisplay error={error} heading="Your organizations could not be loaded" />
+          <button type="button" className="button" onClick={reload}>
+            Try again
+          </button>
+        </>
+      );
+    }
+    return <p>{name} is suspended by the platform operator and takes no new members. Open the link again once it is reactivated.</p>;
+  }
   if (hasAnyRole(user, ["platform-admin"])) return <p>{NO_JOIN}</p>;
   return <JoinByLink token={token} name={name} />;
 }
