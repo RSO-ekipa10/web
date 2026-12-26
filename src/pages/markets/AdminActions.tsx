@@ -13,7 +13,9 @@ import { formatCredits } from "../../lib/format";
 import { useCurrentSuspended } from "../../organizations/OrganizationsContext";
 import { MARKET_STATUS_LABELS, tradingEnded } from "./wording";
 
-type Action = { kind: "open" } | { kind: "close" } | { kind: "resolve"; outcome: Exclude<Outcome, "INVALID"> };
+type Action = { kind: "open" } | { kind: "close" } | { kind: "resolve"; outcome: Outcome };
+
+const OUTCOMES: readonly Outcome[] = ["YES", "NO", "INVALID"];
 
 const DONE_WORDS: Record<Action["kind"], string> = { open: "opened", close: "closed", resolve: "resolved" };
 
@@ -24,11 +26,17 @@ function question(action: Action, market: Market): string {
     case "close":
       return "Nobody can trade after closing. Resolve the market once the answer is known.";
     case "resolve":
+      // Trading's rule (ADR-060): the net payment comes back, in proportion when earlier sales left the market with less.
+      if (action.outcome === "INVALID") {
+        return "This cancels the market, for a question that cannot be answered. No share pays anything: each trader gets back what they paid for shares, less what they got for those they sold, and what is left goes to the market's creator. If sales at a profit have left too little for that, every refund is cut by the same share.";
+      }
       return `Every ${action.outcome} share pays one credit, the other side gets nothing, and what is left of the funding comes back to the market's creator.`;
   }
 }
 
 const confirmLabel = (action: Action): string => (action.kind === "open" ? "Open it" : action.kind === "close" ? "Close it" : `Resolve as ${action.outcome}`);
+
+const OUTCOME_BUTTONS: Readonly<Record<Outcome, string>> = { YES: "button button-yes", NO: "button button-no", INVALID: "button button-quiet" };
 
 /** Names the button that asks, so the focus can go back to it. */
 const keyOf = (action: Action): string => (action.kind === "resolve" ? `resolve-${action.outcome}` : action.kind);
@@ -66,7 +74,7 @@ interface AdminActionsProps {
 
 /**
  * A tenant admin takes a market through its life: open a draft (its creator's credits fund it; a 202 leaves it
- * "opening", which the page follows), close it, resolve it as YES or NO. None of these can be taken back, so each asks
+ * "opening", which the page follows), close it, resolve it as YES, NO or INVALID. None of these can be taken back, so each asks
  * first.
  */
 export function AdminActions({ market, userId, onChange, onStale }: AdminActionsProps) {
@@ -153,12 +161,11 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
   } else if (market.status === "closed") {
     buttons = (
       <>
-        <button type="button" className="button button-yes" data-action="resolve-YES" disabled={suspended} onClick={() => ask({ kind: "resolve", outcome: "YES" })}>
-          Resolve as YES
-        </button>
-        <button type="button" className="button button-no" data-action="resolve-NO" disabled={suspended} onClick={() => ask({ kind: "resolve", outcome: "NO" })}>
-          Resolve as NO
-        </button>
+        {OUTCOMES.map((outcome) => (
+          <button key={outcome} type="button" className={OUTCOME_BUTTONS[outcome]} data-action={`resolve-${outcome}`} disabled={suspended} onClick={() => ask({ kind: "resolve", outcome })}>
+            Resolve as {outcome}
+          </button>
+        ))}
       </>
     );
   }
@@ -182,7 +189,7 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
         <div role="group" aria-label="Confirm" className="confirm" onKeyDown={escape}>
           <p>{question(asking, market)}</p>
           <div className="actions">
-            <button type="button" className={`button${asking.kind === "resolve" ? ` button-${asking.outcome.toLowerCase()}` : ""}`} disabled={busy || suspended} onClick={() => void run(asking)}>
+            <button type="button" className={asking.kind === "resolve" && asking.outcome !== "INVALID" ? OUTCOME_BUTTONS[asking.outcome] : "button"} disabled={busy || suspended} onClick={() => void run(asking)}>
               {confirmLabel(asking)}
             </button>
             <button type="button" className="button button-quiet" disabled={busy} onClick={() => setAsking(null)}>

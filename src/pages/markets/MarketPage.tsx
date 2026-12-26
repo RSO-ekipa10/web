@@ -45,7 +45,7 @@ function traderNotice(market: Market, ended: boolean): ReactNode {
   if (market.status === "resolved" && market.outcome === "INVALID") {
     return (
       <>
-        Trading has ended. The question could not be answered, so no side won, and what you paid for your shares comes back into your balance, shown in{" "}
+        Trading has ended. The question could not be answered, so no side won, and what you paid for shares, less what you got for those you sold, comes back into your balance. If sales at a profit left the market with too little for that, every refund is cut by the same share. Your balance is in{" "}
         <Link to="/portfolio">your portfolio</Link>.
       </>
     );
