@@ -358,7 +358,7 @@ td .pill {
 
   .create-market > h2,
   .create-market > .field:nth-of-type(-n + 2),
-  .create-market > :is(.actions, p, .problem) {
+  .create-market > :is(.actions, p, .problem, .field-group) {
     grid-column: 1 / -1;
   }
 }
@@ -366,6 +366,22 @@ td .pill {
 .create-market input,
 .create-market textarea {
   width: 100%;
+}
+
+/* A group of checkboxes under its legend. */
+.choices {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  border: 0;
+}
+
+.choices legend {
+  margin-bottom: 0.3rem;
+  padding: 0;
+  font-size: 0.875rem;
+  font-weight: 500;
 }
 
 .back-link {

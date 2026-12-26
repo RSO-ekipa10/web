@@ -295,8 +295,63 @@ describe("making a market", () => {
         closeTime: new Date(closes).toISOString(),
         startingPrice: 0.35,
         fundingAmount: 1500,
+        sharing: { whoMayShare: "members", linkTypes: ["members"] },
       },
     ]);
+  });
+
+  describe("who may share it", () => {
+    const QUESTION = "Will the ECB cut its interest rates by 31 March 2027?";
+
+    /** Opens the form with a question, and collects the sharing of each draft it sends. */
+    async function formWithSharing() {
+      const sent: unknown[] = [];
+      server.use(
+        contractHandler("createMarket", ({ body }) => {
+          sent.push((body as CreateMarketRequest).sharing);
+          return reply(201, market({ status: "draft", version: 1, openedAt: null }), { headers: { Location: `/v1/markets/${MARKET_ID}` } });
+        }),
+        contractHandler("getMarket", () => reply(200, market({ status: "draft", version: 1, openedAt: null }))),
+      );
+      await openForm();
+      setValue("Question", QUESTION);
+      return sent;
+    }
+
+    it("sends the chosen people and kinds of link", async () => {
+      const sent = await formWithSharing();
+      const user = typing();
+      await user.selectOptions(field("Who may share it by link"), "Tenant admins only");
+      const kinds = within(screen.getByRole("group", { name: "A link may be for" }));
+      // Picked in another order than the service lists them.
+      await user.click(kinds.getByRole("checkbox", { name: "Everyone who has the link" }));
+      await user.click(kinds.getByRole("checkbox", { name: "Chosen people" }));
+      await user.click(kinds.getByRole("checkbox", { name: "Members of the organization" }));
+      await user.click(screen.getByRole("button", { name: "Make the draft" }));
+
+      await screen.findByRole("heading", { level: 1, name: QUESTION });
+      expect(sent).toEqual([{ whoMayShare: "admins", linkTypes: ["profiles", "everyone"] }]);
+    });
+
+    it("asks for no kind of link when nobody may share it", async () => {
+      const sent = await formWithSharing();
+      await typing().selectOptions(field("Who may share it by link"), "Nobody");
+      expect(screen.queryByRole("group", { name: "A link may be for" })).not.toBeInTheDocument();
+      await typing().click(screen.getByRole("button", { name: "Make the draft" }));
+
+      await screen.findByRole("heading", { level: 1, name: QUESTION });
+      expect(sent).toEqual([{ whoMayShare: "none", linkTypes: [] }]);
+    });
+
+    it("wants one kind of link when somebody may share it", async () => {
+      const sent = await formWithSharing();
+      await typing().click(screen.getByRole("checkbox", { name: "Members of the organization" }));
+      await typing().click(screen.getByRole("button", { name: "Make the draft" }));
+
+      expect(screen.getByRole("alert")).toHaveTextContent("Pick at least one, or let nobody share it.");
+      expect(screen.getByRole("group", { name: "A link may be for" })).toHaveAccessibleDescription("Pick at least one, or let nobody share it.");
+      expect(sent).toEqual([]);
+    });
   });
 
   it("shows the service's field errors under their fields", async () => {

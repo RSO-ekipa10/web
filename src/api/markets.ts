@@ -10,7 +10,8 @@ export type MarketStatus = (typeof MARKET_STATUSES)[number];
 export type Outcome = "YES" | "NO" | "INVALID";
 
 /** Whom a share link is for: the organization's members, the verified e-mail addresses on its list, or anybody. */
-export type LinkType = "members" | "profiles" | "everyone";
+export const LINK_TYPES = ["members", "profiles", "everyone"] as const;
+export type LinkType = (typeof LINK_TYPES)[number];
 
 export const LINK_TYPE_LABELS: Readonly<Record<LinkType, string>> = {
   members: "Members of the organization",
@@ -18,9 +19,11 @@ export const LINK_TYPE_LABELS: Readonly<Record<LinkType, string>> = {
   everyone: "Everyone who has the link",
 };
 
+export type WhoMayShare = "none" | "admins" | "members";
+
 /** Who may make share links of a market, and of which types; chosen with the market and fixed from then on. */
 export interface SharingPolicy {
-  whoMayShare: "none" | "admins" | "members";
+  whoMayShare: WhoMayShare;
   linkTypes: LinkType[];
 }
 
@@ -58,6 +61,7 @@ export interface CreateMarketRequest {
   closeTime: string;
   startingPrice: number;
   fundingAmount: number;
+  sharing: SharingPolicy;
 }
 
 // The service's rules (contract and its defaults); it checks them again.
