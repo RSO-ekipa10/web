@@ -1,8 +1,8 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
-import { contractHandler, reply, unavailable } from "./support/contract";
-import { portfolio, quietHandlers, tenantAdminOidc, traderOidc } from "./support/fixtures";
+import { contractHandler, pricesUnavailable, reply, unavailable } from "./support/contract";
+import { portfolio, pricedMarket, quietHandlers, tenantAdminOidc, traderOidc } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
@@ -100,5 +100,107 @@ describe("portfolio", () => {
     down = false;
     await typing().click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("You have not funded a market yet.")).toBeInTheDocument();
+  });
+});
+
+describe("the prices of the portfolio", () => {
+  const position = (overrides = {}) => ({ marketId: MARKET, yesMicro: 10_000_000, noMicro: 0, question: "Will it rain on Friday?", status: "open" as const, closeTime: "2099-12-20T12:00:00Z", ...overrides });
+  const rowOf = async (name: RegExp) => within(await screen.findByRole("table", { name: "The markets you hold shares in" })).findByRole("row", { name });
+
+  it("come in one request for all the markets with shares", async () => {
+    const asked: string[] = [];
+    server.use(
+      contractHandler("getPortfolio", () => reply(200, portfolio({ positions: [position(), position({ marketId: OTHER_MARKET, question: "Ship by March?" })] }))),
+      contractHandler("market-data:listMarkets", ({ query }) => {
+        asked.push(query.toString());
+        return reply(200, { items: [pricedMarket({ marketId: MARKET })], nextCursor: null });
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/portfolio" });
+
+    expect(await rowOf(/6.20 credits/)).toBeInTheDocument();
+    expect(asked.map((query) => new URLSearchParams(query).get("ids"))).toEqual([`${MARKET},${OTHER_MARKET}`]);
+  });
+
+  it("value the shares of each side, and all of them together", async () => {
+    server.use(
+      contractHandler("getPortfolio", () => reply(200, portfolio({ positions: [position({ noMicro: 5_000_000 }), position({ marketId: OTHER_MARKET, question: null, yesMicro: 0, noMicro: 3_000_000 })] }))),
+      contractHandler("market-data:listMarkets", () =>
+        reply(200, { items: [pricedMarket({ marketId: MARKET }), pricedMarket({ marketId: OTHER_MARKET, question: "Ship by March?", currentPriceYesMicro: 250_000 })], nextCursor: null }),
+      ),
+    );
+    renderApp({ user: traderOidc(), path: "/portfolio" });
+
+    // 10 YES at 0.62 and 5 NO at 0.38; 3 NO at 0.75.
+    expect(await rowOf(/8.10 credits/)).toHaveTextContent("Will it rain on Friday?10.005.00YES 0.62, NO 0.388.10 credits");
+    expect(await rowOf(/Ship by March/)).toHaveTextContent("0.003.00NO 0.752.25 credits");
+    expect(stat("Your shares at current prices")).toBe("10.35 credits (EUR 0.10)");
+    expect(screen.getByText(/The value is an estimate, your shares at that price: a sale can pay less/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["market-data does not know it", []],
+    ["it was resolved INVALID and pays back what was paid", [pricedMarket({ marketId: OTHER_MARKET, status: "resolved", outcome: "INVALID" })]],
+  ])("leave a market without a value, and the sum out, when %s", async (_why, others) => {
+    server.use(
+      contractHandler("getPortfolio", () => reply(200, portfolio({ positions: [position(), position({ marketId: OTHER_MARKET, question: "Ship by March?" })] }))),
+      contractHandler("market-data:listMarkets", () => reply(200, { items: [pricedMarket({ marketId: MARKET }), ...others], nextCursor: null })),
+    );
+    renderApp({ user: traderOidc(), path: "/portfolio" });
+
+    expect(await rowOf(/6.20 credits/)).toBeInTheDocument();
+    expect(await rowOf(/Ship by March/)).toHaveTextContent("Ship by March?10.000.00--Open");
+    expect(screen.queryByText("Your shares at current prices")).not.toBeInTheDocument();
+  });
+
+  it("may be missing: the rest shows, and they are read again on request", async () => {
+    let away = true;
+    server.use(
+      contractHandler("getPortfolio", () => reply(200, portfolio({ positions: [position()] }))),
+      contractHandler("market-data:listMarkets", () =>
+        away ? pricesUnavailable() : reply(200, { items: [pricedMarket({ marketId: MARKET })], nextCursor: null }),
+      ),
+    );
+    renderApp({ user: traderOidc(), path: "/portfolio" });
+
+    expect(await screen.findByText(/The current prices are not available/)).toBeInTheDocument();
+    expect(await rowOf(/Will it rain/)).toHaveTextContent("10.000.00--Open");
+
+    away = false;
+    await typing().click(screen.getByRole("button", { name: "Read the prices again" }));
+    expect(screen.getByRole("heading", { name: "Your markets" })).toHaveFocus();
+    expect(await rowOf(/6.20 credits/)).toBeInTheDocument();
+    expect(screen.queryByText(/are not available/)).not.toBeInTheDocument();
+  });
+
+  it("are not asked for when the user holds no shares", async () => {
+    let asked = 0;
+    server.use(
+      contractHandler("market-data:listMarkets", () => {
+        asked += 1;
+        return reply(200, { items: [], nextCursor: null });
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/portfolio" });
+
+    expect(await screen.findByText(/You hold no shares yet/)).toBeInTheDocument();
+    expect(asked).toBe(0);
+  });
+
+  it("are asked for 100 markets at most, which is all market-data takes", async () => {
+    const positions = Array.from({ length: 101 }, (_, index) => position({ marketId: `8a3e5d10-4b6c-4f2e-9a71-${String(index).padStart(12, "0")}`, question: `Question ${index}` }));
+    const sizes: number[] = [];
+    server.use(
+      contractHandler("getPortfolio", () => reply(200, portfolio({ positions }))),
+      contractHandler("market-data:listMarkets", ({ query }) => {
+        const ids = (query.get("ids") ?? "").split(",");
+        sizes.push(ids.length);
+        return reply(200, { items: ids.map((marketId) => pricedMarket({ marketId })), nextCursor: null });
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/portfolio" });
+
+    expect(await screen.findAllByText("6.20 credits")).toHaveLength(100);
+    expect(sizes).toEqual([100]);
   });
 });

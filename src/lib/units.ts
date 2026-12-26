@@ -64,6 +64,15 @@ export function formatShares(micro: number): string {
   return `${Math.floor(hundredths / 100).toLocaleString("en-US")}.${String(hundredths % 100).padStart(2, "0")}`;
 }
 
+/**
+ * What shares are worth at a price, in microcredits, rounded down. Whole shares and the rest apart: the product of two
+ * micro-units would leave the exact integers from about 9,000 shares on.
+ */
+export function valueAtPrice(sharesMicro: number, priceMicro: number): number {
+  const rest = sharesMicro % 1_000_000;
+  return ((sharesMicro - rest) / 1_000_000) * priceMicro + Math.floor((rest * priceMicro) / 1_000_000);
+}
+
 /** "12", "12.5" or ".5" shares in micro-units, more than none and with at most six decimals; null for anything else. */
 export function parseShares(text: string): number | null {
   const match = /^(\d*)(?:\.(\d{1,6}))?$/.exec(text.trim());

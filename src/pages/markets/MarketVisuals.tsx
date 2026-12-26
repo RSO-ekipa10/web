@@ -1,3 +1,4 @@
+import { Link } from "react-router";
 import type { Market } from "../../api/markets";
 import { formatPrice, noPriceFor } from "../../lib/units";
 import { marketStatusText, tradingEnded } from "./wording";
@@ -13,6 +14,15 @@ export function marketStatusClass(market: StatusOf, now: number = Date.now()): s
 
 export function MarketStatusPill({ market }: { market: StatusOf }) {
   return <span className={marketStatusClass(market)}>{marketStatusText(market)}</span>;
+}
+
+/** The market's page; the id stands in for a question that is not known. */
+export function MarketLink({ marketId, question }: { marketId: string; question: string | null }) {
+  return (
+    <Link className="market-link" to={`/markets/${marketId}`}>
+      {question ?? <code>{marketId}</code>}
+    </Link>
+  );
 }
 
 /**

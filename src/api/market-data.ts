@@ -44,6 +44,15 @@ export async function listPricedMarkets(api: ApiClient, { status, cursor }: Pric
   return (await api.request<Page<PricedMarket>>("/v1/market-data/markets", { query, limitMs: PRICES_LIMIT_MS, ...(signal ? { signal } : {}) })).data;
 }
 
+/** The service takes no more ids in one request. */
+export const NAMED_MARKETS_MAX = 100;
+
+/** The named markets in one request; one that market-data does not know is left out of the answer. */
+export async function getPricedMarkets(api: ApiClient, marketIds: readonly string[], signal?: AbortSignal): Promise<PricedMarket[]> {
+  const query = { ids: marketIds.join(",") };
+  return (await api.request<Page<PricedMarket>>("/v1/market-data/markets", { query, limitMs: PRICES_LIMIT_MS, ...(signal ? { signal } : {}) })).data.items;
+}
+
 export const HISTORY_INTERVALS = ["1m", "5m", "15m", "1h", "4h", "1d"] as const;
 export type HistoryInterval = (typeof HISTORY_INTERVALS)[number];
 
