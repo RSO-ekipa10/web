@@ -1,5 +1,5 @@
 import type { AuditEntry } from "../../src/api/audit";
-import type { PricedMarket } from "../../src/api/market-data";
+import type { Bucket, History, PricedMarket } from "../../src/api/market-data";
 import type { Market, SharedMarket } from "../../src/api/markets";
 import type { Deposit, Withdrawal } from "../../src/api/payments";
 import type { Me, Member, MyOrganization, Tenant, TenantListItem } from "../../src/api/tenants";
@@ -142,6 +142,33 @@ export const pricedMarket = (overrides: Partial<PricedMarket> = {}): PricedMarke
   };
 };
 
+/** An hour with one trade, at 0.62. */
+export const bucket = (overrides: Partial<Bucket> = {}): Bucket => ({
+  start: "2026-11-12T09:00:00Z",
+  openYesMicro: 620_000,
+  highYesMicro: 620_000,
+  lowYesMicro: 620_000,
+  closeYesMicro: 620_000,
+  volumeMicro: 250_500_000,
+  trades: 1,
+  ...overrides,
+});
+
+/** The hours of the market above: opened at 0.50, a trade in the first hour and one on the next day. */
+export const history = (overrides: Partial<History> = {}): History => ({
+  marketId: MARKET_ID,
+  interval: "1h",
+  from: "2026-11-11T10:00:00Z",
+  to: "2026-11-12T12:00:00Z",
+  previousCloseYesMicro: null,
+  buckets: [
+    bucket({ start: "2026-11-11T10:00:00Z", openYesMicro: 500_000, highYesMicro: 580_000, lowYesMicro: 500_000, closeYesMicro: 580_000, volumeMicro: 1_000_000_000 }),
+    bucket(),
+  ],
+  nextCursor: null,
+  ...overrides,
+});
+
 /** The token of a share link; the address it opens is /share#<token>. */
 export const SHARE_TOKEN = "s".repeat(43);
 
@@ -196,5 +223,7 @@ export const quietHandlers = () => [
   contractHandler("getPortfolio", () => reply(200, portfolio())),
   contractHandler("listMarkets", emptyPage),
   contractHandler("market-data:listMarkets", emptyPage),
+  contractHandler("market-data:getMarket", () => reply(200, pricedMarket())),
+  contractHandler("market-data:getMarketHistory", () => reply(200, history())),
   contractHandler("listAuditEntries", emptyPage),
 ];

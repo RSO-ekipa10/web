@@ -49,7 +49,8 @@ describe("the market page", () => {
     expect(screen.getByRole("link", { name: "All markets" })).toHaveAttribute("href", "/markets");
     expect(screen.queryByRole("region", { name: "Run the market" })).not.toBeInTheDocument();
     expect(screen.getByText(/^Closes in /)).toBeInTheDocument();
-    expect(oddsBar()).toBeInTheDocument();
+    // The bar shows the price of the moment instead.
+    expect(oddsBar()).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Buy shares" })).toBeInTheDocument();
   });
 

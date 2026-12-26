@@ -43,3 +43,49 @@ export async function listPricedMarkets(api: ApiClient, { status, cursor }: Pric
   const query = { status, limit: 20, cursor };
   return (await api.request<Page<PricedMarket>>("/v1/market-data/markets", { query, limitMs: PRICES_LIMIT_MS, ...(signal ? { signal } : {}) })).data;
 }
+
+export const HISTORY_INTERVALS = ["1m", "5m", "15m", "1h", "4h", "1d"] as const;
+export type HistoryInterval = (typeof HISTORY_INTERVALS)[number];
+
+/** The trades of one interval; one without a trade is left out. */
+export interface Bucket {
+  start: string;
+  openYesMicro: number;
+  highYesMicro: number;
+  lowYesMicro: number;
+  closeYesMicro: number;
+  volumeMicro: number;
+  trades: number;
+}
+
+export interface History {
+  marketId: string;
+  interval: HistoryInterval;
+  /** The range is [from, to). */
+  from: string;
+  to: string;
+  /** The last price before the first bucket; null when there is none. */
+  previousCloseYesMicro: number | null;
+  /** Oldest first. */
+  buckets: Bucket[];
+  nextCursor: string | null;
+}
+
+const pathOf = (marketId: string): string => `/v1/market-data/markets/${encodeURIComponent(marketId)}`;
+
+/** 404 until the event of the market's opening has arrived. */
+export const getPricedMarket = (api: ApiClient, marketId: string, signal?: AbortSignal): Promise<PricedMarket> => api.get<PricedMarket>(pathOf(marketId), undefined, signal);
+
+/** The newest part of the price history that the service gives without a range (1,000 intervals), all its pages in one. */
+export async function getHistory(api: ApiClient, marketId: string, interval: HistoryInterval, signal?: AbortSignal): Promise<History> {
+  const read = (cursor: string | null) => api.get<History>(`${pathOf(marketId)}/history`, { interval, limit: 500, cursor }, signal);
+  const history = await read(null);
+  const buckets = [...history.buckets];
+  let cursor = history.nextCursor;
+  while (cursor !== null) {
+    const page = await read(cursor);
+    buckets.push(...page.buckets);
+    cursor = page.nextCursor;
+  }
+  return { ...history, buckets, nextCursor: null };
+}

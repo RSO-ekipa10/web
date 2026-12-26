@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatPrice, formatPriceLimit, formatShares, formatStartingPrice, maxAveragePriceFor, noStartingPrice, parseStartingPrice } from "../src/lib/units";
+import { formatPrice, formatPriceLimit, formatShares, formatStartingPrice, maxAveragePriceFor, noPriceFor, noStartingPrice, parseStartingPrice, startingPriceMicro } from "../src/lib/units";
 
 describe("starting prices", () => {
   it.each([
@@ -22,6 +22,7 @@ describe("starting prices", () => {
     expect(formatStartingPrice(0.29)).toBe("0.29");
     expect(noStartingPrice(0.29)).toBe(0.71);
     expect(noStartingPrice(0.5)).toBe(0.5);
+    expect(startingPriceMicro(0.29)).toBe(290_000);
   });
 });
 
@@ -31,6 +32,13 @@ describe("prices and shares", () => {
     expect(formatPrice(615_000)).toBe("0.62");
     expect(formatPrice(10_000)).toBe("0.01");
     expect(formatPrice(1_000_000)).toBe("1.00");
+  });
+
+  it("gives NO the rest of one credit, as the prices are printed", () => {
+    expect(noPriceFor(620_000)).toBe(380_000);
+    // YES prints as 0.62, so NO is 0.38, not the 0.39 its own half cent would round to.
+    expect(noPriceFor(615_000)).toBe(380_000);
+    expect(noPriceFor(1_000_000)).toBe(0);
   });
 
   it("prints a price limit with four decimals, rounded down, so it never promises more than the limit sent", () => {

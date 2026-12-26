@@ -14,10 +14,11 @@ import { StatusMessage } from "../../components/StatusMessage";
 import { Time } from "../../components/Time";
 import { formatCredits, formatRelative } from "../../lib/format";
 import { isUuid } from "../../lib/ids";
-import { formatStartingPrice, noStartingPrice } from "../../lib/units";
+import { formatStartingPrice, noStartingPrice, startingPriceMicro } from "../../lib/units";
 import { AdminActions } from "./AdminActions";
 import { BuyForm } from "./BuyForm";
 import { marketStatusClass, OddsBar } from "./MarketVisuals";
+import { PricePanel } from "./PricePanel";
 import { marketStatusText, tradingEnded } from "./wording";
 
 /**
@@ -64,7 +65,7 @@ interface Loaded {
   loading: boolean;
 }
 
-/** One market (GET /v1/markets/{id}): a trader buys shares while it is open, a tenant admin runs it. */
+/** One market (GET /v1/markets/{id}): what it trades at, a trader's purchases while it is open, a tenant admin's actions. */
 export function MarketPage() {
   const { marketId = "" } = useParams();
   const api = useApi();
@@ -160,6 +161,7 @@ export function MarketPage() {
     );
   }
 
+  const opened = market.status !== "draft" && market.status !== "opening";
   const notice = isTrader ? traderNotice(market, ended) : null;
   return (
     <section aria-busy={loading}>
@@ -176,8 +178,8 @@ export function MarketPage() {
             {ended ? "Trading ended" : "Closes"} {formatRelative(market.closeTime)}
           </p>
         ) : null}
-        {/* Only the starting price is known; next to a closed or resolved market it would read as live odds. */}
-        {market.status === "draft" || market.status === "opening" || market.status === "open" ? <OddsBar startingPrice={market.startingPrice} /> : null}
+        {/* Once the market is open its price moves, and the price panel shows it. */}
+        {opened ? null : <OddsBar yesMicro={startingPriceMicro(market.startingPrice)} caption="Starting price" />}
       </div>
       {created && market.status === "draft" ? (
         <p className="success" role="status">
@@ -187,6 +189,7 @@ export function MarketPage() {
       {error ? <ProblemDisplay error={error} heading="Could not read the market again" /> : null}
       <div className={buying ? "market-layout market-layout-buying" : "market-layout"}>
         <div className="market-main">
+          {opened ? <PricePanel marketId={market.id} status={market.status} /> : null}
           <dl className="stats">
             <Stat label="Status" valueClassName={marketStatusClass(market)}>
               {marketStatusText(market)}

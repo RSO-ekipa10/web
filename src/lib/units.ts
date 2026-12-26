@@ -23,6 +23,11 @@ export function noStartingPrice(price: number): number {
   return (100 - Math.round(price * 100)) / 100;
 }
 
+/** A starting price in microcredits per share, from whole cents. */
+export function startingPriceMicro(price: number): number {
+  return Math.round(price * 100) * 10_000;
+}
+
 /** How far above the quoted average price a buy may still fill, when the offers moved after the quote. */
 export const PRICE_TOLERANCE_PERCENT = 1;
 // The highest limit trading takes: a share never costs a whole credit.
@@ -37,6 +42,11 @@ export function maxAveragePriceFor(averageMicro: number): number {
 export function formatPrice(micro: number): string {
   const cents = Math.floor((micro + 5_000) / 10_000);
   return `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
+}
+
+/** What NO costs when YES costs `yesMicro`, from the price as it is printed: the two shown together make one credit. */
+export function noPriceFor(yesMicro: number): number {
+  return 1_000_000 - Math.floor((yesMicro + 5_000) / 10_000) * 10_000;
 }
 
 /**
