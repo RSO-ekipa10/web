@@ -350,6 +350,7 @@ describe("a share link of an organization the session is not in", () => {
     ["share_link_not_found", 404, "The link ended in the meantime. Ask the person who sent it for a new one."],
     ["tenant_suspended", 403, "The link works again once the platform operator reactivates the organization."],
     ["share_link_not_permitted", 403, "Ask the person who sent it for a link to your address."],
+    ["share_links_not_enabled", 403, "Ask an admin of the organization for an invite code instead."],
   ])("explains a join refused with %s and keeps the button", async (code, status, advice) => {
     shows(["join"], { organization: GLOBEX });
     joinAnswers(() => reply(status, problem(status, "No", { code, detail: "The service's own words" })));
