@@ -122,6 +122,12 @@ h2 {
   line-height: 1.4;
 }
 
+h3 {
+  margin: 1.5rem 0 0.75rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
 a {
   color: var(--accent);
   text-underline-offset: 0.15em;
