@@ -187,7 +187,7 @@ describe("invites, for a tenant admin", () => {
         return reply(201, invite({ role: "trader" }));
       }),
     );
-    renderApp({ user: tenantAdminOidc(), path: "/admin/invites" });
+    renderApp({ user: tenantAdminOidc(), path: "/organization/invites" });
     await screen.findByRole("heading", { name: "Invites" });
 
     await create();
@@ -208,7 +208,7 @@ describe("invites, for a tenant admin", () => {
         reply(200, { items: [otherOrganization({ role: "trader" }), organization({ role: "tenant-admin" })], nextCursor: null, identityPending: false }),
       ),
     );
-    renderApp({ user: tenantAdminOidc(), path: "/admin/invites" });
+    renderApp({ user: tenantAdminOidc(), path: "/organization/invites" });
 
     expect(await screen.findByText("For Acme Traders")).toBeInTheDocument();
     expect(screen.queryByText("For Globex")).not.toBeInTheDocument();
@@ -216,7 +216,7 @@ describe("invites, for a tenant admin", () => {
 
   it("copies the code, and asks for a manual copy when the browser refuses the clipboard", async () => {
     server.use(contractHandler("createInvite", () => reply(201, invite({ role: "trader" }))));
-    renderApp({ user: tenantAdminOidc(), path: "/admin/invites" });
+    renderApp({ user: tenantAdminOidc(), path: "/organization/invites" });
     await screen.findByRole("heading", { name: "Invites" });
     await create();
     await screen.findByTestId("one-time-code");
@@ -238,7 +238,7 @@ describe("invites, for a tenant admin", () => {
         return reply(201, invite({ maxUses: 5 }));
       }),
     );
-    renderApp({ user: tenantAdminOidc(), path: "/admin/invites" });
+    renderApp({ user: tenantAdminOidc(), path: "/organization/invites" });
     const user = typing();
     await user.selectOptions(await screen.findByLabelText("Role"), "tenant-admin");
     await user.clear(screen.getByLabelText("Number of people"));
@@ -254,7 +254,7 @@ describe("invites, for a tenant admin", () => {
   it("checks both numbers before sending anything", async () => {
     const created = vi.fn(() => reply(201, invite()));
     server.use(contractHandler("createInvite", created));
-    renderApp({ user: tenantAdminOidc(), path: "/admin/invites" });
+    renderApp({ user: tenantAdminOidc(), path: "/organization/invites" });
     const user = typing();
     await user.clear(await screen.findByLabelText("Number of people"));
     await user.type(screen.getByLabelText("Number of people"), "0");
@@ -272,7 +272,7 @@ describe("invites, for a tenant admin", () => {
     [404, "Tenant not found"],
   ])("shows a %i and how to recover from a stale session", async (status, title) => {
     server.use(contractHandler("createInvite", () => reply(status, problem(status, title, { detail: "Said by the service." }))));
-    renderApp({ user: tenantAdminOidc(), path: "/admin/invites" });
+    renderApp({ user: tenantAdminOidc(), path: "/organization/invites" });
     await screen.findByRole("heading", { name: "Invites" });
     await create();
 
@@ -285,7 +285,7 @@ describe("invites, for a tenant admin", () => {
 
   it("shows a 400 in the service's words, without the advice about the session", async () => {
     server.use(contractHandler("createInvite", () => reply(400, problem(400, "Invalid invite", { detail: "Said by the service." }))));
-    renderApp({ user: tenantAdminOidc(), path: "/admin/invites" });
+    renderApp({ user: tenantAdminOidc(), path: "/organization/invites" });
     await screen.findByRole("heading", { name: "Invites" });
     await create();
 
@@ -295,7 +295,7 @@ describe("invites, for a tenant admin", () => {
 
   it("explains a refusal for a suspended organization, without the advice about the session", async () => {
     server.use(contractHandler("createInvite", () => reply(403, problem(403, "Forbidden", { code: "tenant_suspended", detail: "The organization is suspended" }))));
-    renderApp({ user: tenantAdminOidc(), path: "/admin/invites" });
+    renderApp({ user: tenantAdminOidc(), path: "/organization/invites" });
     await screen.findByRole("heading", { name: "Invites" });
     await create();
 
@@ -306,7 +306,7 @@ describe("invites, for a tenant admin", () => {
 
   it("shows a 503 with its wait", async () => {
     server.use(contractHandler("createInvite", () => unavailable("identity_provider_unavailable", 4)));
-    renderApp({ user: tenantAdminOidc(), path: "/admin/invites" });
+    renderApp({ user: tenantAdminOidc(), path: "/organization/invites" });
     await screen.findByRole("heading", { name: "Invites" });
     await create();
     expect(await screen.findByRole("alert")).toHaveTextContent("Try again in about 4 seconds.");
@@ -328,7 +328,7 @@ describe("members, for a tenant admin", () => {
         return query.get("cursor") === "m-2" ? page([member({ userId: "member-2" })]) : page([member({ userId: USER_ID, role: "tenant-admin" }), member()], "m-2");
       }),
     );
-    renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
+    renderApp({ user: tenantAdminOidc(), path: "/organization/members" });
 
     const table = await screen.findByRole("table", { name: "Members of the tenant" });
     expect(within(table).getByText("you")).toBeInTheDocument();
@@ -350,7 +350,7 @@ describe("members, for a tenant admin", () => {
         return reply(200, { tenantId: TENANT_ID, userId, role: "tenant-admin", joinedAt: "2026-11-11T10:00:00Z", updatedAt: "2026-11-11T11:00:00Z" });
       }),
     );
-    renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
+    renderApp({ user: tenantAdminOidc(), path: "/organization/members" });
     expect(await screen.findByRole("button", { name: `Save the role of ${userId}` })).toBeDisabled();
 
     await pickRole(userId, "tenant-admin");
@@ -373,7 +373,7 @@ describe("members, for a tenant admin", () => {
       ),
       contractHandler("changeMemberRole", () => reply(409, problem(409, "Last tenant admin", { code: "last_tenant_admin", detail: "A tenant keeps at least one tenant admin." }))),
     );
-    renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
+    renderApp({ user: tenantAdminOidc(), path: "/organization/members" });
 
     await pickRole(USER_ID, "trader");
 
@@ -396,7 +396,7 @@ describe("members, for a tenant admin", () => {
         return reply(200, { tenantId: TENANT_ID, userId: "member-1", role: "tenant-admin", joinedAt: "2026-11-11T10:00:00Z", updatedAt: "2026-11-11T11:00:00Z" });
       }),
     );
-    renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
+    renderApp({ user: tenantAdminOidc(), path: "/organization/members" });
 
     const own = await screen.findByLabelText(`Role for ${USER_ID}`);
     await waitFor(() => expect(own).toBeDisabled());
@@ -416,14 +416,14 @@ describe("members, for a tenant admin", () => {
     [404, "Member not found"],
   ])("shows a %i of a role change", async (status, title) => {
     server.use(contractHandler("listMembers", () => page([member()])), contractHandler("changeMemberRole", () => reply(status, problem(status, title))));
-    renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
+    renderApp({ user: tenantAdminOidc(), path: "/organization/members" });
     await pickRole("member-1", "tenant-admin");
     expect(await screen.findByRole("alert")).toHaveTextContent(title);
   });
 
   it("shows a 503 of a role change with its wait", async () => {
     server.use(contractHandler("listMembers", () => page([member()])), contractHandler("changeMemberRole", () => unavailable("identity_provider_unavailable", 6)));
-    renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
+    renderApp({ user: tenantAdminOidc(), path: "/organization/members" });
     await pickRole("member-1", "tenant-admin");
     expect(await screen.findByRole("alert")).toHaveTextContent("Try again in about 6 seconds.");
   });
@@ -431,7 +431,7 @@ describe("members, for a tenant admin", () => {
   it("says when the list fails and, after another try, that it is empty", async () => {
     let refuse = true;
     server.use(contractHandler("listMembers", () => (refuse ? reply(403, problem(403, "Forbidden")) : page([]))));
-    renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
+    renderApp({ user: tenantAdminOidc(), path: "/organization/members" });
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the members");
     refuse = false;
@@ -443,7 +443,7 @@ describe("members, for a tenant admin", () => {
     ["a platform admin", platformAdminOidc],
     ["a trader", traderOidc],
   ])("stays closed to %s", async (_who, session) => {
-    renderApp({ user: session(), path: "/admin/members" });
+    renderApp({ user: session(), path: "/organization/members" });
     expect(await screen.findByRole("heading", { name: "Not allowed" })).toBeInTheDocument();
   });
 });
@@ -456,7 +456,7 @@ describe("a suspended organization", () => {
 
   it("shows a banner on every page while the session's organization is suspended", async () => {
     server.use(organizations("suspended"));
-    renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
+    renderApp({ user: tenantAdminOidc(), path: "/organization/members" });
     expect(await screen.findByText("This organization is suspended")).toBeInTheDocument();
     expect(screen.getByText("This organization is suspended").closest("p")?.textContent).toBe(
       "This organization is suspended by the platform operator. Until it is reactivated you can only read everything and withdraw your credits; deposits, buying and every other change are paused.",
@@ -468,7 +468,7 @@ describe("a suspended organization", () => {
     ["only another organization of the user is suspended", "suspended", OTHER_TENANT_ID],
   ] as const)("shows none when %s", async (_case, status, tenantId) => {
     server.use(organizations(status, tenantId));
-    renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
+    renderApp({ user: tenantAdminOidc(), path: "/organization/members" });
     expect(await screen.findByText("Nobody belongs to the tenant yet.")).toBeInTheDocument();
     expect(screen.queryByText("This organization is suspended")).not.toBeInTheDocument();
   });
@@ -476,7 +476,7 @@ describe("a suspended organization", () => {
   it("creates no invite while it is suspended, and says why", async () => {
     const created = vi.fn(() => reply(201, invite()));
     server.use(organizations("suspended"), contractHandler("createInvite", created));
-    renderApp({ user: tenantAdminOidc(), path: "/admin/invites" });
+    renderApp({ user: tenantAdminOidc(), path: "/organization/invites" });
 
     expect(await screen.findByText("No new invites while the organization is suspended.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Create invite" })).toBeDisabled();
@@ -486,7 +486,7 @@ describe("a suspended organization", () => {
 
   it("changes no role while it is suspended, and says why", async () => {
     server.use(organizations("suspended"), contractHandler("listMembers", () => page([member({ userId: USER_ID, role: "tenant-admin" }), member()])));
-    renderApp({ user: tenantAdminOidc(), path: "/admin/members" });
+    renderApp({ user: tenantAdminOidc(), path: "/organization/members" });
 
     expect(await screen.findByText("No role changes while the organization is suspended.")).toBeInTheDocument();
     expect(await screen.findByLabelText("Role for member-1")).toBeDisabled();

@@ -277,7 +277,7 @@ describe("the guard", () => {
     await titled("Not allowed");
   });
 
-  it.each(["/admin/members", "/admin/invites", "/platform/tenants"])("keeps a trader out of %s", async (path) => {
+  it.each(["/organization/members", "/organization/invites", "/platform/tenants"])("keeps a trader out of %s", async (path) => {
     renderApp({ user: traderOidc(), path });
     expect(await heading("Not allowed")).toBeInTheDocument();
   });
@@ -360,6 +360,11 @@ describe("the rules behind it", () => {
     expect(landingPath(user({ roles: ["platform-admin"] }))).toBe("/platform/tenants");
     expect(landingPath(user({}))).toBe("/join");
     expect(landingPath(user({ roles: ["trader"], tenantId: "t" }))).toBe("/markets");
+  });
+
+  it("has no page at an address the gateway keeps from the app", () => {
+    const elsewhere = /^\/(admin|v1|realms|resources|checkout)(\/|$)/;
+    expect(buildRoutes(TEST_CONFIG).filter((route) => elsewhere.test(route.path))).toEqual([]);
   });
 
   it("builds the menu from the same table as the guard, in order and without duplicates", () => {

@@ -44,8 +44,10 @@ const PLATFORM_ADMIN: RouteAccess = { roles: ["platform-admin"] };
 const placeholder = (title: string, coming: string) => <OwnedElsewherePage title={title} coming={coming} />;
 
 /**
- * Every page and who may open it: the router, the menu and the guard all read this one list. The deposit return paths
- * come from the configuration because payments sends the buyer there (DEPOSIT_SUCCESS_URL, DEPOSIT_CANCEL_URL).
+ * Every page and who may open it: the router, the menu and the guard all read this one list. The gateway keeps
+ * /admin closed (Keycloak's console) and gives /v1, /realms, /resources and /checkout to others: a page there would open
+ * from the menu and not by its address. The deposit return paths come from the configuration because payments sends the
+ * buyer there (DEPOSIT_SUCCESS_URL, DEPOSIT_CANCEL_URL).
  */
 export function buildRoutes(config: AppConfig): AppRoute[] {
   return [
@@ -98,14 +100,14 @@ export function buildRoutes(config: AppConfig): AppRoute[] {
 
     // Running a tenant.
     {
-      path: "/admin/members",
+      path: "/organization/members",
       title: "Members",
       access: TENANT_ADMIN,
       nav: { label: "Members", order: 70, section: "organization", icon: "members" },
       element: <MembersPage />,
     },
     {
-      path: "/admin/invites",
+      path: "/organization/invites",
       title: "Invites",
       access: TENANT_ADMIN,
       nav: { label: "Invites", order: 80, section: "organization", icon: "invites" },
