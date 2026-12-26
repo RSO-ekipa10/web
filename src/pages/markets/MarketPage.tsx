@@ -18,6 +18,7 @@ import { formatStartingPrice, noStartingPrice, startingPriceMicro } from "../../
 import { AdminActions } from "./AdminActions";
 import { marketStatusClass, OddsBar } from "./MarketVisuals";
 import { PricePanel } from "./PricePanel";
+import { ShareMarket } from "./ShareMarket";
 import { TradePanel } from "./TradePanel";
 import { marketStatusText, tradingEnded } from "./wording";
 
@@ -233,6 +234,7 @@ export function MarketPage() {
           {isAdmin && user ? (
             <AdminActions market={market} userId={user.id} onChange={(next) => setLoaded({ market: next, error: null, loading: false })} onStale={reload} />
           ) : null}
+          {user ? <ShareMarket key={market.id} market={market} userId={user.id} isAdmin={isAdmin} /> : null}
         </div>
         {trading ? <TradePanel marketId={market.id} onMarketChanged={reload} onTraded={onTraded} /> : null}
       </div>

@@ -103,6 +103,60 @@ export const closeMarket = (api: ApiClient, id: string): Promise<Market> => api.
 export const resolveMarket = (api: ApiClient, id: string, outcome: Outcome): Promise<Market> =>
   api.post<Market>(`/v1/markets/${segment(id)}/resolve`, { outcome });
 
+/** The most addresses one link for chosen people takes. */
+export const LINK_ADDRESSES_MAX = 50;
+
+export interface ShareLink {
+  id: string;
+  marketId: string;
+  type: LinkType;
+  /** A revoked link stays "revoked" after its expiry. */
+  status: "active" | "expired" | "revoked";
+  /** The addresses of a link for chosen people; empty for the other types. */
+  emails: string[];
+  /** Subject of the member who made it. */
+  createdBy: string;
+  createdAt: string;
+  /** Null for a link that works until it is revoked. */
+  expiresAt: string | null;
+  revokedAt: string | null;
+}
+
+/** The one answer that holds the token; the service keeps a hash. */
+export interface CreatedShareLink extends ShareLink {
+  token: string;
+  /** "/share#<token>", for the origin of the web app. */
+  urlPath: string;
+}
+
+export interface CreateShareLinkRequest {
+  type: LinkType;
+  /** For the type "profiles" only, which needs at least one. */
+  emails?: string[];
+  expiresAt?: string;
+}
+
+/** The types of link this member may make now: none before the market opens, or when its policy leaves them out. */
+export function linkTypesFor({ status, sharing }: Pick<Market, "status" | "sharing">, isAdmin: boolean): LinkType[] {
+  if (status === "draft" || status === "opening") return [];
+  if (sharing.whoMayShare === "none" || (sharing.whoMayShare === "admins" && !isAdmin)) return [];
+  return LINK_TYPES.filter((type) => sharing.linkTypes.includes(type));
+}
+
+const shareLinksOf = (marketId: string): string => `/v1/markets/${segment(marketId)}/share-links`;
+
+export const createShareLink = (api: ApiClient, marketId: string, body: CreateShareLinkRequest): Promise<CreatedShareLink> =>
+  api.post<CreatedShareLink>(shareLinksOf(marketId), body);
+
+/** Newest first: every link of the market for a tenant admin, the own ones for a trader. No tokens. */
+export const listShareLinks = (api: ApiClient, marketId: string, cursor: string | null = null, signal?: AbortSignal): Promise<Page<ShareLink>> =>
+  api.get<Page<ShareLink>>(shareLinksOf(marketId), { cursor }, signal);
+
+/** Whoever made the link, or a tenant admin; also in a suspended organization. Repeating it changes nothing. */
+export async function revokeShareLink(api: ApiClient, marketId: string, linkId: string): Promise<void> {
+  await api.request(`${shareLinksOf(marketId)}/${segment(linkId)}`, { method: "DELETE" });
+}
+
 /** 32 random bytes in base64url. */
 export const SHARE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 

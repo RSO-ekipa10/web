@@ -1,6 +1,6 @@
 import type { AuditEntry } from "../../src/api/audit";
 import type { Bucket, History, PricedMarket } from "../../src/api/market-data";
-import type { Market, SharedMarket } from "../../src/api/markets";
+import type { Market, SharedMarket, ShareLink } from "../../src/api/markets";
 import type { Deposit, Withdrawal } from "../../src/api/payments";
 import type { Me, Member, MyOrganization, Tenant, TenantListItem } from "../../src/api/tenants";
 import type { Order, Portfolio, Quote } from "../../src/api/trading";
@@ -209,6 +209,20 @@ export const sharedMarket = (overrides: Partial<SharedMarket> = {}): SharedMarke
   const { id, question, status, closeTime } = market();
   return { linkType: "everyone", market: { id, question, status, closeTime }, organization: { alias: TENANT_ID, name: "Acme Traders" }, next: [], ...overrides };
 };
+
+/** A link of the open market above as the list has it: for members, made by the signed-in user, without an end. */
+export const shareLink = (overrides: Partial<ShareLink> = {}): ShareLink => ({
+  id: "01a26b00-0000-7000-8000-00000000c001",
+  marketId: MARKET_ID,
+  type: "members",
+  status: "active",
+  emails: [],
+  createdBy: USER_ID,
+  createdAt: CREATED_AT,
+  expiresAt: null,
+  revokedAt: null,
+  ...overrides,
+});
 
 /** One membership of GET /v1/me/organizations: the session's organization unless a test says otherwise. */
 export const organization = (overrides: Partial<MyOrganization> = {}): MyOrganization => ({
