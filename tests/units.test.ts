@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatPrice, formatPriceLimit, formatShares, formatStartingPrice, maxAveragePriceFor, minProceedsFor, noPriceFor, noStartingPrice, parseShares, parseStartingPrice, sharesText, startingPriceMicro } from "../src/lib/units";
+import { formatPrice, formatPriceLimit, formatShares, formatStartingPrice, maxAveragePriceFor, minProceedsFor, noPriceFor, noStartingPrice, parseShares, parseStartingPrice, sharesText, startingPriceMicro, valueAtPrice } from "../src/lib/units";
 
 describe("starting prices", () => {
   it.each([
@@ -27,6 +27,16 @@ describe("starting prices", () => {
 });
 
 describe("prices and shares", () => {
+  it.each([
+    [48_950_000, 620_000, 30_349_000],
+    [1, 990_000, 0],
+    [3_000_000, 0, 0],
+    // 9,007,199,254 shares and a part: multiplied as they are, the micro-units would lose their last digits.
+    [9_007_199_254_740_991, 999_999, 9_007_190_247_541_736],
+  ])("values %d micro-shares at %d as %d, rounded down", (shares, price, value) => {
+    expect(valueAtPrice(shares, price)).toBe(value);
+  });
+
   it("prints a price with two decimals, half a cent rounding up", () => {
     expect(formatPrice(612_870)).toBe("0.61");
     expect(formatPrice(615_000)).toBe("0.62");

@@ -1,3 +1,4 @@
+import type { Outcome } from "./markets";
 import type { ApiClient, ApiResponse } from "./types";
 
 // What the web app asks trading: the caller's portfolio, quotes, buys and sales. contracts/trading.openapi.yaml is the truth.
@@ -24,14 +25,45 @@ export interface FundedMarket {
   settledAt: string | null;
 }
 
+/** One of the caller's buys or sales. Trading sends no question with it, nor with a payout. */
+export interface PortfolioTrade {
+  tradeId: string;
+  marketId: string;
+  kind: "buy" | "sale";
+  side: Side;
+  sharesMicro: number;
+  /** What the shares bought cost; for a sale, those of the other side. */
+  costMicro: number;
+  /** What a sale brought; null for a buy. */
+  proceedsMicro: number | null;
+  /** Per share: paid for a buy, received for a sale. */
+  averagePriceMicro: number;
+  tradeSequence: number;
+  executedAt: string;
+}
+
+export interface Payout {
+  marketId: string;
+  /**
+   * "winnings" of a market resolved YES or NO, 0 when the caller held the losing side; "refund" from one resolved INVALID;
+   * "returned" is what was left of the funding, for the admin who paid it.
+   */
+  kind: "winnings" | "refund" | "returned";
+  amountMicro: number;
+  /** Null for "returned". */
+  outcome: Outcome | null;
+  paidAt: string;
+}
+
 export interface Portfolio {
   /** Micro-credits: 1 credit is 1,000,000. */
   balanceMicro: number;
   /** Whole credits a withdrawal could take right now. */
   withdrawableCredits: number;
   positions: PortfolioPosition[];
-  recentTrades: unknown[];
-  payouts: unknown[];
+  /** Newest first, like the payouts. */
+  recentTrades: PortfolioTrade[];
+  payouts: Payout[];
   /** Tenant admins only; null for traders. */
   fundedMarkets: FundedMarket[] | null;
 }

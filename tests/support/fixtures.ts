@@ -3,7 +3,7 @@ import type { Bucket, History, PricedMarket } from "../../src/api/market-data";
 import type { Market, SharedMarket, ShareLink } from "../../src/api/markets";
 import type { Deposit, Withdrawal } from "../../src/api/payments";
 import type { Me, Member, MyOrganization, Tenant, TenantListItem } from "../../src/api/tenants";
-import type { Order, Portfolio, Quote } from "../../src/api/trading";
+import type { Order, Payout, Portfolio, PortfolioTrade, Quote } from "../../src/api/trading";
 import { contractHandler, reply } from "./contract";
 import { oidcUser } from "./fake-oidc";
 
@@ -124,6 +124,23 @@ export const portfolio = (overrides: Partial<Portfolio> = {}): Portfolio => ({
   fundedMarkets: null,
   ...overrides,
 });
+
+/** A buy in the market of the fixtures, as the portfolio lists it. */
+export const trade = (overrides: Partial<PortfolioTrade> = {}): PortfolioTrade => ({
+  tradeId: "01a26b00-0000-7000-8000-00000000b001",
+  marketId: MARKET_ID,
+  kind: "buy",
+  side: "YES",
+  sharesMicro: 48_950_000,
+  costMicro: 30_000_000,
+  proceedsMicro: null,
+  averagePriceMicro: 612_870,
+  tradeSequence: 1,
+  executedAt: "2026-12-12T10:00:01Z",
+  ...overrides,
+});
+
+export const payout = (overrides: Partial<Payout> = {}): Payout => ({ marketId: MARKET_ID, kind: "winnings", amountMicro: 48_950_000, outcome: "YES", paidAt: "2026-12-20T12:00:00Z", ...overrides });
 
 /** A market as the markets service answers it: an open one made by the signed-in user unless a test says otherwise. */
 export const market = (overrides: Partial<Market> = {}): Market => ({
