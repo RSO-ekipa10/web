@@ -347,7 +347,10 @@ The Helm chart in `helm/` is installed as the release `web`: the Service takes t
 routes `/` to `web:8080`. `values.yaml` documents every key. `config` becomes the `config.json` of a ConfigMap mounted
 over the image's file, and a change restarts the Pods; `networkPolicy.enabled` (on in prod) admits only the gateway;
 the chart's smoke test runs after every deploy (health endpoint, `config.json` names an issuer, `index.html` is
-`no-cache`). The pipeline passes `image.repository`, `image.tag` and `image.digest`. `config.issuer` is empty in
+`no-cache`). An update begins with a canary (`canary.enabled`, turned on by the repository `deployments`, ADR-075): one Pod of the
+new version gets a share of the requests for a minute, while a judge in it repeats the smoke test. Only then does the
+Deployment get the version; when the canary fails, it stays as it was. The pipeline passes `image.repository`, `image.tag` and
+`image.digest`. `config.issuer` is empty in
 `values-prod.yaml` on purpose, and the schema lets an empty issuer render: the pipeline fills in
 `https://<public host>/realms/chance` from the organization variable `PUBLIC_HOST`. A version without it
 stops the container at start, so the old Pod goes on serving and the version is taken back instead of serving a sign-in that goes to

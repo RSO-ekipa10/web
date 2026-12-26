@@ -46,3 +46,11 @@ echo "health";      wget -q -T 5 -O - "$web{{ .Values.probes.readiness.path }}"
 echo "config.json"; wget -q -T 5 -O - "$web/config.json" | grep -q '"issuer"'
 echo "no-cache";    wget -q -T 5 -S -O /dev/null "$web/" 2>&1 | grep -qi 'cache-control: no-cache'
 {{- end -}}
+
+{{/* Argo CD makes a canary object in this wave of the sync and removes it once the version is in. One that has failed stays
+until the next sync, to be looked at. */}}
+{{- define "web.canaryHook" -}}
+argocd.argoproj.io/hook: Sync
+argocd.argoproj.io/sync-wave: {{ . | quote }}
+argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+{{- end -}}
