@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatPrice, formatPriceLimit, formatShares, formatStartingPrice, maxAveragePriceFor, minProceedsFor, noPriceFor, noStartingPrice, parseShares, parseStartingPrice, sharesText, startingPriceMicro, valueAtPrice } from "../src/lib/units";
+import { formatPrice, formatPriceChange, formatPriceLimit, formatShares, formatStartingPrice, maxAveragePriceFor, minProceedsFor, noPriceFor, noStartingPrice, parseShares, parseStartingPrice, sharesText, startingPriceMicro, valueAtPrice } from "../src/lib/units";
 
 describe("starting prices", () => {
   it.each([
@@ -27,6 +27,16 @@ describe("starting prices", () => {
 });
 
 describe("prices and shares", () => {
+  it.each([
+    [580_000, 620_000, "+0.04"],
+    [620_000, 520_000, "-0.10"],
+    [500_000, 500_000, "0.00"],
+    // 0.50 and 0.51 as printed, although only 0.002 apart.
+    [504_000, 506_000, "+0.01"],
+  ])("prints the change from %d to %d as %s", (from, to, text) => {
+    expect(formatPriceChange(from, to)).toBe(text);
+  });
+
   it.each([
     [48_950_000, 620_000, 30_349_000],
     [1, 990_000, 0],

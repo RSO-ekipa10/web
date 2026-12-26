@@ -1,3 +1,4 @@
+import { problemFromGraphql } from "./graphql-problem";
 import type { FieldError, ProblemDetails } from "./types";
 
 export interface ApiErrorInit {
@@ -151,7 +152,7 @@ export async function apiErrorFromResponse(response: Response, correlationId: st
   } catch {
     body = null;
   }
-  const problem = problemFromBody(body);
+  const problem = problemFromBody(body) ?? problemFromGraphql(body);
   const fallback = fallbackProblem(response.status);
   return new ApiError({
     status: response.status,

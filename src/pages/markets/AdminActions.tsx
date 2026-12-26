@@ -42,7 +42,7 @@ const OUTCOME_BUTTONS: Readonly<Record<Outcome, string>> = { YES: "button button
 const keyOf = (action: Action): string => (action.kind === "resolve" ? `resolve-${action.outcome}` : action.kind);
 
 /** What the admin can do about a refusal; the problem display gives the service's own words. */
-function adviceFor(error: unknown) {
+function adviceFor(action: Action, error: unknown) {
   if (!(error instanceof ApiError)) return null;
   switch (error.code) {
     case "insufficient_credits":
@@ -57,6 +57,13 @@ function adviceFor(error: unknown) {
       return "The market changed meanwhile; the page now shows where it stands.";
     case "tenant_suspended":
       return "Your organization is suspended: its markets can be read but not changed until the platform operator reactivates it.";
+    case "forbidden":
+      return (
+        <>
+          {action.kind === "open" ? "Only the tenant admin who made the draft can open it" : `Any tenant admin of the organization can ${action.kind} a market, and nobody else`}. If that
+          is you, refresh your session on the <Link to="/profile">profile</Link> page and try again.
+        </>
+      );
     default:
       return null;
   }
@@ -174,7 +181,7 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
   const overdue = tradingEnded(market);
   const acting = market.status === "open" || market.status === "closed" || (market.status === "draft" && market.createdBy === userId);
   const unknown = failure !== null && isOutcomeUnknown(failure.error);
-  const advice = failure && !unknown && !failure.moved ? adviceFor(failure.error) : null;
+  const advice = failure && !unknown && !failure.moved ? adviceFor(failure.action, failure.error) : null;
   const escape = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || busy) return;
     event.preventDefault();

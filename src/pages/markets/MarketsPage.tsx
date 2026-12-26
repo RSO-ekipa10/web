@@ -6,14 +6,13 @@ import type { Market, MarketStatus } from "../../api/markets";
 import { useAuth } from "../../auth/AuthContext";
 import { Icon } from "../../components/Icon";
 import { formatCredits, formatMicro } from "../../lib/format";
-import { formatPrice } from "../../lib/units";
 import { currentOrganization, useCurrentSuspended, useOrganizations } from "../../organizations/OrganizationsContext";
 import { CreateMarketForm } from "./CreateMarketForm";
 import { MarketList, MarketTable } from "./MarketTable";
 import type { Column } from "./MarketTable";
 import { usePricedRows, useUnopenedMarkets } from "./use-market-rows";
 import type { MarketRow } from "./use-market-rows";
-import { MARKET_STATUS_LABELS } from "./wording";
+import { MARKET_STATUS_LABELS, priceText } from "./wording";
 
 type Filter = "all" | MarketStatus;
 const ADMIN_FILTERS: readonly Filter[] = ["all", ...MARKET_STATUSES];
@@ -112,7 +111,7 @@ function UnopenedMarkets({ status, emptyText }: { status: keyof typeof UNOPENED;
 }
 
 const PRICES: readonly Column<MarketRow>[] = [
-  { label: "YES price", value: ({ trading }) => (trading ? formatPrice(trading.priceYesMicro) : "-") },
+  { label: "YES price", value: ({ outcome, trading }) => (trading ? priceText(outcome, trading.priceYesMicro) : "-") },
   { label: "Traded", value: ({ trading }) => (trading ? `${formatMicro(trading.volumeMicro)} credits` : "-") },
 ];
 

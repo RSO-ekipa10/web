@@ -260,6 +260,7 @@ describe("the limit of a request", () => {
     expect(read).toMatchObject({ status: 0, title: "The server took too long to answer", detail: "Try again in a moment.", correlationId: "corr-1" });
     expect(read.isNetworkError).toBe(true);
     await expect(client.post("/v1/deposits", { amount: 5 })).rejects.toMatchObject({ status: 0, detail: "It may still go through: look before you send it again." });
+    await expect(client.post("/v1/search", { text: "rain" }, { readOnly: true })).rejects.toMatchObject({ status: 0, detail: "Try again in a moment." });
   });
 
   it("holds for a request the page may cancel as well", async () => {
@@ -272,7 +273,10 @@ describe("the limit of a request", () => {
       const body = new ReadableStream({ start: (controller) => init.signal?.addEventListener("abort", () => controller.error(init.signal?.reason)) });
       return Promise.resolve(new Response(body, { status: 200, headers: { "Content-Type": "application/json" } }));
     });
-    await expect(clientWith(stalled, { limitMs: 10 }).get("/v1/me")).rejects.toMatchObject({ status: 0, title: "The server took too long to answer" });
+    const client = clientWith(stalled, { limitMs: 10 });
+    await expect(client.get("/v1/me")).rejects.toMatchObject({ status: 0, title: "The server took too long to answer" });
+    await expect(client.post("/v1/search", {}, { readOnly: true })).rejects.toMatchObject({ detail: "Try again in a moment." });
+    await expect(client.post("/v1/deposits", {})).rejects.toMatchObject({ detail: "It may still go through: look before you send it again." });
   });
 
   it("leaves a request the page cancels a cancellation", async () => {

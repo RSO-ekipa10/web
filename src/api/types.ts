@@ -33,6 +33,8 @@ export interface RequestOptions {
   idempotencyKey?: string;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  /** For a POST that changes nothing: without an answer it is worded like a GET. */
+  readOnly?: boolean;
   /** How long the whole answer may take; REQUEST_LIMIT_MS otherwise. */
   limitMs?: number;
 }

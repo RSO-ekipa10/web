@@ -412,6 +412,23 @@ describe("running a market", () => {
     expect(screen.getByText(advice)).toBeInTheDocument();
   });
 
+  it.each([
+    ["openMarket", draft(), ["Open the market", "Open it"], /^Only the tenant admin who made the draft can open it\. If that is you, refresh your session/],
+    ["closeMarket", market(), ["Close trading", "Close it"], /^Any tenant admin of the organization can close a market, and nobody else\./],
+    ["resolveMarket", market({ status: "closed", closedAt: "2027-03-31T12:00:00Z", version: 3 }), ["Resolve as NO", "Resolve as NO"], /^Any tenant admin of the organization can resolve a market, and nobody else\./],
+  ])("names the rule of the action that a 403 refused: %s", async (operation, shown, presses, rule) => {
+    marketReads(shown);
+    server.use(contractHandler(operation, () => reply(403, problem(403, "Forbidden", { code: "forbidden", detail: "The tenant-admin role is required" }))));
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    const user = typing();
+
+    await actions();
+    for (const name of presses) await user.click(screen.getByRole("button", { name }));
+    const link = await screen.findByRole("link", { name: "profile" });
+    expect(link).toHaveAttribute("href", "/profile");
+    expect(link.closest("p")).toHaveTextContent(rule);
+  });
+
   it("offers no change while the organization is suspended, and says why", async () => {
     let closed = 0;
     marketReads(market());

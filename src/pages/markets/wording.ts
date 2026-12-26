@@ -1,4 +1,5 @@
-import type { Market, MarketStatus } from "../../api/markets";
+import type { Market, MarketStatus, Outcome } from "../../api/markets";
+import { formatPrice } from "../../lib/units";
 
 export const MARKET_STATUS_LABELS: Readonly<Record<MarketStatus, string>> = {
   draft: "Draft",
@@ -25,3 +26,9 @@ export function marketStatusText(market: Pick<Market, "status" | "outcome" | "cl
   const label = MARKET_STATUS_LABELS[market.status];
   return market.status === "resolved" && market.outcome ? `${label}: ${market.outcome}` : label;
 }
+
+/**
+ * The YES price in a list. An invalid market gives back what was paid: the price market-data has for it is its last
+ * trade's, not what a share paid.
+ */
+export const priceText = (outcome: Outcome | null, priceYesMicro: number): string => (outcome === "INVALID" ? "-" : formatPrice(priceYesMicro));

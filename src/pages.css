@@ -545,6 +545,22 @@ td .pill {
   grid-column: 2;
 }
 
+/* The price of a market as a small line in its row. */
+.sparkline {
+  display: block;
+  width: 7rem;
+  height: 2rem;
+  overflow: visible;
+}
+
+.sparkline path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-linejoin: round;
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+
 .price-chart figcaption {
   grid-column: 1 / -1;
   min-width: 0;

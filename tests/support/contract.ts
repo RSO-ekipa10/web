@@ -198,6 +198,9 @@ export function checkResponse(opOrId: Operation | string, facts: ResponseFacts):
 
 const violations: string[] = [];
 
+/** For the GraphQL endpoint, which has a schema of its own (graphql.ts). */
+export const recordViolations = (found: readonly string[]): void => void violations.push(...found);
+
 /** The violations recorded since the last call; tests/setup.ts fails the test when there are any. */
 export function takeViolations(): string[] {
   return violations.splice(0, violations.length);

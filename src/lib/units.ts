@@ -44,6 +44,13 @@ export function formatPrice(micro: number): string {
   return `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
 }
 
+/** From one price to another as "+0.04", "-0.10" or "0.00": the difference of the two as they are printed. */
+export function formatPriceChange(fromMicro: number, toMicro: number): string {
+  const cents = Math.floor((toMicro + 5_000) / 10_000) - Math.floor((fromMicro + 5_000) / 10_000);
+  const sign = cents > 0 ? "+" : cents < 0 ? "-" : "";
+  return `${sign}${formatPrice(Math.abs(cents) * 10_000)}`;
+}
+
 /** What NO costs when YES costs `yesMicro`, from the price as it is printed: the two shown together make one credit. */
 export function noPriceFor(yesMicro: number): number {
   return 1_000_000 - Math.floor((yesMicro + 5_000) / 10_000) * 10_000;

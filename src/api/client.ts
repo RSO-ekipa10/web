@@ -23,6 +23,9 @@ const isNamed = (error: unknown, name: string): boolean => typeof error === "obj
 /** A request the page cancelled (it left, or a newer request took its place) is no failure; callers ignore it. */
 const isAbort = (error: unknown): boolean => isNamed(error, "AbortError");
 
+/** The method that says what a request does: a read by POST counts as a GET. */
+const effectOf = ({ method = "GET", readOnly = false }: RequestOptions): string => (readOnly ? "GET" : method);
+
 /** The error of a request that got no whole answer; `otherwise` is for any reason but the limit. */
 function unanswered(error: unknown, correlationId: string, method: string, otherwise: { title: string; detail: string }): ApiError {
   const late = {
@@ -63,7 +66,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       });
     } catch (error) {
       if (isAbort(error)) throw error;
-      throw unanswered(error, correlationId, request.method ?? "GET", fallbackProblem(0));
+      throw unanswered(error, correlationId, effectOf(request), fallbackProblem(0));
     }
   }
 
@@ -110,13 +113,13 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 
   async function request<T>(path: string, request: RequestOptions = {}): Promise<ApiResponse<T>> {
     const { response, correlationId } = await exchange(path, request);
-    return { status: response.status, data: await dataOf<T>(response, correlationId, request.method ?? "GET"), headers: response.headers, correlationId };
+    return { status: response.status, data: await dataOf<T>(response, correlationId, effectOf(request)), headers: response.headers, correlationId };
   }
 
   async function file(path: string, request: RequestOptions = {}): Promise<ApiResponse<Blob>> {
     const { response, correlationId } = await exchange(path, request);
     // Half a file is no file.
-    return { status: response.status, data: await bodyOf(() => response.blob(), correlationId, request.method ?? "GET"), headers: response.headers, correlationId };
+    return { status: response.status, data: await bodyOf(() => response.blob(), correlationId, effectOf(request)), headers: response.headers, correlationId };
   }
 
   return {

@@ -903,19 +903,3 @@ input[aria-invalid="true"] {
   margin-left: 0.5rem;
   border: 1px solid var(--line);
 }
-
-.placeholder {
-  margin: 1rem 0;
-  padding: 1.25rem;
-  border: 1px dashed var(--line-strong);
-  border-radius: var(--radius-lg);
-  color: var(--ink-soft);
-}
-
-.placeholder p:first-child {
-  margin-top: 0;
-}
-
-.placeholder p:last-child {
-  margin-bottom: 0;
-}
