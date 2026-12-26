@@ -297,7 +297,7 @@ digest; Dependabot proposes updates) serves it on port 8080 as user 101. `nginx/
 
 | Request | Answer |
 |---|---|
-| `/assets/...` (hashed names) | `Cache-Control: public, max-age=31536000, immutable`; a missing file is a 404 |
+| `/assets/...` (hashed names) | `Cache-Control: public, max-age=31536000, immutable`; a missing file is a 404 with `no-store` |
 | `/index.html`, `/config.json` and other files | `Cache-Control: no-cache`, so the browser revalidates with the ETag; a missing file is a 404 |
 | a path without a file extension (`/wallet`, `/auth/callback`, ...) | `index.html`, for the app's own routes |
 | `/v1/...` (the gateway sends the paths it does not route here) | a 404 problem with `Cache-Control: private, no-store` |

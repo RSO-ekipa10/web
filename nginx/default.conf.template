@@ -4,7 +4,7 @@
 # alone.
 #
 # Caching (ADR-024):
-#   assets/                        hashed names, so a year and immutable
+#   assets/                        hashed names, so a year and immutable; a missing one is never kept
 #   index.html and the other files no-cache: the browser revalidates with the ETag, so a deploy shows at once
 #   paths without a file extension the app's own routes (/wallet, /auth/callback, ...): index.html
 #   /v1/...                        the gateway sends paths it does not route here; an API client gets a 404 problem,
@@ -46,8 +46,15 @@ server {
 
     location ^~ /assets/ {
         include snippets/security-headers.conf;
-        add_header Cache-Control "public, max-age=31536000, immutable" always;
-        try_files $uri =404;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        try_files $uri @missing;
+    }
+
+    # Never to be kept: a browser that asks a moment too early or too late would have a blank page for a year.
+    location @missing {
+        include snippets/security-headers.conf;
+        add_header Cache-Control "no-store" always;
+        return 404;
     }
 
     # The document, the only response with the policy. The build has no inline script or style, so no 'unsafe-inline'.
