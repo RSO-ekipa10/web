@@ -74,7 +74,7 @@ market-data allows.
   `maxAmount`); an answer without a problem (a gateway's error page) gets words by its status; `ProblemDisplay` shows
   it, never raw JSON;
 - buys, sales, deposits and withdrawals send an `Idempotency-Key`; the forms that send one (buy, sell, deposit, withdraw) get it from
-  `useIdempotencyKey(scope)`;
+  `useIdempotencyKey(scope)`, which also keeps it across a reload ("One key per attempt" below);
 - `ApiError.outcomeUnknown` says that a change may have been made although it failed: no answer, a success the app cannot
   read, a `5xx` without a code (the gateway's `502` and `504`) or with `internal_error`, `database_unavailable`,
   `deposit_busy` or `withdrawal_busy`. Any other code is a refusal, such as markets' `502 funding_rejected`;
@@ -277,6 +277,12 @@ making a second deposit or withdrawal: a `504` only says that the gateway stoppe
 amount, gets a new key. Once an outcome is unknown, a repeat refused before the service looked for the first try (a `401`,
 the gateway's `429`, `tenant_not_ready`) keeps the key as well: it says nothing about that try. A failed status read that may pass is tried
 again after the interval or the `Retry-After`, whichever is longer; any other failure (a `404`) stops the reading.
+
+A key outlives a reload too. Before the request goes out it is stored in the tab's `sessionStorage` as
+`chance.pending-key.<user>.<tenant>.<scope>`, so nobody else who signs in here and no other organization gets it, and it goes once an
+answer settles the attempt. Each form stores its newest five attempts (one that is known to have changed nothing makes room first), and
+a key is used for a day after its first request. What is stored is checked before it is used, and when the storage is off, full or damaged
+the form works as before and keeps its keys as long as the page stays open.
 
 **Balance.** A trader or tenant admin sees the balance of the session's organization in the header, from
 `GET /v1/trading/portfolio?limit=1` (the header shows no lists). It is read again on every move to another page and
