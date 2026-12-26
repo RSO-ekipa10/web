@@ -45,6 +45,12 @@ describe("ProblemDisplay", () => {
     expect(screen.getByText("Gone")).toBeInTheDocument();
   });
 
+  it("puts the page's advice in place of the answer's own, and of its wait", () => {
+    render(<ProblemDisplay error={problem({ detail: "Try again in a moment.", retryAfterSeconds: 5 })} advice="Look for it first." />);
+    expect(screen.getByRole("alert")).toHaveTextContent("The request was not acceptedLook for it first.");
+    expect(screen.queryByText(/Try again/)).not.toBeInTheDocument();
+  });
+
   it("shows a general message, or the heading, for an error that is no API problem", () => {
     const { unmount } = render(<ProblemDisplay error={new Error("TypeError: x is undefined")} />);
     expect(screen.getByRole("alert")).toHaveTextContent("Something went wrong");

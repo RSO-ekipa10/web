@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
 import { useApi } from "../../api/ApiContext";
-import { ApiError } from "../../api/errors";
+import { ApiError, isOutcomeUnknown } from "../../api/errors";
 import { CLOSE_LEAD_MINUTES, CLOSE_MAX_DAYS, createMarket, DESCRIPTION_MAX, FUNDING_MAX, FUNDING_MIN, LINK_TYPE_LABELS, LINK_TYPES, QUESTION_MAX, QUESTION_MIN } from "../../api/markets";
 import type { CreateMarketRequest, LinkType, SharingPolicy, WhoMayShare } from "../../api/markets";
 import { Field } from "../../components/Field";
@@ -82,8 +82,10 @@ function adviceFor(error: unknown): string | null {
 /**
  * A tenant admin makes a market in draft (POST /v1/markets) and lands on its page, where it is opened: opening takes the
  * funding from the admin's credits, so nothing is paid here. Cancel or Escape closes the form, unless it is sending.
+ * markets takes no Idempotency-Key here, so a second try makes a second draft: after a lost answer the page shows the
+ * drafts (onOutcomeUnknown) and the form says to look there first.
  */
-export function CreateMarketForm({ onCancel }: { onCancel: () => void }) {
+export function CreateMarketForm({ onCancel, onOutcomeUnknown }: { onCancel: () => void; onOutcomeUnknown: () => void }) {
   const api = useApi();
   const navigate = useNavigate();
   const [values, setValues] = useState<Values>(() => ({
@@ -121,6 +123,7 @@ export function CreateMarketForm({ onCancel }: { onCancel: () => void }) {
       setErrors(fromServer);
       // Field errors show under their fields; the rest of the answer still says what happened.
       setFailure(error);
+      if (isOutcomeUnknown(error)) onOutcomeUnknown();
       setBusy(false);
     }
   }
@@ -132,6 +135,7 @@ export function CreateMarketForm({ onCancel }: { onCancel: () => void }) {
   };
 
   const advice = adviceFor(failure);
+  const unknown = failure !== null && isOutcomeUnknown(failure);
   return (
     <form className="card create-market" noValidate aria-labelledby="create-market-heading" aria-busy={busy} onSubmit={(event) => void submit(event)} onKeyDown={escape}>
       <h2 id="create-market-heading">New market</h2>
@@ -170,7 +174,13 @@ export function CreateMarketForm({ onCancel }: { onCancel: () => void }) {
         </button>
       </div>
       {busy ? <StatusMessage>Making the market...</StatusMessage> : null}
-      {failure ? <ProblemDisplay error={failure} heading="The market was not made" /> : null}
+      {failure ? (
+        <ProblemDisplay
+          error={failure}
+          heading={unknown ? "It is not known yet whether the market was made" : "The market was not made"}
+          advice={unknown ? "Look for it among the drafts below before you make it again: a second try would make a second draft." : undefined}
+        />
+      ) : null}
       {advice ? <p>{advice}</p> : null}
     </form>
   );

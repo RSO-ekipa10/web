@@ -159,11 +159,30 @@ describe("errors", () => {
   });
 
   it("refuse a success answer that is no JSON", async () => {
-    const { fetchImpl } = scripted(new Response("<html></html>", { status: 200, headers: { "Content-Type": "text/html" } }), new Response("{", { status: 200, headers: { "Content-Type": "application/json" } }));
+    const { fetchImpl } = scripted(new Response("<html></html>", { status: 200, headers: { "Content-Type": "text/html" } }), new Response("{", { status: 200, headers: { "Content-Type": "application/json" } }), new Response(null, { status: 201 }));
     const client = clientWith(fetchImpl);
-    for (let i = 0; i < 2; i++) {
-      await expect(client.get("/v1/me")).rejects.toMatchObject({ status: 200, title: "The server sent an answer the app cannot read" });
+    for (const status of [200, 200, 201]) {
+      await expect(client.get("/v1/me")).rejects.toMatchObject({ status, outcomeUnknown: true, title: "The server sent an answer the app cannot read" });
     }
+  });
+
+  it.each<[string, number, string | null, boolean]>([
+    ["no answer", 0, null, true],
+    ["a success nobody could read", 200, null, true],
+    ["a failure nobody expected", 500, "internal_error", true],
+    ["a 500 without a code", 500, null, true],
+    ["a gateway that lost the service", 502, null, true],
+    ["a gateway that stopped waiting", 504, null, true],
+    ["a 503 without a code", 503, null, true],
+    ["a database that went away", 503, "database_unavailable", true],
+    ["the same withdrawal still under way", 503, "withdrawal_busy", true],
+    ["a funding that trading refused", 502, "funding_rejected", false],
+    ["trading out of reach", 503, "trading_unavailable", false],
+    ["orders switched off", 503, "orders_paused", false],
+    ["a conflict", 409, "market_not_open", false],
+    ["too many requests", 429, null, false],
+  ])("say whether a change may have been made: %s (%i %s)", (_answer, status, code, unknown) => {
+    expect(new ApiError({ status, code, type: "about:blank", title: "x" }).outcomeUnknown).toBe(unknown);
   });
 
   it("mark a 503 and a 429 as worth another try later", () => {

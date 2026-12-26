@@ -1,9 +1,9 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useApi } from "../../api/ApiContext";
 import { ApiError } from "../../api/errors";
 import { getSaleQuote, sellShares } from "../../api/trading";
-import type { PortfolioPosition, Sale, SaleQuote, Side } from "../../api/trading";
+import type { PortfolioPosition, Sale, SaleQuote, SaleRequest, Side } from "../../api/trading";
 import { useBalanceSignal } from "../../components/BalanceContext";
 import { Field } from "../../components/Field";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
@@ -12,9 +12,10 @@ import { StatusMessage } from "../../components/StatusMessage";
 import { useFocusBack } from "../../lib/focus";
 import { formatMicro, formatMicroCredits } from "../../lib/format";
 import { formatPrice, formatShares, minProceedsFor, parseShares, sharesText } from "../../lib/units";
-import { outcomeOpen, useIdempotencyKey } from "../../lib/use-idempotency-key";
+import { useIdempotencyKey } from "../../lib/use-idempotency-key";
 import { useCurrentSuspended } from "../../organizations/OrganizationsContext";
-import { amountOf, isMarketNotOpen, SideChoice } from "./trade-parts";
+import { amountOf, isMarketNotOpen, OpenTradeNotice, OpenTradeWarning, SideChoice } from "./trade-parts";
+import type { OpenTrade } from "./trade-parts";
 
 const SHARES_RULE = "Enter a number of shares, with at most six decimals.";
 
@@ -35,6 +36,9 @@ function adviceFor(error: unknown): string | null {
   }
 }
 
+/** What makes two sales the same one; an Idempotency-Key belongs to it. */
+const signatureOf = (request: SaleRequest): string => `${request.side}:${request.sharesMicro}:${request.minProceedsMicro}`;
+
 interface SellFormProps {
   marketId: string;
   /** What the trader holds in the market; null while it is not known, and then trading decides. */
@@ -43,15 +47,19 @@ interface SellFormProps {
   onMarketChanged: () => void;
   /** The trade is made; market-data includes it a moment later, under this sequence. */
   onTraded: (tradeSequence: number) => void;
+  /** False once trading has ended: then only what became of a sale is left of the form. */
+  open: boolean;
+  /** True while the form must stay on the page: a sale is on its way or its answer was lost, or there is one to read. */
+  onUnsettled: (unsettled: boolean) => void;
 }
 
 /**
  * A trader gives YES or NO shares back for credits, in the same two steps as a purchase: a quote, then the sale. The sale
- * carries an Idempotency-Key, kept while the same sale is sent again after a 503 or a lost answer, and a minimum of the
- * quoted proceeds less 1 %: when the offers moved in between, trading refuses instead of paying less, and the form shows
- * the new quote.
+ * carries an Idempotency-Key and a minimum of the quoted proceeds less 1 %: when the offers moved in between, trading
+ * refuses instead of paying less, and the form shows the new quote. A sale whose answer was lost stays listed, as in the
+ * form that buys.
  */
-export function SellForm({ marketId, position, onMarketChanged, onTraded }: SellFormProps) {
+export function SellForm({ marketId, position, onMarketChanged, onTraded, open, onUnsettled }: SellFormProps) {
   const api = useApi();
   const { refresh } = useBalanceSignal();
   const keys = useIdempotencyKey(`sell:${marketId}`);
@@ -62,17 +70,24 @@ export function SellForm({ marketId, position, onMarketChanged, onTraded }: Sell
   const [priceMoved, setPriceMoved] = useState(false);
   const [busy, setBusy] = useState<"quote" | "sell" | null>(null);
   const [failure, setFailure] = useState<{ step: "quote" | "sell"; error: unknown; side: Side } | null>(null);
-  const [sale, setSale] = useState<Sale | null>(null);
+  const [sale, setSale] = useState<{ data: Sale; repeated: boolean } | null>(null);
+  const [openSales, setOpenSales] = useState<OpenTrade<SaleRequest>[]>([]);
+  // The last request was one of those: what became of it is still told when trading has ended meanwhile.
+  const [resent, setResent] = useState(false);
   // Trading still quotes for a suspended organization, but refuses its sales.
   const suspended = useCurrentSuspended();
   const quoteButton = useRef<HTMLButtonElement>(null);
-  useFocusBack(busy !== null, quoteButton);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useFocusBack(busy !== null, open ? quoteButton : heading);
+
+  const unsettled = busy === "sell" || openSales.length > 0 || (!open && sale !== null) || (resent && (failure !== null || priceMoved));
+  useEffect(() => onUnsettled(unsettled), [unsettled, onUnsettled]);
 
   const side = chosenSide ?? (position && position.yesMicro === 0 && position.noMicro > 0 ? "NO" : "YES");
   const held = position && (side === "YES" ? position.yesMicro : position.noMicro);
   const shares = parseShares(text);
   // A quote is good only for the side and the shares it was made for.
-  const shownQuote = quote !== null && quote.side === side && quote.sharesMicro === shares ? quote : null;
+  const shownQuote = open && quote !== null && quote.side === side && quote.sharesMicro === shares ? quote : null;
 
   // The error may be about what is held of the other side.
   const changeSide = (value: Side) => {
@@ -94,10 +109,15 @@ export function SellForm({ marketId, position, onMarketChanged, onTraded }: Sell
     }
   }
 
-  async function quoteFor(forSide: Side, sharesMicro: number) {
+  function startOver() {
     setFailure(null);
     setSale(null);
     setPriceMoved(false);
+    setResent(false);
+  }
+
+  async function quoteFor(forSide: Side, sharesMicro: number) {
+    startOver();
     // From now on the side stays, whatever the position becomes.
     setChosenSide(forSide);
     setBusy("quote");
@@ -117,27 +137,38 @@ export function SellForm({ marketId, position, onMarketChanged, onTraded }: Sell
     await quoteFor(forSide, most);
   }
 
-  async function sell(priced: SaleQuote) {
-    const request = { marketId, side: priced.side, sharesMicro: priced.sharesMicro, minProceedsMicro: minProceedsFor(priced.proceedsMicro) };
-    setFailure(null);
+  async function sell(request: SaleRequest) {
+    const signature = signatureOf(request);
+    const withoutThis = (sales: OpenTrade<SaleRequest>[]) => sales.filter((other) => other.signature !== signature);
+    startOver();
+    setResent(openSales.some((other) => other.signature === signature));
     setBusy("sell");
     try {
-      const { data } = await sellShares(api, request, keys.keyFor(`${request.side}:${request.sharesMicro}:${request.minProceedsMicro}`));
+      const { data, status } = await sellShares(api, request, keys.keyFor(signature));
       keys.done();
-      setSale(data);
+      setOpenSales(withoutThis);
+      setSale({ data, repeated: status === 200 });
       onTraded(data.tradeSequence);
       setQuote(null);
-      setPriceMoved(false);
       setText("");
       refresh();
     } catch (error) {
-      keys.done(error);
+      if (keys.done(error)) {
+        setOpenSales((sales) => [...withoutThis(sales), { signature, request, error }]);
+        setQuote(null);
+        refresh();
+        return;
+      }
+      setOpenSales(withoutThis);
       if (error instanceof ApiError && error.code === "proceeds_below_minimum") {
         setPriceMoved(true);
+        // As for a purchase: the form may hold another sale by now.
+        changeSide(request.side);
+        changeShares(sharesText(request.sharesMicro));
         await requote(request.side, request.sharesMicro);
       } else {
-        // As for a purchase: only a lost answer or a 503 leaves the quote, to send the same sale under the same key.
-        if (!outcomeOpen(error)) setQuote(null);
+        // As for a purchase: only a 429 or a 503 leaves the quote, to be tried again.
+        if (!(error instanceof ApiError && error.isRetryable)) setQuote(null);
         setFailure({ step: "sell", error, side: request.side });
         if (isMarketNotOpen(error)) onMarketChanged();
         if (error instanceof ApiError && error.code === "insufficient_shares") refresh();
@@ -147,8 +178,9 @@ export function SellForm({ marketId, position, onMarketChanged, onTraded }: Sell
     }
   }
 
+  if (!open && !unsettled) return null;
   // Once the trader has begun here the form stays, also when the last share is sold.
-  const untouched = quote === null && sale === null && failure === null && busy === null;
+  const untouched = quote === null && sale === null && failure === null && openSales.length === 0 && busy === null;
   if (untouched && position !== null && position.yesMicro === 0 && position.noMicro === 0) {
     return (
       <section className="card ticket" aria-labelledby="sell-heading">
@@ -158,33 +190,41 @@ export function SellForm({ marketId, position, onMarketChanged, onTraded }: Sell
     );
   }
 
+  const next = shownQuote && { marketId, side: shownQuote.side, sharesMicro: shownQuote.sharesMicro, minProceedsMicro: minProceedsFor(shownQuote.proceedsMicro) };
   const advice = failure ? adviceFor(failure.error) : null;
-  const limit = failure ? amountOf(failure.error, "insufficient_liquidity", "maxSharesMicro") : null;
+  const limit = open && failure ? amountOf(failure.error, "insufficient_liquidity", "maxSharesMicro") : null;
   return (
     <section className="card ticket" aria-labelledby="sell-heading" aria-busy={busy !== null}>
-      <h2 id="sell-heading">Sell shares</h2>
-      {suspended ? <p className="hint">No selling while the organization is suspended. Quotes still work.</p> : null}
-      <form noValidate onSubmit={(event) => void askQuote(event)}>
-        <SideChoice name="sell-side" value={side} disabled={busy !== null} onChange={changeSide} />
-        <Field id="sell-shares" label="Shares to sell" hint={held === null ? null : `You hold ${formatShares(held)} ${side} shares.`} error={fieldError}>
-          {(control) => (
-            <input {...control} type="text" inputMode="decimal" autoComplete="off" value={text} disabled={busy !== null} onChange={(event) => changeShares(event.target.value)} />
-          )}
-        </Field>
-        {held ? (
-          <div className="quick-amounts">
-            <button type="button" className={shares === held ? "chip chip-active" : "chip"} disabled={busy !== null} onClick={() => changeShares(sharesText(held))}>
-              All {side} shares
-            </button>
-          </div>
-        ) : null}
-        <button type="submit" className="button button-quiet button-block" ref={quoteButton} disabled={busy !== null}>
-          Get a sale quote
-        </button>
-      </form>
-      {shownQuote ? (
+      <h2 id="sell-heading" ref={heading} tabIndex={-1}>Sell shares</h2>
+      {open && suspended ? <p className="hint">No selling while the organization is suspended. Quotes still work.</p> : null}
+      {open ? (
+        <form noValidate onSubmit={(event) => void askQuote(event)}>
+          <SideChoice name="sell-side" value={side} disabled={busy !== null} onChange={changeSide} />
+          <Field id="sell-shares" label="Shares to sell" hint={held === null ? null : `You hold ${formatShares(held)} ${side} shares.`} error={fieldError}>
+            {(control) => (
+              <input {...control} type="text" inputMode="decimal" autoComplete="off" value={text} disabled={busy !== null} onChange={(event) => changeShares(event.target.value)} />
+            )}
+          </Field>
+          {held ? (
+            <div className="quick-amounts">
+              <button type="button" className={shares === held ? "chip chip-active" : "chip"} disabled={busy !== null} onClick={() => changeShares(sharesText(held))}>
+                All {side} shares
+              </button>
+            </div>
+          ) : null}
+          <button type="submit" className="button button-quiet button-block" ref={quoteButton} disabled={busy !== null}>
+            Get a sale quote
+          </button>
+        </form>
+      ) : null}
+      {priceMoved ? (
+        <p role="status">
+          Nothing was sold, because the price moved since the last quote.{shownQuote ? " This is the new one." : ""}
+        </p>
+      ) : null}
+      {shownQuote && next ? (
         <div className="quote">
-          {priceMoved ? <p role="status">The price moved since the last quote. This is the new one.</p> : null}
+          {openSales.length > 0 ? <OpenTradeWarning kind="sale" same={openSales.some(({ signature }) => signature === signatureOf(next))} /> : null}
           <dl className="stats stats-compact">
             <Stat label="Shares">
               {formatShares(shownQuote.sharesMicro)} {shownQuote.side}
@@ -198,8 +238,13 @@ export function SellForm({ marketId, position, onMarketChanged, onTraded }: Sell
             <p className="hint">These shares would bring nothing right now, so they cannot be sold.</p>
           ) : (
             <>
-              <p className="hint">The sale goes through only when it brings at least {formatMicro(minProceedsFor(shownQuote.proceedsMicro))} credits.</p>
-              <button type="button" className="button button-block" disabled={busy !== null || suspended} onClick={() => void sell(shownQuote)}>
+              <p className="hint">The sale goes through only when it brings at least {formatMicro(next.minProceedsMicro)} credits.</p>
+              <button
+                type="button"
+                className="button button-block"
+                disabled={busy !== null || suspended}
+                onClick={() => void sell(next)}
+              >
                 Sell {formatShares(shownQuote.sharesMicro)} {shownQuote.side} shares
               </button>
             </>
@@ -208,6 +253,16 @@ export function SellForm({ marketId, position, onMarketChanged, onTraded }: Sell
       ) : null}
       {busy === "quote" ? <StatusMessage>Getting a quote...</StatusMessage> : null}
       {busy === "sell" ? <StatusMessage>Selling...</StatusMessage> : null}
+      {openSales.map(({ signature, request, error }) => (
+        <OpenTradeNotice
+          key={signature}
+          what={`you sold ${sharesText(request.sharesMicro)} ${request.side} shares`}
+          kind="sale"
+          error={error}
+          disabled={busy !== null}
+          onRepeat={() => void sell(request)}
+        />
+      ))}
       {failure ? <ProblemDisplay error={failure.error} heading={failure.step === "quote" ? "No quote" : "Nothing was sold"} /> : null}
       {failure && limit ? (
         <>
@@ -225,8 +280,10 @@ export function SellForm({ marketId, position, onMarketChanged, onTraded }: Sell
       ) : null}
       {sale ? (
         <p className="success" role="status">
-          You sold {formatShares(sale.sharesMicro)} {sale.side} shares for {formatMicro(sale.proceedsMicro)} credits, {formatPrice(sale.averagePriceMicro)} each on average. You
-          now hold {formatShares(sale.position.yesMicro)} YES and {formatShares(sale.position.noMicro)} NO; your balance is {formatMicroCredits(sale.balanceMicro)}.
+          {sale.repeated ? "The first try had gone through, and nothing was sold twice. " : ""}
+          You sold {formatShares(sale.data.sharesMicro)} {sale.data.side} shares for {formatMicro(sale.data.proceedsMicro)} credits,{" "}
+          {formatPrice(sale.data.averagePriceMicro)} each on average. You {sale.repeated ? "then held" : "now hold"} {formatShares(sale.data.position.yesMicro)} YES and{" "}
+          {formatShares(sale.data.position.noMicro)} NO; your balance {sale.repeated ? "was" : "is"} {formatMicroCredits(sale.data.balanceMicro)}.
         </p>
       ) : null}
     </section>

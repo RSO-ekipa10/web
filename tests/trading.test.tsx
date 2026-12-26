@@ -126,14 +126,14 @@ describe("buying shares", () => {
     expect(screen.queryByRole("button", { name: /^Buy / })).not.toBeInTheDocument();
   });
 
-  it("sends the same order again under the same key after a 503, and a new buy under a new key", async () => {
+  it("sends the same order again under the same key after a 503 that bought nothing, and a new buy under a new key", async () => {
     const keys: string[] = [];
     showMarket(market());
     server.use(
       contractHandler("getQuote", () => reply(200, quote())),
       contractHandler("placeOrder", ({ request }) => {
         keys.push(keyOf(request));
-        return keys.length === 1 ? unavailable("database_unavailable", 1) : reply(201, order());
+        return keys.length === 1 ? unavailable("orders_paused", 1) : reply(201, order());
       }),
     );
     renderApp({ user: traderOidc(), path: PATH });
@@ -168,7 +168,7 @@ describe("buying shares", () => {
 
     const user = await askQuote("YES", "30");
     await user.click(await screen.findByRole("button", { name: "Buy YES for 30 credits" }));
-    expect(await screen.findByText("The price moved since the last quote. This is the new one.")).toBeInTheDocument();
+    expect(await screen.findByText("Nothing was bought, because the price moved since the last quote. This is the new one.")).toBeInTheDocument();
     expect(screen.getByText("46.87 YES")).toBeInTheDocument();
     expect(screen.queryByText("Nothing was bought")).not.toBeInTheDocument();
 

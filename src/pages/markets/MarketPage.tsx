@@ -77,6 +77,8 @@ export function MarketPage() {
   const [round, setRound] = useState(0);
   // With its market: a sequence counts within one market, and the page can move on to another.
   const [traded, setTraded] = useState<{ marketId: string; sequence: number } | null>(null);
+  // The market in which an order or a sale has no answer yet: its forms outlive the trading, to send it again.
+  const [unsettledIn, setUnsettledIn] = useState<string | null>(null);
   const openingReads = useRef(0);
   const noticeRef = useRef<HTMLParagraphElement>(null);
   const reload = useCallback(() => {
@@ -165,6 +167,7 @@ export function MarketPage() {
   }
 
   const opened = market.status !== "draft" && market.status !== "opening";
+  const panel = trading || (isTrader && unsettledIn === market.id);
   const notice = isTrader ? traderNotice(market, ended) : null;
   // The answer to an older trade can come last, or again; the chart already waits for the newer one.
   const onTraded = (sequence: number) =>
@@ -193,7 +196,7 @@ export function MarketPage() {
         </p>
       ) : null}
       {error ? <ProblemDisplay error={error} heading="Could not read the market again" /> : null}
-      <div key={market.id} className={trading ? "market-layout market-layout-trading" : "market-layout"}>
+      <div key={market.id} className={panel ? "market-layout market-layout-trading" : "market-layout"}>
         <div className="market-main">
           {opened ? <PricePanel marketId={market.id} status={market.status} afterSequence={traded?.marketId === market.id ? traded.sequence : undefined} /> : null}
           <dl className="stats">
@@ -236,7 +239,7 @@ export function MarketPage() {
           ) : null}
           {user ? <ShareMarket key={market.id} market={market} userId={user.id} isAdmin={isAdmin} /> : null}
         </div>
-        {trading ? <TradePanel marketId={market.id} onMarketChanged={reload} onTraded={onTraded} /> : null}
+        {panel ? <TradePanel marketId={market.id} onMarketChanged={reload} onTraded={onTraded} open={trading} onUnsettled={setUnsettledIn} /> : null}
       </div>
     </section>
   );

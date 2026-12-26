@@ -1,10 +1,10 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router";
 import { useApi } from "../../api/ApiContext";
 import { ApiError } from "../../api/errors";
 import { getQuote, placeOrder } from "../../api/trading";
-import type { Order, Quote, Side } from "../../api/trading";
+import type { Order, OrderRequest, Quote, Side } from "../../api/trading";
 import { useBalanceSignal } from "../../components/BalanceContext";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { Stat } from "../../components/Stat";
@@ -12,10 +12,11 @@ import { StatusMessage } from "../../components/StatusMessage";
 import { useFocusBack } from "../../lib/focus";
 import { formatCredits, formatMicro, formatMicroCredits } from "../../lib/format";
 import { formatPrice, formatPriceLimit, formatShares, maxAveragePriceFor } from "../../lib/units";
-import { outcomeOpen, useIdempotencyKey } from "../../lib/use-idempotency-key";
+import { useIdempotencyKey } from "../../lib/use-idempotency-key";
 import { useCurrentSuspended } from "../../organizations/OrganizationsContext";
 import { AMOUNT_RULE, AmountField, parseAmount } from "../wallet/AmountField";
-import { amountOf, isMarketNotOpen, SideChoice } from "./trade-parts";
+import { amountOf, isMarketNotOpen, OpenTradeNotice, OpenTradeWarning, SideChoice } from "./trade-parts";
+import type { OpenTrade } from "./trade-parts";
 
 /**
  * Amounts one tap away; any other is typed. Small, because the market maker's offers on a market funded with 1,000
@@ -44,21 +45,28 @@ function adviceFor(error: unknown) {
   }
 }
 
+/** What makes two orders the same one; an Idempotency-Key belongs to it. */
+const signatureOf = (request: OrderRequest): string => `${request.side}:${request.amount}:${request.maxAveragePriceMicro}`;
+
 interface BuyFormProps {
   marketId: string;
   /** Trading says the market is not open (it closed meanwhile): the page reads the market again. */
   onMarketChanged: () => void;
   /** The trade is made; market-data includes it a moment later, under this sequence. */
   onTraded: (tradeSequence: number) => void;
+  /** False once trading has ended: then only what became of an order is left of the form. */
+  open: boolean;
+  /** True while the form must stay on the page: an order is on its way or its answer was lost, or there is one to read. */
+  onUnsettled: (unsettled: boolean) => void;
 }
 
 /**
  * A trader buys YES or NO shares for whole credits in two steps: a quote (what the cheapest offers give for that amount),
- * then the order. The order carries an Idempotency-Key, kept while the same order is sent again after a 503 or a lost
- * answer, and a price limit of the quoted average plus 1 %: when the offers moved in between, trading refuses
- * instead of charging more, and the form shows the new quote.
+ * then the order. The order carries an Idempotency-Key and a price limit of the quoted average plus 1 %: when the offers
+ * moved in between, trading refuses instead of charging more, and the form shows the new quote. An order whose answer was
+ * lost stays listed, to be sent again as it was under the same key, also while the trader asks for other quotes.
  */
-export function BuyForm({ marketId, onMarketChanged, onTraded }: BuyFormProps) {
+export function BuyForm({ marketId, onMarketChanged, onTraded, open, onUnsettled }: BuyFormProps) {
   const api = useApi();
   const { refresh } = useBalanceSignal();
   const keys = useIdempotencyKey(`buy:${marketId}`);
@@ -70,11 +78,18 @@ export function BuyForm({ marketId, onMarketChanged, onTraded }: BuyFormProps) {
   const [busy, setBusy] = useState<"quote" | "buy" | null>(null);
   // The side is kept for the amount the offers can take, which holds for that side only.
   const [failure, setFailure] = useState<{ step: "quote" | "buy"; error: unknown; side: Side } | null>(null);
-  const [order, setOrder] = useState<Order | null>(null);
+  const [order, setOrder] = useState<{ data: Order; repeated: boolean } | null>(null);
+  const [openOrders, setOpenOrders] = useState<OpenTrade<OrderRequest>[]>([]);
+  // The last request was one of those: what became of it is still told when trading has ended meanwhile.
+  const [resent, setResent] = useState(false);
   // Trading still quotes for a suspended organization, but refuses its orders.
   const suspended = useCurrentSuspended();
   const quoteButton = useRef<HTMLButtonElement>(null);
-  useFocusBack(busy !== null, quoteButton);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useFocusBack(busy !== null, open ? quoteButton : heading);
+
+  const unsettled = busy === "buy" || openOrders.length > 0 || (!open && order !== null) || (resent && (failure !== null || priceMoved));
+  useEffect(() => onUnsettled(unsettled), [unsettled, onUnsettled]);
 
   const amount = parseAmount(amountText);
   const changeAmount = (value: string) => {
@@ -82,7 +97,7 @@ export function BuyForm({ marketId, onMarketChanged, onTraded }: BuyFormProps) {
     setFieldError(null);
   };
   // A quote is good only for the side and the amount it was made for.
-  const shownQuote = quote !== null && quote.side === side && quote.amount === amount ? quote : null;
+  const shownQuote = open && quote !== null && quote.side === side && quote.amount === amount ? quote : null;
 
   async function requote(forSide: Side, forAmount: number) {
     try {
@@ -104,6 +119,7 @@ export function BuyForm({ marketId, onMarketChanged, onTraded }: BuyFormProps) {
     setFailure(null);
     setOrder(null);
     setPriceMoved(false);
+    setResent(false);
   }
 
   async function askQuote(event: FormEvent) {
@@ -121,28 +137,39 @@ export function BuyForm({ marketId, onMarketChanged, onTraded }: BuyFormProps) {
     await quoteFor(forSide, most);
   }
 
-  async function buy(priced: Quote) {
-    const request = { marketId, side: priced.side, amount: priced.amount, maxAveragePriceMicro: maxAveragePriceFor(priced.averagePriceMicro) };
-    setFailure(null);
+  async function buy(request: OrderRequest) {
+    const signature = signatureOf(request);
+    const withoutThis = (orders: OpenTrade<OrderRequest>[]) => orders.filter((other) => other.signature !== signature);
+    startOver();
+    setResent(openOrders.some((other) => other.signature === signature));
     setBusy("buy");
     try {
-      const { data } = await placeOrder(api, request, keys.keyFor(`${request.side}:${request.amount}:${request.maxAveragePriceMicro}`));
+      const { data, status } = await placeOrder(api, request, keys.keyFor(signature));
       keys.done();
-      setOrder(data);
+      setOpenOrders(withoutThis);
+      setOrder({ data, repeated: status === 200 });
       onTraded(data.tradeSequence);
       setQuote(null);
-      setPriceMoved(false);
       setAmountText("");
       refresh();
     } catch (error) {
-      keys.done(error);
+      if (keys.done(error)) {
+        setOpenOrders((orders) => [...withoutThis(orders), { signature, request, error }]);
+        setQuote(null);
+        // If it went through, the balance and the shares held show it.
+        refresh();
+        return;
+      }
+      setOpenOrders(withoutThis);
       if (error instanceof ApiError && error.code === "price_limit_exceeded") {
         setPriceMoved(true);
+        // The form may hold another order by now, and shows a quote only for what it holds.
+        setSide(request.side);
+        changeAmount(String(request.amount));
         await requote(request.side, request.amount);
       } else {
-        // A refusal answered the quote's buy, so its button goes. After a lost answer or a 503 the quote stays: the
-        // same order goes again under the same key.
-        if (!outcomeOpen(error)) setQuote(null);
+        // A refusal answered the quote's buy, so its button goes. After a 429 or a 503 the quote stays to be tried again.
+        if (!(error instanceof ApiError && error.isRetryable)) setQuote(null);
         setFailure({ step: "buy", error, side: request.side });
         if (isMarketNotOpen(error)) onMarketChanged();
       }
@@ -151,29 +178,38 @@ export function BuyForm({ marketId, onMarketChanged, onTraded }: BuyFormProps) {
     }
   }
 
+  if (!open && !unsettled) return null;
+  const next = shownQuote && { marketId, side: shownQuote.side, amount: shownQuote.amount, maxAveragePriceMicro: maxAveragePriceFor(shownQuote.averagePriceMicro) };
   const advice = failure ? adviceFor(failure.error) : null;
-  const limit = failure ? amountOf(failure.error, "insufficient_liquidity", "maxAmount") : null;
+  const limit = open && failure ? amountOf(failure.error, "insufficient_liquidity", "maxAmount") : null;
   return (
     <section className="card ticket" aria-labelledby="buy-heading" aria-busy={busy !== null}>
-      <h2 id="buy-heading">Buy shares</h2>
-      {suspended ? <p className="hint">No buying while the organization is suspended. Quotes still work.</p> : null}
-      <form noValidate onSubmit={(event) => void askQuote(event)}>
-        <SideChoice name="buy-side" value={side} disabled={busy !== null} onChange={setSide} />
-        <AmountField id="buy-amount" label="Credits to spend" value={amountText} error={fieldError} disabled={busy !== null} onChange={changeAmount} />
-        <div className="quick-amounts" role="group" aria-label="Quick amounts">
-          {QUICK_AMOUNTS.map((value) => (
-            <button key={value} type="button" className={amount === value ? "chip chip-active" : "chip"} disabled={busy !== null} onClick={() => changeAmount(String(value))}>
-              {value.toLocaleString("en-US")}
-            </button>
-          ))}
-        </div>
-        <button type="submit" className="button button-quiet button-block" ref={quoteButton} disabled={busy !== null}>
-          Get a quote
-        </button>
-      </form>
-      {shownQuote ? (
+      <h2 id="buy-heading" ref={heading} tabIndex={-1}>Buy shares</h2>
+      {open && suspended ? <p className="hint">No buying while the organization is suspended. Quotes still work.</p> : null}
+      {open ? (
+        <form noValidate onSubmit={(event) => void askQuote(event)}>
+          <SideChoice name="buy-side" value={side} disabled={busy !== null} onChange={setSide} />
+          <AmountField id="buy-amount" label="Credits to spend" value={amountText} error={fieldError} disabled={busy !== null} onChange={changeAmount} />
+          <div className="quick-amounts" role="group" aria-label="Quick amounts">
+            {QUICK_AMOUNTS.map((value) => (
+              <button key={value} type="button" className={amount === value ? "chip chip-active" : "chip"} disabled={busy !== null} onClick={() => changeAmount(String(value))}>
+                {value.toLocaleString("en-US")}
+              </button>
+            ))}
+          </div>
+          <button type="submit" className="button button-quiet button-block" ref={quoteButton} disabled={busy !== null}>
+            Get a quote
+          </button>
+        </form>
+      ) : null}
+      {priceMoved ? (
+        <p role="status">
+          Nothing was bought, because the price moved since the last quote.{shownQuote ? " This is the new one." : ""}
+        </p>
+      ) : null}
+      {shownQuote && next ? (
         <div className={`quote quote-${shownQuote.side.toLowerCase()}`}>
-          {priceMoved ? <p role="status">The price moved since the last quote. This is the new one.</p> : null}
+          {openOrders.length > 0 ? <OpenTradeWarning kind="order" same={openOrders.some(({ signature }) => signature === signatureOf(next))} /> : null}
           <dl className="stats stats-compact">
             <Stat label="Shares">
               {formatShares(shownQuote.sharesMicro)} {shownQuote.side}
@@ -185,12 +221,12 @@ export function BuyForm({ marketId, onMarketChanged, onTraded }: BuyFormProps) {
               {formatShares(shownQuote.sharesMicro)} credits
             </Stat>
           </dl>
-          <p className="hint">The buy goes through only at an average price of at most {formatPriceLimit(maxAveragePriceFor(shownQuote.averagePriceMicro))}.</p>
+          <p className="hint">The buy goes through only at an average price of at most {formatPriceLimit(next.maxAveragePriceMicro)}.</p>
           <button
             type="button"
             className={`button button-block button-${shownQuote.side.toLowerCase()}`}
             disabled={busy !== null || suspended}
-            onClick={() => void buy(shownQuote)}
+            onClick={() => void buy(next)}
           >
             Buy {shownQuote.side} for {formatCredits(shownQuote.amount)}
           </button>
@@ -198,6 +234,16 @@ export function BuyForm({ marketId, onMarketChanged, onTraded }: BuyFormProps) {
       ) : null}
       {busy === "quote" ? <StatusMessage>Getting a quote...</StatusMessage> : null}
       {busy === "buy" ? <StatusMessage>Buying...</StatusMessage> : null}
+      {openOrders.map(({ signature, request, error }) => (
+        <OpenTradeNotice
+          key={signature}
+          what={`you bought ${request.side} for ${formatCredits(request.amount)}`}
+          kind="order"
+          error={error}
+          disabled={busy !== null}
+          onRepeat={() => void buy(request)}
+        />
+      ))}
       {failure ? <ProblemDisplay error={failure.error} heading={failure.step === "quote" ? "No quote" : "Nothing was bought"} /> : null}
       {failure && limit !== null && limit > 0 ? (
         <>
@@ -215,9 +261,10 @@ export function BuyForm({ marketId, onMarketChanged, onTraded }: BuyFormProps) {
       ) : null}
       {order ? (
         <p className="success" role="status">
-          You bought {formatShares(order.sharesMicro)} {order.side} shares for {formatMicro(order.costMicro)} credits, {formatPrice(order.averagePriceMicro)} each on
-          average. You now hold {formatShares(order.position.yesMicro)} YES and {formatShares(order.position.noMicro)} NO; your balance is{" "}
-          {formatMicroCredits(order.balanceMicro)}.
+          {order.repeated ? "The first try had gone through, and nothing was bought twice. " : ""}
+          You bought {formatShares(order.data.sharesMicro)} {order.data.side} shares for {formatMicro(order.data.costMicro)} credits,{" "}
+          {formatPrice(order.data.averagePriceMicro)} each on average. You {order.repeated ? "then held" : "now hold"} {formatShares(order.data.position.yesMicro)} YES and{" "}
+          {formatShares(order.data.position.noMicro)} NO; your balance {order.repeated ? "was" : "is"} {formatMicroCredits(order.data.balanceMicro)}.
         </p>
       ) : null}
     </section>

@@ -239,9 +239,10 @@ describe("selling shares", () => {
   });
 
   it.each([
-    ["a 503", () => unavailable("database_unavailable", 1)],
-    ["no answer at all", () => HttpResponse.error()],
-  ])("sends the same sale under the same key after %s, and the next one under a new key", async (_case, lost) => {
+    ["a 503 that sold nothing", () => unavailable("orders_paused", 1), sellButton],
+    ["a 503 that may have sold", () => unavailable("database_unavailable", 1), { name: "Send the same sale again" }],
+    ["no answer at all", () => HttpResponse.error(), { name: "Send the same sale again" }],
+  ])("sends the same sale under the same key after %s, and the next one under a new key", async (_case, lost, again) => {
     const sent: string[] = [];
     let first = true;
     // Plain msw: an answer that never comes is in no contract.
@@ -257,7 +258,7 @@ describe("selling shares", () => {
     const user = await askQuote(form, "20");
     await user.click(await form.findByRole("button", sellButton));
     await form.findByRole("alert");
-    await user.click(form.getByRole("button", sellButton));
+    await user.click(form.getByRole("button", again));
     await form.findByText(/^You sold/);
 
     await askQuote(form, "20");
@@ -283,7 +284,7 @@ describe("selling shares", () => {
     const form = await openWith(48_950_000);
     const user = await askQuote(form, "20");
     await user.click(await form.findByRole("button", sellButton));
-    expect(await form.findByText("The price moved since the last quote. This is the new one.")).toBeInTheDocument();
+    expect(await form.findByText("Nothing was sold, because the price moved since the last quote. This is the new one.")).toBeInTheDocument();
     expect(form.getByText("6.00 credits", { selector: "dd" })).toBeInTheDocument();
     expect(form.queryByText("Nothing was sold")).not.toBeInTheDocument();
 

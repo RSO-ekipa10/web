@@ -80,12 +80,13 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   async function dataOf<T>(response: Response, correlationId: string, method: string): Promise<T> {
     if (response.status === 204 || response.status === 205) return undefined as T;
     const text = await bodyOf(() => response.text(), correlationId, method);
-    if (text === "") return undefined as T;
+    // A 202 may only point at where to look; a 200 or 201 without a body has lost it.
+    if (text === "" && response.status !== 200 && response.status !== 201) return undefined as T;
     if (JSON_TYPE.test(response.headers.get("Content-Type") ?? "")) {
       try {
         return JSON.parse(text) as T;
       } catch {
-        // An answer that says JSON and is none: the error below.
+        // An answer that says JSON and is none, or is empty: the error below.
       }
     }
     throw new ApiError({ status: response.status, type: "about:blank", title: "The server sent an answer the app cannot read", detail: "Try again in a moment.", correlationId });

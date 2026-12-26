@@ -13,6 +13,23 @@ export interface ApiErrorInit {
   extensions?: Readonly<Record<string, unknown>>;
 }
 
+/**
+ * The codes of a 5xx after which the change may have been made all the same: a failure nobody expected, a database that
+ * went away perhaps after the commit, and another request with the same Idempotency-Key that has not ended.
+ */
+const OPEN_CODES: ReadonlySet<string> = new Set(["internal_error", "database_unavailable", "deposit_busy", "withdrawal_busy"]);
+
+/** The codes of a refusal made before the service looks at the Idempotency-Key. */
+const EARLY_CODES: ReadonlySet<string> = new Set([
+  "unauthorized",
+  "forbidden",
+  "no_tenant",
+  "identity_provider_unavailable",
+  "tenant_not_ready",
+  "overloaded",
+  "tenant_busy",
+]);
+
 /** An answer that is no success, typed. Pages show its title and detail, never the raw body. */
 export class ApiError extends Error {
   readonly status: number;
@@ -53,7 +70,28 @@ export class ApiError extends Error {
   get isRetryable(): boolean {
     return this.status === 429 || (this.status >= 502 && this.status <= 504);
   }
+
+  /**
+   * After a request that changes something: it may have gone through all the same. There was no answer, a success nobody
+   * could read, or a 5xx that names no refusal (the gateway's have no code). A 4xx, and a 5xx with a code of its own such
+   * as markets' 502 funding_rejected, says that nothing was changed.
+   */
+  get outcomeUnknown(): boolean {
+    if (this.status < 400) return true;
+    return this.status >= 500 && (this.code === null || OPEN_CODES.has(this.code));
+  }
+
+  /**
+   * Refused before the service looked for an earlier try under the same Idempotency-Key, by the gateway (no code) or for
+   * the session: it says nothing about how that one ended.
+   */
+  get refusedUnseen(): boolean {
+    return this.code === null || EARLY_CODES.has(this.code);
+  }
 }
+
+/** ApiError.outcomeUnknown for whatever was caught: an error of another kind carries no answer, so nothing is known. */
+export const isOutcomeUnknown = (error: unknown): boolean => !(error instanceof ApiError) || error.outcomeUnknown;
 
 /** Seconds from a Retry-After value, which is a number of seconds or an HTTP date; null when missing or unreadable. */
 export function parseRetryAfter(value: string | null, now: number = Date.now()): number | null {
