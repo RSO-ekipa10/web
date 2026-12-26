@@ -136,8 +136,8 @@ paths:
       description: |
         The starting price of the market and one price for each trade, grouped into buckets of `interval`. Buckets are
         aligned to the Unix epoch in UTC, so a `1h` bucket starts on the hour. Open and close follow the order of the
-        trades. A bucket without a trade is left out: a chart carries the last close forward, starting from
-        `previousCloseYesMicro`.
+        trades. A bucket with neither a trade nor the starting price is left out: a chart carries the last close forward,
+        starting from `previousCloseYesMicro`.
 
         The range is `[from, to)`. `from` is rounded down to the start of its bucket and `to` defaults to now. Without
         `from` the range is the newest buckets the service allows (1000 unless configured otherwise), not before the
@@ -214,7 +214,11 @@ paths:
       tags: [Health]
       operationId: healthReady
       summary: Readiness probe
-      description: Asks the database. It answers `503` from the moment the process is told to stop.
+      description: |
+        Asks the database. The answer is `503` until the first attempt to take each event consumer has ended; after that a
+        broker that is away changes nothing. A broker that refuses a consumer of a version that has
+        not read yet does: the answer is `503` until it takes it. It answers `503` from the moment the process is told to
+        stop, too.
       security: []
       responses:
         '200':
@@ -355,6 +359,7 @@ components:
         Ask again after `Retry-After`. `identity_provider_unavailable`: the signing keys cannot be fetched.
         `tenant_not_ready`: the tenant is still being set up here, or its schema cannot be upgraded just now.
         `history_paused`: the history is switched off.
+        `database_unavailable`: the database is out of reach or too busy.
       headers:
         Retry-After: {$ref: '#/components/headers/RetryAfter'}
       content:
@@ -385,8 +390,16 @@ components:
                 detail: The token cannot be checked just now; try again shortly
                 instance: /v1/market-data/markets
                 code: identity_provider_unavailable
+            database_unavailable:
+              value:
+                type: urn:chance:problem:database-unavailable
+                title: Service Unavailable
+                status: 503
+                detail: The data cannot be read just now; try again shortly
+                instance: /v1/market-data/markets
+                code: database_unavailable
     NotReady:
-      description: The database does not answer (`not_ready`) or the service is stopping (`shutting_down`)
+      description: The database does not answer, or a consumer is untried or refused (`not_ready`), or the service is stopping (`shutting_down`)
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
