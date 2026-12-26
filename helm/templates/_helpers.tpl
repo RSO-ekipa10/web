@@ -40,11 +40,14 @@ failureThreshold: {{ .failureThreshold }}
 {{- end -}}
 
 {{/* What a version has to do, asked at the address in the shell variable web: the health endpoint answers, config.json
-names an issuer, and the document is sent with Cache-Control: no-cache, so a deploy shows at once. */}}
+names an issuer, the document is sent with Cache-Control: no-cache, so a deploy shows at once, and the script it names is
+there, without which the page stays blank. */}}
 {{- define "web.smokeTest" -}}
 echo "health";      wget -q -T 5 -O - "$web{{ .Values.probes.readiness.path }}"
 echo "config.json"; wget -q -T 5 -O - "$web/config.json" | grep -q '"issuer"'
 echo "no-cache";    wget -q -T 5 -S -O /dev/null "$web/" 2>&1 | grep -qi 'cache-control: no-cache'
+script=$(wget -q -T 5 -O - "$web/" | grep -o '/assets/[^"]*\.js' | head -n 1)
+echo "script $script"; test -n "$script"; wget -q -T 5 -O /dev/null "$web$script"
 {{- end -}}
 
 {{/* Argo CD makes a canary object in this wave of the sync and removes it once the version is in. One that has failed stays
