@@ -51,8 +51,9 @@ info:
       `urn:chance:problem:<code with dashes>`, for example `urn:chance:problem:insufficient-credits`.
     - Every authenticated endpoint can answer `503` with `Retry-After`. The causes are: the identity provider's
       signing keys cannot be fetched (`identity_provider_unavailable`), the caller's tenant is not yet set up in this
-      service (`tenant_not_ready`), and, when opening, trading could not be called and nothing was sent
-      (`trading_unavailable`).
+      service (`tenant_not_ready`), the service's database is out of reach or too busy (`database_unavailable`), and,
+      when opening, trading could not be called and nothing was sent (`trading_unavailable`). So can the lookup of a
+      share link, with or without a token.
     - Every response has `Cache-Control: private, no-store` and `X-Correlation-Id`. The correlation id echoes the
       caller's when it sent a valid one.
 servers:
@@ -1028,8 +1029,9 @@ paths:
       operationId: healthReady
       summary: Readiness probe
       description: |
-        Checks the service's own store and nothing else, so an identity provider outage does not make it fail. It
-        answers 503 while the migrations run, and from the moment the process receives SIGTERM until it exits. That gives the load balancer time to
+        Checks the service's own store. An outage of the identity provider or of the broker does not make it fail, but a
+        broker that refuses the consumer of tenant events does, until it has taken it once after the start. It also
+        answers 503 while the migrations run, until the service has first tried to read those events, and from the moment the process receives SIGTERM until it exits. That gives the load balancer time to
         stop routing requests before the server closes.
       security: []
       responses:
@@ -1042,7 +1044,7 @@ paths:
               example:
                 status: up
         "503":
-          description: The migrations are still running (`starting`), the store does not respond (`not_ready`) or the service is shutting down (`shutting_down`)
+          description: The migrations are still running or the tenant events were not tried yet (`starting`), the store does not respond or the broker refuses the consumer of tenant events (`not_ready`), or the service is shutting down (`shutting_down`)
           content:
             application/problem+json:
               schema:
@@ -1394,6 +1396,8 @@ components:
         - `tenant_not_ready`: the caller's tenant is not yet set up in this service.
         - `trading_unavailable` (only when opening): trading could not be called and nothing was sent. The market is
           back in draft.
+        - `database_unavailable`: the service's database is out of reach or too busy. Only here may a change have been
+          made all the same: read before repeating it. Opening a market is safe to repeat, it is never funded twice.
       headers:
         Retry-After:
           description: Number of seconds to wait before trying again
@@ -1428,6 +1432,14 @@ components:
                 detail: Trading cannot be reached and the funding was not sent, so the market went back to draft
                 instance: /v1/markets/019ad2e0-13f7-7c44-8a6b-0d9e2f5b7a10/open
                 code: trading_unavailable
+            database_unavailable:
+              value:
+                type: urn:chance:problem:database-unavailable
+                title: Service Unavailable
+                status: 503
+                detail: The service's database is out of reach or too busy; try again shortly
+                instance: /v1/shared-markets/lookup
+                code: database_unavailable
 
   schemas:
     MarketStatus:
