@@ -48,6 +48,8 @@ interface BuyFormProps {
   marketId: string;
   /** Trading says the market is not open (it closed meanwhile): the page reads the market again. */
   onMarketChanged: () => void;
+  /** The trade is made; market-data includes it a moment later, under this sequence. */
+  onTraded: (tradeSequence: number) => void;
 }
 
 /**
@@ -56,7 +58,7 @@ interface BuyFormProps {
  * answer, and a price limit of the quoted average plus 1 %: when the offers moved in between, trading refuses
  * instead of charging more, and the form shows the new quote.
  */
-export function BuyForm({ marketId, onMarketChanged }: BuyFormProps) {
+export function BuyForm({ marketId, onMarketChanged, onTraded }: BuyFormProps) {
   const api = useApi();
   const { refresh } = useBalanceSignal();
   const keys = useIdempotencyKey(`buy:${marketId}`);
@@ -127,6 +129,7 @@ export function BuyForm({ marketId, onMarketChanged }: BuyFormProps) {
       const { data } = await placeOrder(api, request, keys.keyFor(`${request.side}:${request.amount}:${request.maxAveragePriceMicro}`));
       keys.done();
       setOrder(data);
+      onTraded(data.tradeSequence);
       setQuote(null);
       setPriceMoved(false);
       setAmountText("");

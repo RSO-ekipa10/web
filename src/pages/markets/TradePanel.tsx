@@ -11,10 +11,11 @@ interface TradePanelProps {
   marketId: string;
   /** Trading says the market is not open (it closed meanwhile): the page reads the market again. */
   onMarketChanged: () => void;
+  onTraded: (tradeSequence: number) => void;
 }
 
 /** A trader's side of an open market: the balance and the shares held, read again after each trade, then buying and selling. */
-export function TradePanel({ marketId, onMarketChanged }: TradePanelProps) {
+export function TradePanel({ marketId, onMarketChanged, onTraded }: TradePanelProps) {
   const { portfolio, error, loading, reload } = usePortfolio({ limit: 1 });
   const held = portfolio?.positions.find((position) => position.marketId === marketId);
   const position = portfolio && { yesMicro: held?.yesMicro ?? 0, noMicro: held?.noMicro ?? 0 };
@@ -40,10 +41,10 @@ export function TradePanel({ marketId, onMarketChanged }: TradePanelProps) {
           </>
         ) : null}
       </section>
-      <BuyForm marketId={marketId} onMarketChanged={onMarketChanged} />
+      <BuyForm marketId={marketId} onMarketChanged={onMarketChanged} onTraded={onTraded} />
       {/* Not before the first answer: most traders hold nothing here, and the form would only flash up. After a failed
           read the last answer may be from before a trade, so a sale is not checked against it. */}
-      {portfolio || error ? <SellForm marketId={marketId} position={error ? null : position} onMarketChanged={onMarketChanged} /> : null}
+      {portfolio || error ? <SellForm marketId={marketId} position={error ? null : position} onMarketChanged={onMarketChanged} onTraded={onTraded} /> : null}
     </div>
   );
 }

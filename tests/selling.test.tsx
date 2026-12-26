@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Sale, SaleQuote, SaleRequest } from "../src/api/trading";
 import { API_BASE, contractHandler, problem, reply, unavailable } from "./support/contract";
-import { market, MARKET_ID, order, organization, portfolio, quietHandlers, quote, traderOidc } from "./support/fixtures";
+import { history, market, MARKET_ID, order, organization, portfolio, quietHandlers, quote, traderOidc } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
@@ -60,6 +60,35 @@ async function askQuote(form: Form, shares: string) {
 const sellButton = { name: "Sell 20.00 YES shares" };
 
 beforeEach(() => server.use(...quietHandlers(), contractHandler("getMarket", () => reply(200, market())), contractHandler("getSaleQuote", () => reply(200, saleQuote()))));
+
+it("lets the chart wait for the sale", async () => {
+  const asked: (string | null)[] = [];
+  server.use(
+    contractHandler("sellShares", () => reply(201, sale())),
+    contractHandler("market-data:getMarketHistory", ({ query }) => (asked.push(query.get("afterSequence")), reply(200, history()))),
+  );
+  const form = await openWith(48_950_000);
+  const user = await askQuote(form, "20");
+  await user.click(await form.findByRole("button", sellButton));
+  await vi.waitFor(() => expect(asked).toEqual([null, "3"]));
+});
+
+it("goes on waiting for the newest trade when the answer to an older one comes after it", async () => {
+  const asked: string[] = [];
+  let sales = 0;
+  server.use(
+    contractHandler("sellShares", () => reply(201, sale({ tradeSequence: ++sales === 1 ? 5 : 3 }))),
+    contractHandler("market-data:getMarketHistory", ({ query }) => (asked.push(`${query.get("interval")} ${query.get("afterSequence")}`), reply(200, history()))),
+  );
+  const form = await openWith(48_950_000);
+  for (let round = 1; round <= 2; round += 1) {
+    const user = await askQuote(form, "20");
+    await user.click(await form.findByRole("button", sellButton));
+    await form.findByText(/^You sold/);
+  }
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Interval" }), "1 day");
+  await vi.waitFor(() => expect(asked).toEqual(["1h null", "1h 5", "1d 5"]));
+});
 
 describe("what a trader holds", () => {
   it("shows the balance and the shares of this market, and reads them again after a sale", async () => {

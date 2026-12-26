@@ -41,6 +41,8 @@ interface SellFormProps {
   position: Pick<PortfolioPosition, "yesMicro" | "noMicro"> | null;
   /** Trading says the market is not open (it closed meanwhile): the page reads the market again. */
   onMarketChanged: () => void;
+  /** The trade is made; market-data includes it a moment later, under this sequence. */
+  onTraded: (tradeSequence: number) => void;
 }
 
 /**
@@ -49,7 +51,7 @@ interface SellFormProps {
  * quoted proceeds less 1 %: when the offers moved in between, trading refuses instead of paying less, and the form shows
  * the new quote.
  */
-export function SellForm({ marketId, position, onMarketChanged }: SellFormProps) {
+export function SellForm({ marketId, position, onMarketChanged, onTraded }: SellFormProps) {
   const api = useApi();
   const { refresh } = useBalanceSignal();
   const keys = useIdempotencyKey(`sell:${marketId}`);
@@ -123,6 +125,7 @@ export function SellForm({ marketId, position, onMarketChanged }: SellFormProps)
       const { data } = await sellShares(api, request, keys.keyFor(`${request.side}:${request.sharesMicro}:${request.minProceedsMicro}`));
       keys.done();
       setSale(data);
+      onTraded(data.tradeSequence);
       setQuote(null);
       setPriceMoved(false);
       setText("");

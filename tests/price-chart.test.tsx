@@ -8,7 +8,7 @@ import { priceLine } from "../src/pages/markets/price-line";
 import { CATCH_UP_PAUSE_MS, CATCH_UP_READS } from "../src/pages/markets/use-price";
 import { useFakeClock } from "./support/clock";
 import { contractHandler, pricesUnavailable, problem, reply } from "./support/contract";
-import { bucket, history, market, MARKET_ID, pricedMarket, quietHandlers, tenantAdminOidc, traderOidc } from "./support/fixtures";
+import { bucket, history, market, MARKET_ID, order, pricedMarket, quietHandlers, quote, tenantAdminOidc, traderOidc } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
@@ -206,5 +206,79 @@ describe("the price of a market", () => {
     expect(await screen.findByText(/The price of this market is not here yet/)).toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(10 * CATCH_UP_PAUSE_MS));
     expect(reads).toBe(CATCH_UP_READS);
+  });
+});
+
+describe("the chart after a trade", () => {
+  beforeEach(() => server.use(...quietHandlers()));
+
+  const updating = () =>
+    reply(409, { ...problem(409, "Conflict", { code: "updating", detail: "The trade is not included yet", instance: `/v1/market-data/markets/${MARKET_ID}` }), lastTradeSequence: 2 });
+  const chartUpTo = (price: string) => screen.findByRole("img", { name: new RegExp(`above ${price.replace(".", "\\.")}\\.$`) });
+  const after = history({ buckets: [bucket({ closeYesMicro: 640_000, highYesMicro: 640_000 })] });
+
+  /** Buys on the open page, with market-data's answers to reads that name the trade; gives the reads it got. */
+  async function buy(answers: { price: () => Response; history: () => Response }) {
+    const asked: string[] = [];
+    server.use(
+      contractHandler("getMarket", () => reply(200, market())),
+      contractHandler("getQuote", () => reply(200, quote())),
+      contractHandler("placeOrder", () => reply(201, order())),
+      contractHandler("market-data:getMarket", ({ query }) => {
+        asked.push(`price ${query.get("afterSequence")}`);
+        return query.has("afterSequence") ? answers.price() : reply(200, pricedMarket());
+      }),
+      contractHandler("market-data:getMarketHistory", ({ query }) => {
+        asked.push(`history ${query.get("afterSequence")}`);
+        return query.has("afterSequence") ? answers.history() : reply(200, history());
+      }),
+    );
+    renderApp({ user: traderOidc(), path: `/markets/${MARKET_ID}` });
+    await chartUpTo("0.62");
+    const user = userEvent.setup({ delay: null });
+    const form = within(screen.getByRole("region", { name: "Buy shares" }));
+    await user.type(form.getByLabelText("Credits to spend"), "30");
+    await user.click(form.getByRole("button", { name: "Get a quote" }));
+    await user.click(await form.findByRole("button", { name: /^Buy YES/ }));
+    await form.findByText(/^You bought/);
+    return { asked, user };
+  }
+
+  it("keeps the old price until both reads include the trade", async () => {
+    useFakeClock();
+    let reads = 0;
+    // The price has the trade at once, the history one read later.
+    const { asked } = await buy({ price: () => reply(200, pricedMarket({ lastPriceYesMicro: 640_000, currentPriceYesMicro: 640_000 })), history: () => (++reads === 1 ? updating() : reply(200, after)) });
+    expect(await screen.findByText("Waiting for your trade to reach the chart...")).toBeInTheDocument();
+    expect(screen.getByText("YES price", { selector: "dt" }).nextElementSibling).toHaveTextContent("0.62");
+
+    await act(() => vi.advanceTimersByTimeAsync(CATCH_UP_PAUSE_MS));
+    expect(await chartUpTo("0.64")).toBeInTheDocument();
+    expect(screen.getByText("YES price", { selector: "dt" }).nextElementSibling).toHaveTextContent("0.64");
+    expect(screen.queryByText("Waiting for your trade to reach the chart...")).not.toBeInTheDocument();
+    const sequence = order().tradeSequence;
+    expect(asked.toSorted()).toEqual([`history ${sequence}`, `history ${sequence}`, "history null", `price ${sequence}`, `price ${sequence}`, "price null"]);
+  });
+
+  it("says after a while that the trade is made and the chart is not there yet, and reads again on request", async () => {
+    useFakeClock();
+    let behind = true;
+    const answer = (body: () => Response) => () => (behind ? updating() : body());
+    const { asked, user } = await buy({ price: answer(() => reply(200, pricedMarket())), history: answer(() => reply(200, after)) });
+    const reads = () => asked.filter((read) => read.startsWith("price") && !read.endsWith("null")).length;
+    for (let read = 1; read < CATCH_UP_READS; read += 1) {
+      await vi.waitFor(() => expect(reads()).toBeGreaterThanOrEqual(read));
+      await act(() => vi.advanceTimersByTimeAsync(CATCH_UP_PAUSE_MS));
+    }
+    expect(await screen.findByText(/^The price and the chart are still being updated\. Your trade is made/)).toBeInTheDocument();
+    expect(await chartUpTo("0.62")).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(10 * CATCH_UP_PAUSE_MS));
+    expect(reads()).toBe(CATCH_UP_READS);
+
+    behind = false;
+    await user.click(screen.getByRole("button", { name: "Read the price again" }));
+    expect(screen.getByRole("heading", { name: "Price" })).toHaveFocus();
+    expect(await chartUpTo("0.64")).toBeInTheDocument();
+    expect(screen.queryByText(/still being updated/)).not.toBeInTheDocument();
   });
 });

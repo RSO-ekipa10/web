@@ -11,8 +11,11 @@ import type { ApiClient } from "../../api/types";
 export const CATCH_UP_PAUSE_MS = 500;
 export const CATCH_UP_READS = 5;
 
-/** market-data has not heard of the market's opening yet; the page knows from the markets service that it opened. */
-export const isBehind = (error: unknown): boolean => error instanceof ApiError && error.code === "not_found";
+/** market-data has not heard of the trader's own trade yet. */
+export const isUpdating = (error: unknown): boolean => error instanceof ApiError && error.code === "updating";
+
+/** The same, or it has not heard of the market's opening; the page knows from the markets service that it opened. */
+export const isBehind = (error: unknown): boolean => isUpdating(error) || (error instanceof ApiError && error.code === "not_found");
 
 /** The answer is from before the market was closed or resolved: it still has an earlier status than the page. */
 const isOutdated = (market: PricedMarket, status: MarketStatus): boolean => MARKET_STATUSES.indexOf(market.status) < MARKET_STATUSES.indexOf(status);
@@ -24,10 +27,10 @@ export interface Price {
   historyError: unknown;
 }
 
-async function readPrice(api: ApiClient, marketId: string, interval: HistoryInterval, signal: AbortSignal): Promise<Price> {
+async function readPrice(api: ApiClient, marketId: string, interval: HistoryInterval, afterSequence: number | undefined, signal: AbortSignal): Promise<Price> {
   const [market, history] = await Promise.all([
-    getPricedMarket(api, marketId, signal),
-    getHistory(api, marketId, interval, signal).then(
+    getPricedMarket(api, marketId, afterSequence, signal),
+    getHistory(api, marketId, interval, afterSequence, signal).then(
       (found) => ({ history: found, historyError: null }),
       (error: unknown) => {
         if (isBehind(error)) throw error;
@@ -55,13 +58,16 @@ export interface PriceState extends Omit<Answer, "read"> {
   reload: () => void;
 }
 
-/** A market's price and history, read again when the interval or the market's status changes, and on reload(). */
-export function usePrice(marketId: string, interval: HistoryInterval, status: MarketStatus): PriceState {
+/**
+ * A market's price and history, read again when the interval or the market's status changes, after a trade (its
+ * `afterSequence`, which both must include), and on reload().
+ */
+export function usePrice(marketId: string, interval: HistoryInterval, status: MarketStatus, afterSequence?: number): PriceState {
   const api = useApi();
   const [round, setRound] = useState(0);
   const [answer, setAnswer] = useState<Answer>({ price: null, error: null, read: null });
   const [early, setEarly] = useState<string | null>(null);
-  const read = `${interval}#${status}#${round}`;
+  const read = `${interval}#${status}#${afterSequence}#${round}`;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -74,7 +80,7 @@ export function usePrice(marketId: string, interval: HistoryInterval, status: Ma
 
     async function attempt(count: number): Promise<void> {
       try {
-        const price = await readPrice(api, marketId, interval, controller.signal);
+        const price = await readPrice(api, marketId, interval, afterSequence, controller.signal);
         if (controller.signal.aborted) return;
         if (isOutdated(price.market, status) && count < CATCH_UP_READS) again(count);
         else setAnswer({ price, error: null, read });
@@ -90,7 +96,7 @@ export function usePrice(marketId: string, interval: HistoryInterval, status: Ma
       controller.abort();
       clearTimeout(timer);
     };
-  }, [api, marketId, interval, status, read]);
+  }, [api, marketId, interval, status, afterSequence, read]);
 
   const reload = useCallback(() => setRound((value) => value + 1), []);
   const loading = answer.read !== read;

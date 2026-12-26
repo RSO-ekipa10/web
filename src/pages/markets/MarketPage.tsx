@@ -74,6 +74,8 @@ export function MarketPage() {
   const created = (useLocation().state as { created?: boolean } | null)?.created === true;
   const [loaded, setLoaded] = useState<Loaded>({ market: null, error: null, loading: true });
   const [round, setRound] = useState(0);
+  // With its market: a sequence counts within one market, and the page can move on to another.
+  const [traded, setTraded] = useState<{ marketId: string; sequence: number } | null>(null);
   const openingReads = useRef(0);
   const noticeRef = useRef<HTMLParagraphElement>(null);
   const reload = useCallback(() => {
@@ -163,6 +165,9 @@ export function MarketPage() {
 
   const opened = market.status !== "draft" && market.status !== "opening";
   const notice = isTrader ? traderNotice(market, ended) : null;
+  // The answer to an older trade can come last, or again; the chart already waits for the newer one.
+  const onTraded = (sequence: number) =>
+    setTraded((previous) => (previous?.marketId === market.id && previous.sequence > sequence ? previous : { marketId: market.id, sequence }));
   return (
     <section aria-busy={loading}>
       <Link className="back-link" to="/markets">
@@ -187,9 +192,9 @@ export function MarketPage() {
         </p>
       ) : null}
       {error ? <ProblemDisplay error={error} heading="Could not read the market again" /> : null}
-      <div className={trading ? "market-layout market-layout-trading" : "market-layout"}>
+      <div key={market.id} className={trading ? "market-layout market-layout-trading" : "market-layout"}>
         <div className="market-main">
-          {opened ? <PricePanel marketId={market.id} status={market.status} /> : null}
+          {opened ? <PricePanel marketId={market.id} status={market.status} afterSequence={traded?.marketId === market.id ? traded.sequence : undefined} /> : null}
           <dl className="stats">
             <Stat label="Status" valueClassName={marketStatusClass(market)}>
               {marketStatusText(market)}
@@ -229,7 +234,7 @@ export function MarketPage() {
             <AdminActions market={market} userId={user.id} onChange={(next) => setLoaded({ market: next, error: null, loading: false })} onStale={reload} />
           ) : null}
         </div>
-        {trading ? <TradePanel marketId={market.id} onMarketChanged={reload} /> : null}
+        {trading ? <TradePanel marketId={market.id} onMarketChanged={reload} onTraded={onTraded} /> : null}
       </div>
     </section>
   );

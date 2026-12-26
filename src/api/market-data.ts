@@ -73,12 +73,22 @@ export interface History {
 
 const pathOf = (marketId: string): string => `/v1/market-data/markets/${encodeURIComponent(marketId)}`;
 
-/** 404 until the event of the market's opening has arrived. */
-export const getPricedMarket = (api: ApiClient, marketId: string, signal?: AbortSignal): Promise<PricedMarket> => api.get<PricedMarket>(pathOf(marketId), undefined, signal);
+/**
+ * 404 until the event of the market's opening has arrived. With `afterSequence`, the `tradeSequence` of a trade just
+ * made, `409 updating` until that trade is included; the same holds for the history.
+ */
+export const getPricedMarket = (api: ApiClient, marketId: string, afterSequence?: number, signal?: AbortSignal): Promise<PricedMarket> =>
+  api.get<PricedMarket>(pathOf(marketId), { afterSequence }, signal);
 
 /** The newest part of the price history that the service gives without a range (1,000 intervals), all its pages in one. */
-export async function getHistory(api: ApiClient, marketId: string, interval: HistoryInterval, signal?: AbortSignal): Promise<History> {
-  const read = (cursor: string | null) => api.get<History>(`${pathOf(marketId)}/history`, { interval, limit: 500, cursor }, signal);
+export async function getHistory(
+  api: ApiClient,
+  marketId: string,
+  interval: HistoryInterval,
+  afterSequence?: number,
+  signal?: AbortSignal,
+): Promise<History> {
+  const read = (cursor: string | null) => api.get<History>(`${pathOf(marketId)}/history`, { interval, limit: 500, cursor, afterSequence }, signal);
   const history = await read(null);
   const buckets = [...history.buckets];
   let cursor = history.nextCursor;
