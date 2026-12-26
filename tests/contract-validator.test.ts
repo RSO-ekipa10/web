@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CONTRACT_FILES, checkRequest, checkResponse, operation } from "./support/contract";
 import type { SpecName } from "./support/contract";
+import { GRAPHQL_SCHEMA_FILE } from "./support/graphql";
 
 const BEARER = { Authorization: "Bearer t", "X-Correlation-Id": "c-1" };
 
@@ -94,5 +95,11 @@ describe("the copies of the contracts", () => {
     const original = resolve(__dirname, `../../${name}/contracts/openapi.yaml`);
     if (!existsSync(original)) return;
     expect(readFileSync(CONTRACT_FILES[name], "utf8")).toBe(readFileSync(original, "utf8"));
+  });
+
+  it("market-data's GraphQL schema equals the file the service keeps, under the same condition", () => {
+    const original = resolve(__dirname, "../../market-data/contracts/graphql/schema.graphql");
+    if (!existsSync(original)) return;
+    expect(readFileSync(GRAPHQL_SCHEMA_FILE, "utf8")).toBe(readFileSync(original, "utf8"));
   });
 });

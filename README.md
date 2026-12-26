@@ -61,6 +61,10 @@ test compares each copy with the service's file when that repository sits next t
 have a `listMarkets` and a `getMarket`: in the tests the plain id means the one of `markets`, and `market-data:listMarkets`
 the other.
 
+`market-data.graphql` is the schema of market-data's GraphQL endpoint, copied and compared in the same way. The tests' endpoint
+(`tests/support/graphql.ts`) runs each query against it and refuses one that is deeper, costlier or reads more often than
+market-data allows.
+
 ## API client
 
 `src/api/client.ts` is the one way the pages call the services (`useApi()` gives the signed-in user's client):
@@ -342,7 +346,7 @@ Polling is tested with fake `setTimeout` (`tests/support/clock.ts`), so no test 
 | `config/` | the `/config.json` loader and its checks, the configuration context |
 | `auth/` | OIDC client settings, auth context, reading the token, access rules |
 | `routes/` | route table, router, guard |
-| `api/` | the API client, its typed errors, the context that hands it to the pages; `tenants.ts`, `payments.ts`, `trading.ts`, `markets.ts`, `market-data.ts`, `audit.ts`, `auditExport.ts` (the audit-export function) |
+| `api/` | the API client, its typed errors, the context that hands it to the pages; `tenants.ts`, `payments.ts`, `trading.ts`, `markets.ts`, `market-data.ts`, `market-data-graphql.ts`, `audit.ts`, `auditExport.ts` (the audit-export function) |
 | `organizations/` | the user's memberships for the signed-in frame (`OrganizationsProvider`, `useOrganizations`, `useCurrentSuspended`), the page a switch comes back to |
 | `share/` | the token of the share link this tab opened: out of the address, in memory, through a sign-in |
 | `components/` | the signed-in layout (a sidebar on wide screens, a top bar with a menu button on phones) with the organization switcher, the balance and the menu grouped by section, its refresh signal and the banner of a suspended organization, the frame without a session, the icons and the logo, stat tiles, the status line, the problem display, form fields, the one-time code, times, the "load more" footer |
@@ -423,4 +427,4 @@ helm template web helm -n prod -f helm/values-prod.yaml --set-string image.tag=s
 All pinned to exact versions in `package.json` (`.npmrc` has `save-exact`), with `package-lock.json`; versions taken
 from the npm registry on 2026-11-11. TypeScript stays on 6.0.3: typescript-eslint 8.72 supports TypeScript only below
 6.1.0, so 7.0 is out of its range. `ajv`, `ajv-formats` and `yaml` (tests only) read the contract copies and check the
-mocked requests and answers against them; `msw` is the mock API.
+mocked requests and answers against them, and `graphql` (tests only) does so for market-data's GraphQL schema; `msw` is the mock API.
