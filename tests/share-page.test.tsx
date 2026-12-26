@@ -7,9 +7,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../src/api/errors";
 import { linkRefusalOf } from "../src/api/markets";
 import type { NextAction, SharedMarket } from "../src/api/markets";
-import type { MyOrganization } from "../src/api/tenants";
+import type { MyOrganization, ShareJoinResponse } from "../src/api/tenants";
 import { pickerAskedFor } from "../src/auth/organization-picker";
+import { ORGANIZATIONS_SOON_WAIT_MS } from "../src/organizations/OrganizationsContext";
 import { forgetToken, restingToken, restToken, tokenIn } from "../src/share/link";
+import { useFakeClock } from "./support/clock";
 import { contractHandler, problem, reply, unauthorized, unavailable } from "./support/contract";
 import { createFakeOidc, oidcUser } from "./support/fake-oidc";
 import type { FakeOidc } from "./support/fake-oidc";
@@ -20,6 +22,7 @@ import {
   organization,
   otherOrganization,
   OTHER_TENANT_ID,
+  platformAdminOidc,
   quietHandlers,
   SHARE_TOKEN,
   sharedMarket,
@@ -77,6 +80,24 @@ const shows = (next: NextAction[], overrides: Partial<SharedMarket> = {}) => loo
 
 const refuses = (next: NextAction[], name: string | null = null) =>
   lookupAnswers(() => reply(403, problem(403, "Forbidden", { code: "share_link_not_permitted", detail: "This share link is not meant for you", organization: { name }, next })));
+
+/** What tenants answers to the joins, as lookupAnswers(); returns the bodies it was sent. */
+function joinAnswers(...answers: (() => Response)[]): unknown[] {
+  const bodies: unknown[] = [];
+  server.use(
+    contractHandler("joinByShareLink", ({ body }) => {
+      bodies.push(body);
+      return answers[Math.min(bodies.length, answers.length) - 1]!();
+    }),
+  );
+  return bodies;
+}
+
+const GLOBEX = { alias: OTHER_TENANT_ID, name: "Globex" };
+const joinedGlobex = (joined: boolean): ShareJoinResponse => ({ ...GLOBEX, tenantId: OTHER_TENANT_ID, marketId: MARKET_ID, role: "trader", joined });
+/** The sign-in that moves the session into Globex. */
+const intoGlobex = (returnTo: string) => ({ state: { returnTo, switchTo: GLOBEX }, scope: `openid profile email chance-organization:${OTHER_TENANT_ID}` });
+const READY = `/share/ready?organization=${OTHER_TENANT_ID}&market=${MARKET_ID}`;
 
 const withStatus = (status: "open" | "closed" | "resolved") => ({ market: { ...sharedMarket().market, status } });
 
@@ -208,18 +229,36 @@ describe("a share link with a session", () => {
     expect(screen.queryByRole("link", { name: "Open the market" })).not.toBeInTheDocument();
   });
 
-  it("tells a newcomer that the market is for members", async () => {
-    shows(["join"]);
-    renderApp({ user: newcomerOidc(), path: LINK, router });
-    expect(await screen.findByText("The market is for members of Acme Traders, and your session is not in it.")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Open the market" })).not.toBeInTheDocument();
-  });
-
-  it("tells a stranger whose market a members' link leads to", async () => {
+  it.each([
+    ["is none", "share_link_members_only"],
+    ["cannot become one of a suspended organization", "tenant_suspended"],
+  ])("sends somebody who %s to the tenant admins when the link is for members", async (_why, code) => {
     refuses(["switch_organization"], "Acme Traders");
+    const asked = joinAnswers(() => reply(403, problem(403, "Forbidden", { code })));
     renderApp({ user: strangerOidc(), path: LINK, router });
     expect(await heading("This link is for members only")).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("The market belongs to Acme Traders, and your session is not in it.");
+    expect(screen.getByRole("alert")).toHaveTextContent("The market belongs to Acme Traders, and you are not a member.");
+    expect(screen.getByRole("link", { name: "join with it" })).toHaveAttribute("href", "/join");
+    expect(asked).toEqual([{ token: SHARE_TOKEN }]);
+  });
+
+  it("asks nobody but tenants whether the caller is a member, and nothing for a link for chosen people", async () => {
+    refuses([]);
+    const asked = joinAnswers(() => reply(200, joinedGlobex(false)));
+    renderApp({ user: strangerOidc(), path: LINK, router });
+    await heading("This link is not for your account");
+    expect(asked).toEqual([]);
+  });
+
+  it.each([
+    ["ended meanwhile", () => reply(404, problem(404, "Not Found", { code: "share_link_not_found" })), "This link does not work"],
+    ["cannot be checked", () => unavailable("market_service_unavailable"), "Shared market"],
+  ])("tells a stranger when a members' link %s", async (_what, answer, title) => {
+    refuses(["switch_organization"], "Acme Traders");
+    joinAnswers(answer);
+    renderApp({ user: strangerOidc(), path: LINK, router });
+    expect(await heading(title)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
   });
 
   it("names the address of the account that a link for chosen people does not list", async () => {
@@ -235,6 +274,213 @@ describe("a share link with a session", () => {
     renderApp({ user: traderOidc(), path: LINK, router });
     expect(await screen.findByText("You are a member of the organization.")).toBeInTheDocument();
     expect(screen.getByText("Not named")).toBeInTheDocument();
+  });
+});
+
+describe("a share link of an organization the session is not in", () => {
+  const joinButton = () => screen.findByRole("button", { name: "Join Globex and open the market" });
+
+  /** The list without Globex until tenants took the join; the identity provider lacks it for the first `pending` reads. */
+  function joining({ before = [organization()], pending = 0 }: { before?: MyOrganization[]; pending?: number } = {}) {
+    let reads = 0;
+    const bodies = joinAnswers(() => reply(200, joinedGlobex(true)));
+    server.use(
+      contractHandler("listMyOrganizations", () => {
+        const joined = bodies.length > 0;
+        if (joined) reads += 1;
+        return reply(200, { items: joined ? [...before, otherOrganization({ role: "trader" })] : before, nextCursor: null, identityPending: joined && reads <= pending });
+      }),
+    );
+    return bodies;
+  }
+
+  it.each([
+    ["a member of another organization", traderOidc(), [organization()]],
+    ["a newcomer without an organization", newcomerOidc(), []],
+  ])("lets %s join, waits for the identity provider and signs in on the way to the market", async (_who, user, before) => {
+    useFakeClock();
+    shows(["join"], { organization: GLOBEX });
+    const bodies = joining({ before, pending: 1 });
+    const oidc = renderApp({ user, path: LINK, router });
+
+    await typing().click(await joinButton());
+    expect(await screen.findByText("You joined Globex as Trader.")).toBeInTheDocument();
+    expect(await screen.findByText(/Globex is still being set up at the identity provider/)).toBeInTheDocument();
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+    expect(bodies).toEqual([{ token: SHARE_TOKEN }]);
+    // Used: from here on the market's id is enough.
+    await waitFor(() => expect(restingToken()).toBeNull());
+
+    await act(() => vi.advanceTimersByTimeAsync(ORGANIZATIONS_SOON_WAIT_MS));
+    expect(await screen.findByText("Moving you into Globex...")).toBeInTheDocument();
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledExactlyOnceWith(intoGlobex(READY)));
+  });
+
+  it("starts only the move, not the organization picker, when the token names none of two memberships", async () => {
+    shows(["join"], { organization: GLOBEX });
+    joining({ before: [organization()] });
+    const oidc = renderApp({ user: newcomerOidc(), path: LINK, router });
+    await typing().click(await joinButton());
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalled());
+    await settled();
+    expect(oidc.signinRedirect).toHaveBeenCalledExactlyOnceWith(intoGlobex(READY));
+  });
+
+  it("goes on to the market from the switch it offers when the user turned out to be a member already", async () => {
+    shows(["join"], { organization: GLOBEX });
+    joinAnswers(() => reply(200, joinedGlobex(false)));
+    // The list cannot be read at first, so the page cannot tell and offers the join.
+    let reads = 0;
+    server.use(
+      contractHandler("listMyOrganizations", () =>
+        reads++ === 0 ? unavailable("database_unavailable") : reply(200, { items: [organization(), otherOrganization({ role: "trader" })], nextCursor: null, identityPending: false }),
+      ),
+    );
+    const oidc = renderApp({ user: traderOidc(), path: LINK, router });
+    await typing().click(await joinButton());
+
+    expect(await screen.findByText("You are already a member of Globex (Trader); nothing changed.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Switch to Globex" })).toHaveLength(2));
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+    await typing().click(screen.getAllByRole("button", { name: "Switch to Globex" })[0]!);
+    expect(oidc.signinRedirect).toHaveBeenCalledExactlyOnceWith(intoGlobex(READY));
+  });
+
+  it.each([
+    ["share_link_not_found", 404, "The link ended in the meantime. Ask the person who sent it for a new one."],
+    ["tenant_suspended", 403, "The link works again once the platform operator reactivates the organization."],
+    ["share_link_not_permitted", 403, "Ask the person who sent it for a link to your address."],
+  ])("explains a join refused with %s and keeps the button", async (code, status, advice) => {
+    shows(["join"], { organization: GLOBEX });
+    joinAnswers(() => reply(status, problem(status, "No", { code, detail: "The service's own words" })));
+    const oidc = renderApp({ user: traderOidc(), path: LINK, router });
+    await typing().click(await joinButton());
+    expect(await screen.findByText(advice)).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("You could not join");
+    expect(screen.getByRole("alert")).toHaveTextContent("The service's own words");
+    await waitFor(async () => expect(await joinButton()).toHaveFocus());
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+  });
+
+  it("can send a join again that got no answer", async () => {
+    shows(["join"], { organization: GLOBEX });
+    const bodies = joinAnswers(
+      () => unavailable("market_service_unavailable", 5),
+      () => reply(200, joinedGlobex(true)),
+    );
+    renderApp({ user: traderOidc(), path: LINK, router });
+    await typing().click(await joinButton());
+    expect(await screen.findByText("Try again in about 5 seconds.")).toBeInTheDocument();
+    await typing().click(await joinButton());
+    await heading("Profile");
+    expect(bodies).toHaveLength(2);
+  });
+
+  it("offers a member the switch instead of a join, and not before the memberships are read", async () => {
+    let release!: () => void;
+    const listed = new Promise<void>((resolve) => (release = resolve));
+    shows(["join"], { organization: GLOBEX });
+    server.use(
+      contractHandler("listMyOrganizations", async () => {
+        await listed;
+        return reply(200, { items: [organization(), otherOrganization()], nextCursor: null, identityPending: false });
+      }),
+    );
+    const oidc = renderApp({ user: traderOidc(), path: LINK, router });
+    expect(await screen.findByText("Looking up your organizations...")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Join/ })).not.toBeInTheDocument();
+
+    release();
+    await typing().click(await screen.findByRole("button", { name: "Switch to Globex" }));
+    expect(screen.queryByRole("button", { name: /^Join/ })).not.toBeInTheDocument();
+    // Back to the link, not to the market: the page then says what the new session may do.
+    expect(oidc.signinRedirect).toHaveBeenCalledExactlyOnceWith(intoGlobex("/share"));
+    expect(restingToken()).toBe(SHARE_TOKEN);
+  });
+
+  it("finds the membership behind a members' link by asking tenants, not by the organization's name", async () => {
+    refuses(["switch_organization"], "Globex");
+    // Another organization of the same name.
+    memberOf(organization({ name: "Globex" }), otherOrganization());
+    const asked = joinAnswers(() => reply(200, joinedGlobex(false)));
+    const oidc = renderApp({ user: traderOidc(), path: LINK, router });
+    expect(await heading("This market is in Globex")).toBeInTheDocument();
+    expect(asked).toEqual([{ token: SHARE_TOKEN }]);
+    await typing().click(screen.getByRole("button", { name: "Switch to Globex" }));
+    expect(oidc.signinRedirect).toHaveBeenCalledExactlyOnceWith(intoGlobex("/share"));
+  });
+
+  it("holds the switch while the identity provider lacks a membership", async () => {
+    shows(["join"], { organization: GLOBEX });
+    server.use(contractHandler("listMyOrganizations", () => reply(200, { items: [organization(), otherOrganization()], nextCursor: null, identityPending: true })));
+    renderApp({ user: traderOidc(), path: LINK, router });
+    expect(await screen.findByRole("button", { name: "Switch to Globex" })).toBeDisabled();
+    expect(screen.getByText(/Your newest organization is still being set up/)).toBeInTheDocument();
+  });
+
+  it("offers a member of a suspended organization the switch, since members still read there", async () => {
+    shows([], { organization: GLOBEX });
+    memberOf(organization(), otherOrganization({ status: "suspended" }));
+    renderApp({ user: traderOidc(), path: LINK, router });
+    expect(await screen.findByRole("button", { name: "Switch to Globex" })).toBeEnabled();
+  });
+
+  it("tells a platform admin, who joins no organization, to use another account", async () => {
+    shows(["join"], { organization: GLOBEX });
+    renderApp({ user: platformAdminOidc(), path: LINK, router });
+    expect(await screen.findByText(/^Platform admins run the platform and do not join organizations\./)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Join/ })).not.toBeInTheDocument();
+
+    cleanup();
+    refuses(["switch_organization"], "Globex");
+    joinAnswers(() => reply(403, problem(403, "Forbidden", { code: "share_link_members_only" })));
+    renderApp({ user: platformAdminOidc(), path: LINK, router });
+    expect(await heading("This link is for members only")).toBeInTheDocument();
+    expect(screen.getByText(/^Platform admins run the platform/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "join with it" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the link through the switcher in the header too", async () => {
+    refuses([]);
+    memberOf(organization(), otherOrganization());
+    const oidc = renderApp({ user: traderOidc(), path: LINK, router });
+    await heading("This link is not for your account");
+    await typing().selectOptions(await screen.findByRole("combobox", { name: "Organization" }), "Globex · Tenant admin");
+    expect(oidc.signinRedirect).toHaveBeenCalledExactlyOnceWith(intoGlobex("/share"));
+    expect(restingToken()).toBe(SHARE_TOKEN);
+  });
+});
+
+describe("the page after a join", () => {
+  it("opens the market and says whose credits count", async () => {
+    memberOf(organization(), otherOrganization({ role: "trader" }));
+    renderApp({ user: strangerOidc(), path: READY, router });
+    expect(await heading("You are in Globex")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open the market" })).toHaveAttribute("href", `/markets/${MARKET_ID}`);
+    expect(screen.getByText(/You trade with the credits you have in Globex/)).toBeInTheDocument();
+    expect(document.title).toBe("Shared market - Chance");
+  });
+
+  it.each([
+    ["another organization", traderOidc()],
+    ["none", newcomerOidc()],
+  ])("offers no market when the session is in %s", async (_where, user) => {
+    renderApp({ user, path: READY, router });
+    expect(await heading("The shared market is in another organization")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open the market" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "your profile" })).toHaveAttribute("href", "/profile");
+  });
+
+  it("leads to the list of markets when the address names no market", async () => {
+    renderApp({ user: strangerOidc(), path: `/share/ready?organization=${OTHER_TENANT_ID}&market=../x`, router });
+    expect(await screen.findByRole("link", { name: "Go to the markets" })).toHaveAttribute("href", "/markets");
+  });
+
+  it("gives way to the list of markets when the header switches to another organization", async () => {
+    memberOf(organization(), otherOrganization());
+    const oidc = renderApp({ user: traderOidc(), path: `/share/ready?organization=${TENANT_ID}&market=${MARKET_ID}`, router });
+    await typing().selectOptions(await screen.findByRole("combobox", { name: "Organization" }), "Globex · Tenant admin");
+    expect(oidc.signinRedirect).toHaveBeenCalledExactlyOnceWith(intoGlobex("/markets"));
   });
 });
 

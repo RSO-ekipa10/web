@@ -1,9 +1,11 @@
 import type { MemberRole } from "../api/tenants";
 
-/** What the join or the new organization page hands over to the profile in the location's state. */
+/** What a join or the new organization page hands over to the profile in the location's state. */
 export interface JoinedState {
   role?: MemberRole;
   tenantId?: string;
+  /** The shared market the user joined for: the switch goes on to it instead of back to the profile. */
+  marketId?: string;
   /** The name of an organization just created. */
   created?: string;
   /** Whether the user was a member already, so the invite changed nothing; missing when the list could not tell. */

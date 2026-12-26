@@ -14,9 +14,10 @@ import { OwnedElsewherePage } from "../pages/OwnedElsewherePage";
 import { PlatformTenantsPage } from "../pages/platform/PlatformTenantsPage";
 import { ProfilePage } from "../pages/ProfilePage";
 import { SharePage } from "../pages/share/SharePage";
+import { ShareReadyPage } from "../pages/share/ShareReadyPage";
 import { DepositReturnPage } from "../pages/wallet/DepositReturnPage";
 import { WalletPage } from "../pages/wallet/WalletPage";
-import { SHARE_PATH } from "../share/link";
+import { SHARE_PATH, SHARE_READY_PATH } from "../share/link";
 
 /** The menu's groups, in the order they are shown. */
 export const NAV_SECTIONS = [
@@ -70,6 +71,7 @@ export function buildRoutes(config: AppConfig): AppRoute[] {
     },
     // Also without a session (AppRoutes); the link itself decides what each visitor sees.
     { path: SHARE_PATH, title: "Shared market", access: {}, element: <SharePage /> },
+    { path: SHARE_READY_PATH, title: "Shared market", access: {}, element: <ShareReadyPage /> },
 
     // Trading, inside a tenant.
     {

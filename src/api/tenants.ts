@@ -118,6 +118,23 @@ export const createTenant = (api: ApiClient, body: { name: string; slug: string 
 /** The code goes in the body: an address ends up in access logs, and whoever reads the code there can join. */
 export const acceptInvite = (api: ApiClient, code: string): Promise<AcceptInviteResponse> => api.post<AcceptInviteResponse>("/v1/invites/accept", { code });
 
+export interface ShareJoinResponse {
+  alias: string;
+  tenantId: string;
+  name: string;
+  marketId: string;
+  role: MemberRole;
+  /** False for a caller who was a member already. */
+  joined: boolean;
+}
+
+/**
+ * Joins the organization of a shared market as a trader. For a member, and for a link meant for members only, it writes
+ * nothing: tenants then only says which membership there is, or 403. The token is a secret and stays in the body.
+ */
+export const joinByShareLink = (api: ApiClient, token: string, signal?: AbortSignal): Promise<ShareJoinResponse> =>
+  api.post<ShareJoinResponse>("/v1/share-joins", { token }, signal ? { signal } : {});
+
 export const createInvite = (api: ApiClient, tenantId: string, body: CreateInviteRequest): Promise<Invite> =>
   api.post<Invite>(`/v1/tenants/${segment(tenantId)}/invites`, body);
 

@@ -1,8 +1,13 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router";
 import { useApi } from "../../api/ApiContext";
 import { ApiError } from "../../api/errors";
 import { linkRefusalOf, lookupSharedMarket } from "../../api/markets";
 import type { LinkRefusal, SharedMarket } from "../../api/markets";
+import { joinByShareLink } from "../../api/tenants";
+import type { ShareJoinResponse } from "../../api/tenants";
+import type { ApiClient } from "../../api/types";
+import { hasAnyRole } from "../../auth/access";
 import { useAuth } from "../../auth/AuthContext";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
@@ -10,24 +15,46 @@ import { useDocumentTitle } from "../../lib/use-document-title";
 import { currentOrganization, useOrganizations } from "../../organizations/OrganizationsContext";
 import { useShareToken } from "../../share/ShareLinkContext";
 import { tradingEnded } from "../markets/wording";
-import { CreditsHint, OpenMarket, SharedMarketDetails, SignInForLink } from "./parts";
+import { JoinByLink } from "./JoinByLink";
+import { CreditsHint, OpenMarket, SharedMarketDetails, SignInForLink, SwitchForLink } from "./parts";
 
 type Answer =
   | { kind: "shown"; shared: SharedMarket }
+  /** A link for members, and the caller is one in another organization than the session's. */
+  | { kind: "member"; membership: ShareJoinResponse }
   | { kind: "refused"; refusal: LinkRefusal }
   /** One answer for a link that never existed, expired or was revoked. */
   | { kind: "gone" }
   | { kind: "failed"; error: unknown };
 
-function answerOf(error: unknown): Answer {
-  if (error instanceof ApiError && error.status === 404) return { kind: "gone" };
-  const refusal = linkRefusalOf(error);
-  return refusal ? { kind: "refused", refusal } : { kind: "failed", error };
+function failureOf(error: unknown): Answer {
+  return error instanceof ApiError && error.status === 404 ? { kind: "gone" } : { kind: "failed", error };
 }
 
 /**
- * The page a share link opens, with or without a session: what the link shows of its market, and the one thing the
- * visitor can do next (POST /v1/shared-markets/lookup).
+ * markets knows the organization of the token and no other membership, so its refusal of a members' link leaves open
+ * whether the caller is a member. tenants knows: for such a link the join writes nothing and answers with the membership
+ * or 403. Names would not do to find it in the user's list, since two organizations can have the same one.
+ */
+async function openLink(api: ApiClient, token: string, signal: AbortSignal): Promise<Answer> {
+  let refusal: LinkRefusal | null;
+  try {
+    return { kind: "shown", shared: await lookupSharedMarket(api, token, signal) };
+  } catch (error) {
+    refusal = linkRefusalOf(error);
+    if (refusal === null) return failureOf(error);
+  }
+  if (!refusal.next.includes("switch_organization")) return { kind: "refused", refusal };
+  try {
+    return { kind: "member", membership: await joinByShareLink(api, token, signal) };
+  } catch (error) {
+    return error instanceof ApiError && error.status === 403 ? { kind: "refused", refusal } : failureOf(error);
+  }
+}
+
+/**
+ * The page a share link opens, with or without a session: what the link shows of its market
+ * (POST /v1/shared-markets/lookup), and the one thing the visitor can do next.
  */
 export function SharePage() {
   // The route table's title reaches this page only with a session.
@@ -53,13 +80,9 @@ function OpenedLink({ token }: { token: string }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    const show = (next: Answer) => {
+    void openLink(api, token, controller.signal).then((next) => {
       if (!controller.signal.aborted) setAnswer(next);
-    };
-    lookupSharedMarket(api, token, controller.signal).then(
-      (shared) => show({ kind: "shown", shared }),
-      (error: unknown) => show(answerOf(error)),
-    );
+    });
     return () => controller.abort();
   }, [api, token, round]);
 
@@ -72,7 +95,20 @@ function OpenedLink({ token }: { token: string }) {
         </>
       );
     case "shown":
-      return <Shown shared={answer.shared} />;
+      return (
+        <>
+          <h1>{answer.shared.market.question}</h1>
+          <SharedMarketDetails shared={answer.shared} />
+          <NextStep shared={answer.shared} token={token} />
+        </>
+      );
+    case "member":
+      return (
+        <>
+          <h1>This market is in {answer.membership.name}</h1>
+          <SwitchForLink organization={answer.membership} />
+        </>
+      );
     case "refused":
       return <Refused refusal={answer.refusal} />;
     case "gone":
@@ -103,23 +139,16 @@ function OpenedLink({ token }: { token: string }) {
   }
 }
 
-function Shown({ shared }: { shared: SharedMarket }) {
-  return (
-    <>
-      <h1>{shared.market.question}</h1>
-      <SharedMarketDetails shared={shared} />
-      <NextStep shared={shared} />
-    </>
-  );
-}
+const NO_JOIN = "Platform admins run the platform and do not join organizations. Sign in with another account to open the market.";
 
-function NextStep({ shared: { market, organization, next } }: { shared: SharedMarket }) {
+function NextStep({ shared: { market, organization, next }, token }: { shared: SharedMarket; token: string }) {
   const { user } = useAuth();
-  const { organizations } = useOrganizations();
-  const name = organization.name ?? "the organization";
+  const { organizations, loading } = useOrganizations();
+  const membership = currentOrganization(organizations, organization.alias);
+  const name = organization.name ?? membership?.name ?? "the organization";
   const trading = market.status === "open" && !tradingEnded(market);
 
-  if (next.includes("sign_in")) {
+  if (next.includes("sign_in") || user === null) {
     return (
       <>
         <p>{trading ? "Sign in to trade in this market." : "Trading in this market has ended. Sign in to see how it went."}</p>
@@ -127,9 +156,9 @@ function NextStep({ shared: { market, organization, next } }: { shared: SharedMa
       </>
     );
   }
-  if (user?.tenantId === organization.alias) {
+  if (user.tenantId === organization.alias) {
     // An open market without "trade" is one of a suspended organization; for any other market the list has to tell.
-    const suspended = (market.status === "open" && !next.includes("trade")) || currentOrganization(organizations, organization.alias)?.status === "suspended";
+    const suspended = (market.status === "open" && !next.includes("trade")) || membership?.status === "suspended";
     return (
       <>
         <p>
@@ -140,12 +169,12 @@ function NextStep({ shared: { market, organization, next } }: { shared: SharedMa
       </>
     );
   }
-  if (next.includes("join")) return <p>The market is for members of {name}, and your session is not in it.</p>;
-  return (
-    <p>
-      {name} is suspended by the platform operator and takes no new members. Open the link again once it is reactivated.
-    </p>
-  );
+  // Until the memberships are read, a member in another session would be offered to join.
+  if (loading) return <StatusMessage>Looking up your organizations...</StatusMessage>;
+  if (membership) return <SwitchForLink organization={membership} />;
+  if (!next.includes("join")) return <p>{name} is suspended by the platform operator and takes no new members. Open the link again once it is reactivated.</p>;
+  if (hasAnyRole(user, ["platform-admin"])) return <p>{NO_JOIN}</p>;
+  return <JoinByLink token={token} name={name} />;
 }
 
 function Refused({ refusal: { organization, next } }: { refusal: LinkRefusal }) {
@@ -164,8 +193,14 @@ function Refused({ refusal: { organization, next } }: { refusal: LinkRefusal }) 
     return (
       <>
         <h1>This link is for members only</h1>
-        <p role="alert">The market belongs to {name}, and your session is not in it.</p>
-        <p>If you are a member, choose that organization in the menu. Otherwise ask one of its tenant admins for an invite code.</p>
+        <p role="alert">The market belongs to {name}, and you are not a member.</p>
+        {user && hasAnyRole(user, ["platform-admin"]) ? (
+          <p>{NO_JOIN}</p>
+        ) : (
+          <p>
+            Ask one of its tenant admins for an invite code and <Link to="/join">join with it</Link>; the market is then in your list.
+          </p>
+        )}
       </>
     );
   }

@@ -3,6 +3,14 @@ import { SHARE_TOKEN_PATTERN } from "../api/markets";
 /** The page of a share link, /share#<token>. The browser sends no server what follows the "#". */
 export const SHARE_PATH = "/share";
 
+export const SHARE_READY_PATH = "/share/ready";
+
+/**
+ * Where a join with a share link ends, once the session is in the new organization. Neither id is a secret; the
+ * organization is there to tell when the session is in another one after all.
+ */
+export const readyPath = (organization: string, marketId: string): string => `${SHARE_READY_PATH}?${new URLSearchParams({ organization, market: marketId }).toString()}`;
+
 /** The token in a fragment, "#" included or not; null when it is missing or cut off. */
 export function tokenIn(fragment: string): string | null {
   const text = fragment.replace(/^#/, "");

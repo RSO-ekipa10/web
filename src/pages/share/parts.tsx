@@ -1,9 +1,12 @@
 import { Link } from "react-router";
 import { LINK_TYPE_LABELS } from "../../api/markets";
 import type { SharedMarket } from "../../api/markets";
+import type { SwitchTarget } from "../../auth/organization-switch";
 import { useSignIn } from "../../auth/use-sign-in";
 import { SignInStalled } from "../../components/SignInStalled";
+import { StatusMessage } from "../../components/StatusMessage";
 import { Time } from "../../components/Time";
+import { useOrganizations } from "../../organizations/OrganizationsContext";
 import { SHARE_PATH } from "../../share/link";
 import { MarketStatusPill } from "../markets/MarketVisuals";
 
@@ -45,6 +48,24 @@ export function SignInForLink() {
       <p id="share-sign-up-note" className="hint">
         A new account gets a mail with a link to confirm its e-mail address. If that link opens a new tab, open the share link there once more.
       </p>
+    </>
+  );
+}
+
+/** For a member whose session is elsewhere. The switch comes back to the link, which then opens the market. */
+export function SwitchForLink({ organization: { alias, name } }: { organization: SwitchTarget }) {
+  const { signIn, failed } = useSignIn();
+  const { identityPending } = useOrganizations();
+  return (
+    <>
+      <p>You are a member of {name}, but your session is not in it. Switch to it to open the market.</p>
+      {failed ? <SignInStalled /> : null}
+      {identityPending ? <StatusMessage>Your newest organization is still being set up at the identity provider; you can switch in a moment.</StatusMessage> : null}
+      <div className="actions">
+        <button type="button" className="button" disabled={identityPending} onClick={() => signIn(SHARE_PATH, { organization: { alias, name } })}>
+          Switch to {name}
+        </button>
+      </div>
     </>
   );
 }

@@ -8,6 +8,7 @@ import { StatusMessage } from "../components/StatusMessage";
 import { Time } from "../components/Time";
 import type { JoinedState } from "../organizations/joined";
 import { useOrganizations } from "../organizations/OrganizationsContext";
+import { readyPath } from "../share/link";
 
 const PENDING_NOTE = "Your newest organization is still being set up at the identity provider. Switching works again in a moment; the list checks by itself.";
 
@@ -100,6 +101,7 @@ export function SwitchToNew({ joined, current }: { joined: JoinedState; current:
   const asked = useRef(false);
   const [stalled, setStalled] = useState(false);
   const target = organizations.find((organization) => organization.tenantId === joined.tenantId);
+  const returnTo = target && joined.marketId ? readyPath(target.alias, joined.marketId) : "/profile";
   const elsewhere = target !== undefined && target.alias !== current?.alias;
   // Into a suspended organization only on request: the session would land where nothing can be changed.
   const moveTo = elsewhere && target.status !== "suspended" && fresh && joined.already === false && !identityPending ? target : null;
@@ -109,8 +111,8 @@ export function SwitchToNew({ joined, current }: { joined: JoinedState; current:
     asked.current = true;
     // Back to this entry, or a reload of it, would otherwise move the session again after the user switched away.
     void navigate(pathname, { replace: true, state: { joined: { ...joined, moved: true } } });
-    login("/profile", { organization: moveTo }).catch(() => setStalled(true));
-  }, [joined, login, moveTo, navigate, pathname]);
+    login(returnTo, { organization: moveTo }).catch(() => setStalled(true));
+  }, [joined, login, moveTo, navigate, pathname, returnTo]);
 
   useEffect(() => {
     // From the back-forward cache the page comes back as it was left: still moving, with no sign-in under way.
@@ -126,7 +128,7 @@ export function SwitchToNew({ joined, current }: { joined: JoinedState; current:
   if (moveTo !== null && !stalled) return <StatusMessage>{`Moving you into ${target.name}...`}</StatusMessage>;
   return (
     <div className="actions">
-      <button type="button" className="button" onClick={() => void login("/profile", { organization: target })}>
+      <button type="button" className="button" onClick={() => void login(returnTo, { organization: target })}>
         Switch to {target.name}
       </button>
     </div>
