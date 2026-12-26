@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatPrice, formatPriceLimit, formatShares, formatStartingPrice, maxAveragePriceFor, noStartingPrice, parseStartingPrice } from "../src/lib/units";
+import { formatPrice, formatPriceLimit, formatShares, formatStartingPrice, maxAveragePriceFor, minProceedsFor, noPriceFor, noStartingPrice, parseShares, parseStartingPrice, sharesText, startingPriceMicro } from "../src/lib/units";
 
 describe("starting prices", () => {
   it.each([
@@ -22,6 +22,7 @@ describe("starting prices", () => {
     expect(formatStartingPrice(0.29)).toBe("0.29");
     expect(noStartingPrice(0.29)).toBe(0.71);
     expect(noStartingPrice(0.5)).toBe(0.5);
+    expect(startingPriceMicro(0.29)).toBe(290_000);
   });
 });
 
@@ -31,6 +32,13 @@ describe("prices and shares", () => {
     expect(formatPrice(615_000)).toBe("0.62");
     expect(formatPrice(10_000)).toBe("0.01");
     expect(formatPrice(1_000_000)).toBe("1.00");
+  });
+
+  it("gives NO the rest of one credit, as the prices are printed", () => {
+    expect(noPriceFor(620_000)).toBe(380_000);
+    // YES prints as 0.62, so NO is 0.38, not the 0.39 its own half cent would round to.
+    expect(noPriceFor(615_000)).toBe(380_000);
+    expect(noPriceFor(1_000_000)).toBe(0);
   });
 
   it("prints a price limit with four decimals, rounded down, so it never promises more than the limit sent", () => {
@@ -52,5 +60,32 @@ describe("prices and shares", () => {
     expect(maxAveragePriceFor(612_870)).toBe(618_999);
     expect(maxAveragePriceFor(640_000)).toBe(646_400);
     expect(maxAveragePriceFor(995_000)).toBe(999_999);
+  });
+
+  it("sets the least a sale may bring one percent below the quote, rounded down and never nothing", () => {
+    expect(minProceedsFor(6_800_000)).toBe(6_732_000);
+    expect(minProceedsFor(6_800_001)).toBe(6_732_000);
+    expect(minProceedsFor(1)).toBe(1);
+  });
+
+  it.each([
+    ["12", 12_000_000],
+    ["12.5", 12_500_000],
+    [" .5 ", 500_000],
+    ["131.578947", 131_578_947],
+    ["0.000001", 1],
+  ])("reads %j as shares", (text, micro) => {
+    expect(parseShares(text)).toBe(micro);
+  });
+
+  it.each(["", ".", "0", "0.0", "1.", "1.2345678", "-1", "1e3", "1,5", "abc", "99999999999999"])("refuses %j as shares", (text) => {
+    expect(parseShares(text)).toBeNull();
+  });
+
+  it("writes shares so that none is lost when they are read back", () => {
+    expect(sharesText(131_578_947)).toBe("131.578947");
+    expect(sharesText(48_950_000)).toBe("48.95");
+    expect(sharesText(12_000_000)).toBe("12");
+    expect(sharesText(1)).toBe("0.000001");
   });
 });

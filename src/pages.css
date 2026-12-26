@@ -268,7 +268,7 @@ td .pill {
   }
 }
 
-/* In the buy form: a receipt, one figure per line. */
+/* Beside a market: a receipt, one figure per line. */
 .stats-compact {
   grid-template-columns: 1fr;
   gap: 0;
@@ -465,6 +465,95 @@ td .pill {
   fill: var(--no);
 }
 
+.price-panel {
+  margin-bottom: 1.5rem;
+}
+
+.price-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.price-head h2 {
+  margin: 0 auto 0 0;
+}
+
+.price-head label {
+  color: var(--ink-soft);
+  font-size: 0.8125rem;
+}
+
+.price-panel .odds {
+  margin: 0 0 1rem;
+}
+
+.price-chart {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.5rem;
+  margin: 1.25rem 0;
+}
+
+.price-chart svg {
+  display: block;
+  width: 100%;
+  height: 12rem;
+  overflow: visible;
+}
+
+/* The stretched plot keeps the width of its lines. */
+.price-chart :is(line, path) {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+
+.chart-grid {
+  stroke: var(--line);
+}
+
+.chart-line {
+  stroke: var(--accent);
+  stroke-linejoin: round;
+  stroke-width: 2px;
+}
+
+.chart-end {
+  stroke: var(--accent);
+  stroke-linecap: round;
+  stroke-width: 8px;
+}
+
+.chart-prices,
+.chart-times {
+  display: flex;
+  justify-content: space-between;
+  color: var(--ink-soft);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1rem;
+}
+
+/* Half a line over each end, so every label is centred on its grid line. */
+.chart-prices {
+  flex-direction: column;
+  margin: -0.5rem 0;
+}
+
+.chart-times {
+  grid-column: 2;
+}
+
+.price-chart figcaption {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.market-main {
+  min-width: 0;
+}
+
 .market-layout {
   display: grid;
   gap: 1.5rem;
@@ -472,17 +561,21 @@ td .pill {
 }
 
 @media (min-width: 64rem) {
-  .market-layout-buying {
+  .market-layout-trading {
     grid-template-columns: minmax(0, 1fr) 20rem;
-  }
-
-  .market-side {
-    position: sticky;
-    top: 2rem;
   }
 }
 
-/* The buy form */
+/* What a trader holds, buying and selling */
+
+.market-side {
+  display: grid;
+  gap: 1rem;
+}
+
+.market-side > .card {
+  margin: 0;
+}
 
 .ticket h2 {
   margin-bottom: 1rem;

@@ -22,7 +22,7 @@ function question(action: Action, market: Market): string {
     case "open":
       return `Opening takes ${formatCredits(market.fundingAmount)} from your balance to fund the market, and the members can trade at once.`;
     case "close":
-      return "Nobody can buy after closing. Resolve the market once the answer is known.";
+      return "Nobody can trade after closing. Resolve the market once the answer is known.";
     case "resolve":
       return `Every ${action.outcome} share pays one credit, the other side gets nothing, and what is left of the funding comes back to the market's creator.`;
   }
@@ -182,7 +182,7 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
         </div>
       ) : (
         <>
-          {overdue ? <p className="hint">The close time has passed, so nobody can buy any more. The market closes by itself in a moment, or close it now; then resolve it.</p> : null}
+          {overdue ? <p className="hint">The close time has passed, so nobody can trade any more. The market closes by itself in a moment, or close it now; then resolve it.</p> : null}
           {suspended && acting ? <p className="hint">No changes to the market while the organization is suspended.</p> : null}
           <div className="actions">{buttons}</div>
         </>

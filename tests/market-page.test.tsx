@@ -49,7 +49,8 @@ describe("the market page", () => {
     expect(screen.getByRole("link", { name: "All markets" })).toHaveAttribute("href", "/markets");
     expect(screen.queryByRole("region", { name: "Run the market" })).not.toBeInTheDocument();
     expect(screen.getByText(/^Closes in /)).toBeInTheDocument();
-    expect(oddsBar()).toBeInTheDocument();
+    // The bar shows the price of the moment instead.
+    expect(oddsBar()).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Buy shares" })).toBeInTheDocument();
   });
 
@@ -141,7 +142,7 @@ describe("an open market past its close time", () => {
     expect(screen.getByText(/^Trading ended .+ ago$/)).toBeInTheDocument();
     expect(screen.queryByText(/^Closes /)).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Buy shares" })).not.toBeInTheDocument();
-    expect(screen.getByText(/^Trading ended at the close time, so nothing more can be bought\. The market closes by itself and a tenant admin resolves it next/)).toBeInTheDocument();
+    expect(screen.getByText(/^Trading ended at the close time, so nothing more can be bought or sold\. The market closes by itself and a tenant admin resolves it next/)).toBeInTheDocument();
   });
 
   it("tells a tenant admin that it closes by itself, and still offers to close it", async () => {
@@ -149,7 +150,7 @@ describe("an open market past its close time", () => {
     renderApp({ user: tenantAdminOidc(), path: PATH });
 
     const region = await actions();
-    expect(within(region).getByText("The close time has passed, so nobody can buy any more. The market closes by itself in a moment, or close it now; then resolve it.")).toBeInTheDocument();
+    expect(within(region).getByText("The close time has passed, so nobody can trade any more. The market closes by itself in a moment, or close it now; then resolve it.")).toBeInTheDocument();
     expect(within(region).getByRole("button", { name: "Close trading" })).toBeInTheDocument();
     expect(details("Status")).toBe("Trading ended");
     expect(screen.queryByText(/do not trade in them/)).not.toBeInTheDocument();
@@ -277,7 +278,7 @@ describe("running a market", () => {
     const user = typing();
 
     await user.click(within(await actions()).getByRole("button", { name: "Close trading" }));
-    expect(screen.getByRole("group", { name: "Confirm" })).toHaveTextContent("Nobody can buy after closing.");
+    expect(screen.getByRole("group", { name: "Confirm" })).toHaveTextContent("Nobody can trade after closing.");
     await user.click(screen.getByRole("button", { name: "Close it" }));
     expect(await screen.findByText("Closed", { selector: "dd" })).toBeInTheDocument();
 

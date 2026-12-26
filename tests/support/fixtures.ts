@@ -1,9 +1,9 @@
 import type { AuditEntry } from "../../src/api/audit";
-import type { PricedMarket } from "../../src/api/market-data";
+import type { Bucket, History, PricedMarket } from "../../src/api/market-data";
 import type { Market, SharedMarket } from "../../src/api/markets";
 import type { Deposit, Withdrawal } from "../../src/api/payments";
 import type { Me, Member, MyOrganization, Tenant, TenantListItem } from "../../src/api/tenants";
-import type { Portfolio } from "../../src/api/trading";
+import type { Order, Portfolio, Quote } from "../../src/api/trading";
 import { contractHandler, reply } from "./contract";
 import { oidcUser } from "./fake-oidc";
 
@@ -82,6 +82,38 @@ export const withdrawal = (overrides: Partial<Withdrawal> = {}): Withdrawal => (
 
 const emptyPage = () => reply(200, { items: [], nextCursor: null });
 
+/** 30 credits of YES at the offers 0.61 and 0.62, as the demo's market maker quotes a fresh market. */
+export const quote = (overrides: Partial<Quote> = {}): Quote => ({
+  marketId: MARKET_ID,
+  side: "YES",
+  amount: 30,
+  sharesMicro: 48_950_000,
+  costMicro: 30_000_000,
+  averagePriceMicro: 612_870,
+  worstPriceMicro: 620_000,
+  fills: [
+    { priceMicro: 610_000, sharesMicro: 24_590_000, costMicro: 15_000_000 },
+    { priceMicro: 620_000, sharesMicro: 24_360_000, costMicro: 15_000_000 },
+  ],
+  tradeSequence: 0,
+  quotedAt: "2026-12-12T10:00:00Z",
+  ...overrides,
+});
+
+/** That quote, bought: the first trade of the market. */
+export const order = (overrides: Partial<Order> = {}): Order => {
+  const { quotedAt: _quotedAt, ...priced } = quote();
+  return {
+    ...priced,
+    tradeId: "01a26b00-0000-7000-8000-00000000b001",
+    tradeSequence: 1,
+    executedAt: "2026-12-12T10:00:01Z",
+    balanceMicro: 2_470_000_000,
+    position: { marketId: MARKET_ID, yesMicro: 48_950_000, noMicro: 0 },
+    ...overrides,
+  };
+};
+
 /** A portfolio as trading answers it; amounts in micro-units (1 credit or 1 share is 1,000,000). */
 export const portfolio = (overrides: Partial<Portfolio> = {}): Portfolio => ({
   balanceMicro: 0,
@@ -142,6 +174,33 @@ export const pricedMarket = (overrides: Partial<PricedMarket> = {}): PricedMarke
   };
 };
 
+/** An hour with one trade, at 0.62. */
+export const bucket = (overrides: Partial<Bucket> = {}): Bucket => ({
+  start: "2026-11-12T09:00:00Z",
+  openYesMicro: 620_000,
+  highYesMicro: 620_000,
+  lowYesMicro: 620_000,
+  closeYesMicro: 620_000,
+  volumeMicro: 250_500_000,
+  trades: 1,
+  ...overrides,
+});
+
+/** The hours of the market above: opened at 0.50, a trade in the first hour and one on the next day. */
+export const history = (overrides: Partial<History> = {}): History => ({
+  marketId: MARKET_ID,
+  interval: "1h",
+  from: "2026-11-11T10:00:00Z",
+  to: "2026-11-12T12:00:00Z",
+  previousCloseYesMicro: null,
+  buckets: [
+    bucket({ start: "2026-11-11T10:00:00Z", openYesMicro: 500_000, highYesMicro: 580_000, lowYesMicro: 500_000, closeYesMicro: 580_000, volumeMicro: 1_000_000_000 }),
+    bucket(),
+  ],
+  nextCursor: null,
+  ...overrides,
+});
+
 /** The token of a share link; the address it opens is /share#<token>. */
 export const SHARE_TOKEN = "s".repeat(43);
 
@@ -196,5 +255,7 @@ export const quietHandlers = () => [
   contractHandler("getPortfolio", () => reply(200, portfolio())),
   contractHandler("listMarkets", emptyPage),
   contractHandler("market-data:listMarkets", emptyPage),
+  contractHandler("market-data:getMarket", () => reply(200, pricedMarket())),
+  contractHandler("market-data:getMarketHistory", () => reply(200, history())),
   contractHandler("listAuditEntries", emptyPage),
 ];

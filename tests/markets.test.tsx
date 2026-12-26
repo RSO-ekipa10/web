@@ -105,6 +105,7 @@ describe("the market list", () => {
 
     const filter = await screen.findByRole("combobox", { name: "Show" });
     expect(within(filter).getAllByRole("option").map((option) => option.textContent)).toEqual(["All markets", "Open", "Closed", "Resolved"]);
+    expect(await screen.findByText("No market is open in your organization yet.")).toBeInTheDocument();
     await typing().selectOptions(filter, "Resolved");
     expect(await screen.findByText("There are no resolved markets.")).toBeInTheDocument();
     expect(asked).toEqual([null, "resolved"]);

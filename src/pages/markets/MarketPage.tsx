@@ -14,10 +14,11 @@ import { StatusMessage } from "../../components/StatusMessage";
 import { Time } from "../../components/Time";
 import { formatCredits, formatRelative } from "../../lib/format";
 import { isUuid } from "../../lib/ids";
-import { formatStartingPrice, noStartingPrice } from "../../lib/units";
+import { formatStartingPrice, noStartingPrice, startingPriceMicro } from "../../lib/units";
 import { AdminActions } from "./AdminActions";
-import { BuyForm } from "./BuyForm";
 import { marketStatusClass, OddsBar } from "./MarketVisuals";
+import { PricePanel } from "./PricePanel";
+import { TradePanel } from "./TradePanel";
 import { marketStatusText, tradingEnded } from "./wording";
 
 /**
@@ -28,10 +29,10 @@ export const OPENING_POLL_MS = 2000;
 export const OPENING_FAST_READS = 30;
 export const OPENING_SLOW_POLL_MS = 15_000;
 
-/** Why a trader cannot buy any more; winnings go into the balance, which the portfolio shows. */
+/** Why a trader cannot trade any more; winnings go into the balance, which the portfolio shows. */
 function traderNotice(market: Market, ended: boolean): ReactNode {
   if (ended) {
-    return "Trading ended at the close time, so nothing more can be bought. The market closes by itself and a tenant admin resolves it next; each winning share then pays one credit into your balance.";
+    return "Trading ended at the close time, so nothing more can be bought or sold. The market closes by itself and a tenant admin resolves it next; each winning share then pays one credit into your balance.";
   }
   if (market.status === "closed") {
     return (
@@ -64,7 +65,7 @@ interface Loaded {
   loading: boolean;
 }
 
-/** One market (GET /v1/markets/{id}): a trader buys shares while it is open, a tenant admin runs it. */
+/** One market (GET /v1/markets/{id}): what it trades at, a trader's purchases and sales while it is open, a tenant admin's actions. */
 export function MarketPage() {
   const { marketId = "" } = useParams();
   const api = useApi();
@@ -73,6 +74,8 @@ export function MarketPage() {
   const created = (useLocation().state as { created?: boolean } | null)?.created === true;
   const [loaded, setLoaded] = useState<Loaded>({ market: null, error: null, loading: true });
   const [round, setRound] = useState(0);
+  // With its market: a sequence counts within one market, and the page can move on to another.
+  const [traded, setTraded] = useState<{ marketId: string; sequence: number } | null>(null);
   const openingReads = useRef(0);
   const noticeRef = useRef<HTMLParagraphElement>(null);
   const reload = useCallback(() => {
@@ -120,17 +123,17 @@ export function MarketPage() {
   const { market, error, loading } = loaded;
   const isAdmin = user?.roles.includes("tenant-admin") ?? false;
   const isTrader = user?.roles.includes("trader") ?? false;
-  // Trading refuses buys from the close time on, even before an admin closes the market.
+  // Trading refuses buys and sales from the close time on, even before an admin closes the market.
   const ended = market !== null && tradingEnded(market);
-  const buying = market !== null && isTrader && market.status === "open" && !ended;
+  const trading = market !== null && isTrader && market.status === "open" && !ended;
 
-  // When trading reports the market closed, the buy form goes and its focus with it; the notice that replaces it takes
+  // When trading reports the market closed, the trade forms go and their focus with them; the notice that replaces them takes
   // the focus, so a screen reader says why. Focus elsewhere on the page stays where it is.
-  const wasBuying = useRef(buying);
+  const wasTrading = useRef(trading);
   useEffect(() => {
-    if (wasBuying.current && !buying && document.activeElement === document.body) noticeRef.current?.focus();
-    wasBuying.current = buying;
-  }, [buying]);
+    if (wasTrading.current && !trading && document.activeElement === document.body) noticeRef.current?.focus();
+    wasTrading.current = trading;
+  }, [trading]);
 
   const malformed = !isUuid(marketId);
   if (!market || malformed) {
@@ -160,7 +163,11 @@ export function MarketPage() {
     );
   }
 
+  const opened = market.status !== "draft" && market.status !== "opening";
   const notice = isTrader ? traderNotice(market, ended) : null;
+  // The answer to an older trade can come last, or again; the chart already waits for the newer one.
+  const onTraded = (sequence: number) =>
+    setTraded((previous) => (previous?.marketId === market.id && previous.sequence > sequence ? previous : { marketId: market.id, sequence }));
   return (
     <section aria-busy={loading}>
       <Link className="back-link" to="/markets">
@@ -176,8 +183,8 @@ export function MarketPage() {
             {ended ? "Trading ended" : "Closes"} {formatRelative(market.closeTime)}
           </p>
         ) : null}
-        {/* Only the starting price is known; next to a closed or resolved market it would read as live odds. */}
-        {market.status === "draft" || market.status === "opening" || market.status === "open" ? <OddsBar startingPrice={market.startingPrice} /> : null}
+        {/* Once the market is open its price moves, and the price panel shows it. */}
+        {opened ? null : <OddsBar yesMicro={startingPriceMicro(market.startingPrice)} caption="Starting price" />}
       </div>
       {created && market.status === "draft" ? (
         <p className="success" role="status">
@@ -185,8 +192,9 @@ export function MarketPage() {
         </p>
       ) : null}
       {error ? <ProblemDisplay error={error} heading="Could not read the market again" /> : null}
-      <div className={buying ? "market-layout market-layout-buying" : "market-layout"}>
+      <div key={market.id} className={trading ? "market-layout market-layout-trading" : "market-layout"}>
         <div className="market-main">
+          {opened ? <PricePanel marketId={market.id} status={market.status} afterSequence={traded?.marketId === market.id ? traded.sequence : undefined} /> : null}
           <dl className="stats">
             <Stat label="Status" valueClassName={marketStatusClass(market)}>
               {marketStatusText(market)}
@@ -226,11 +234,7 @@ export function MarketPage() {
             <AdminActions market={market} userId={user.id} onChange={(next) => setLoaded({ market: next, error: null, loading: false })} onStale={reload} />
           ) : null}
         </div>
-        {buying ? (
-          <div className="market-side">
-            <BuyForm marketId={market.id} onMarketChanged={reload} />
-          </div>
-        ) : null}
+        {trading ? <TradePanel marketId={market.id} onMarketChanged={reload} onTraded={onTraded} /> : null}
       </div>
     </section>
   );
