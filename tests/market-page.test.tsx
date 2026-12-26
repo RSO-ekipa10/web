@@ -1,11 +1,12 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Market } from "../src/api/markets";
 import { BALANCE_RECHECK_PAUSES_MS } from "../src/components/BalanceContext";
 import { OPENING_FAST_READS, OPENING_POLL_MS, OPENING_SLOW_POLL_MS } from "../src/pages/markets/MarketPage";
 import { useFakeClock } from "./support/clock";
-import { contractHandler, problem, reply, unavailable } from "./support/contract";
+import { API_BASE, contractHandler, problem, reply, unavailable } from "./support/contract";
 import { market, MARKET_ID, organization, portfolio, quietHandlers, tenantAdminOidc, traderOidc } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
@@ -247,6 +248,25 @@ describe("running a market", () => {
     expect(screen.getByText(/This page checks again by itself/)).toBeInTheDocument();
   });
 
+  it.each([502, 504])("follows an opening through the gateway's own %i", async (status) => {
+    useFakeClock();
+    let reads = 0;
+    // Plain msw: the gateway's answers are in no contract.
+    server.use(
+      http.get(`${API_BASE}/v1/markets/${MARKET_ID}`, () => {
+        reads += 1;
+        return reads === 2 ? new HttpResponse("Bad Gateway", { status }) : reply(200, reads === 1 ? market({ status: "opening" }) : market());
+      }),
+    );
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    expect(await screen.findByText(/Trading is taking the funding/)).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(OPENING_POLL_MS));
+    expect(await screen.findByText("Could not read the market again")).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(OPENING_POLL_MS));
+    expect(await screen.findByRole("button", { name: "Close trading" })).toBeInTheDocument();
+    expect(screen.queryByText("Could not read the market again")).not.toBeInTheDocument();
+  });
+
   it("explains a draft its creator cannot fund, and shows it as a draft again", async () => {
     const reads = marketReads(draft());
     server.use(
@@ -290,7 +310,7 @@ describe("running a market", () => {
     expect(outcomes).toEqual([{ outcome: "NO" }]);
     expect(screen.queryByRole("region", { name: "Run the market" })).not.toBeInTheDocument();
     // The section went with the button; the keyboard goes on from the market's name.
-    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).toHaveFocus());
   });
 
   it("cancels a market whose question cannot be answered, after saying who gets what back", async () => {
@@ -342,7 +362,7 @@ describe("running a market", () => {
     await user.keyboard("{Enter}");
     await user.keyboard("{Enter}");
     expect(await screen.findByText("Closed", { selector: "dd" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Run the market" })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Run the market" })).toHaveFocus());
   });
 
   it("reads the balance after a resolution until trading has paid out, then stops", async () => {

@@ -151,6 +151,20 @@ describe("buying shares", () => {
     expect(keys[2]).not.toBe(keys[0]);
   });
 
+  it("sends one order for a double click", async () => {
+    let orders = 0;
+    showMarket(market());
+    server.use(
+      contractHandler("getQuote", () => reply(200, quote())),
+      contractHandler("placeOrder", () => (orders++, reply(201, order()))),
+    );
+    renderApp({ user: traderOidc(), path: PATH });
+    const user = await askQuote("YES", "30");
+    await user.dblClick(await screen.findByRole("button", { name: "Buy YES for 30 credits" }));
+    expect(await screen.findByText(/You bought/)).toBeInTheDocument();
+    expect(orders).toBe(1);
+  });
+
   it("shows the new quote when the price moved past the limit, and buys at the new limit", async () => {
     const limits: (number | undefined)[] = [];
     let quotes = 0;
