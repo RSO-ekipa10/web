@@ -41,6 +41,8 @@ spec:
         - name: web
           image: {{ include "web.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # nginx refuses connections as soon as it is told to stop, and the gateway needs a moment to forget the Pod.
+          lifecycle: { preStop: { sleep: { seconds: 5 } } }
           securityContext:
             {{- include "web.containerSecurityContext" . | nindent 12 }}
           resources:
