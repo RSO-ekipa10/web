@@ -10,3 +10,19 @@ spec:
     - { name: http, port: {{ .Values.service.port }}, targetPort: http, protocol: TCP }
   selector:
     {{- include "web.selectorLabels" . | nindent 4 }}
+---
+# Every Pod by itself, one that is about to stop too: they ask each other for the files of their version during an update.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "web.fullname" . }}-pods
+  labels:
+    {{- include "web.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - { name: http, port: {{ .Values.service.port }}, targetPort: http, protocol: TCP }
+  selector:
+    {{- include "web.selectorLabels" . | nindent 4 }}

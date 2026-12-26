@@ -17,11 +17,11 @@ RUN npm run bundle
 FROM nginx:1.30.9-alpine-slim@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682
 
 # nginx.conf includes conf.d/*.conf. The image's entrypoint sources 18-chance-csp.envsh, which sets
-# CHANCE_ISSUER_ORIGIN from config.json, and then renders templates/ into conf.d/.
+# CHANCE_ISSUER_ORIGIN from config.json, and 19-chance-peers.envsh, and then renders templates/ into conf.d/.
 COPY nginx/nginx.conf /etc/nginx/
 COPY nginx/default.conf.template /etc/nginx/templates/
 COPY nginx/security-headers.conf /etc/nginx/snippets/
-COPY --chmod=0755 nginx/18-chance-csp.envsh /docker-entrypoint.d/
+COPY --chmod=0755 nginx/18-chance-csp.envsh nginx/19-chance-peers.envsh /docker-entrypoint.d/
 
 # The welcome and error pages of the base image go; the app takes their place. Its config.json holds the development
 # defaults: the chart mounts a ConfigMap over it, compose.yaml a file.

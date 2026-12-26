@@ -1,10 +1,10 @@
 # The server of the web image. At start the image's entrypoint renders this file into /etc/nginx/conf.d/default.conf;
 # envsubst fills only variables that are set, here ${CHANCE_ISSUER_ORIGIN} and ${CHANCE_AUDIT_EXPORT_ORIGIN} (empty
-# when config.json names no export function) from 18-chance-csp.envsh, and leaves nginx's own ($uri, $request_method)
-# alone.
+# when config.json names no export function) from 18-chance-csp.envsh, ${CHANCE_PEERS} and ${CHANCE_RESOLVER} from
+# 19-chance-peers.envsh, and leaves nginx's own ($uri, $request_method) alone.
 #
 # Caching (ADR-024):
-#   assets/                        hashed names, so a year and immutable
+#   assets/                        hashed names, so a year and immutable; a missing one is never kept
 #   index.html and the other files no-cache: the browser revalidates with the ETag, so a deploy shows at once
 #   paths without a file extension the app's own routes (/wallet, /auth/callback, ...): index.html
 #   /v1/...                        the gateway sends paths it does not route here; an API client gets a 404 problem,
@@ -46,8 +46,37 @@ server {
 
     location ^~ /assets/ {
         include snippets/security-headers.conf;
-        add_header Cache-Control "public, max-age=31536000, immutable" always;
-        try_files $uri =404;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        try_files $uri @other-version;
+    }
+
+    # During an update Pods of two versions serve, and the document may have come from the other one. Each has only the files
+    # of its own version, so what is missing here is asked for at the others, once: the header stops a second round.
+    location @other-version {
+        set $peers "${CHANCE_PEERS}";
+        if ($peers = "") {
+            return 404;
+        }
+        if ($http_x_other_version) {
+            return 404;
+        }
+        error_page 404 502 504 = @missing;
+        proxy_intercept_errors on;
+
+        resolver ${CHANCE_RESOLVER} valid=5s ipv6=off;
+        proxy_pass http://$peers:8080$request_uri;
+        proxy_set_header Host $host;
+        proxy_set_header X-Other-Version asked;
+        proxy_next_upstream error timeout http_404;
+        proxy_connect_timeout 1s;
+        proxy_read_timeout 3s;
+    }
+
+    # Never to be kept: a browser that asks a moment too early or too late would have a blank page for a year.
+    location @missing {
+        include snippets/security-headers.conf;
+        add_header Cache-Control "no-store" always;
+        return 404;
     }
 
     # The document, the only response with the policy. The build has no inline script or style, so no 'unsafe-inline'.

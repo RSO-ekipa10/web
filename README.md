@@ -297,7 +297,7 @@ digest; Dependabot proposes updates) serves it on port 8080 as user 101. `nginx/
 
 | Request | Answer |
 |---|---|
-| `/assets/...` (hashed names) | `Cache-Control: public, max-age=31536000, immutable`; a missing file is a 404 |
+| `/assets/...` (hashed names) | `Cache-Control: public, max-age=31536000, immutable`; a missing file is asked for at the other Pods (below), and is a 404 with `no-store` when none has it |
 | `/index.html`, `/config.json` and other files | `Cache-Control: no-cache`, so the browser revalidates with the ETag; a missing file is a 404 |
 | a path without a file extension (`/wallet`, `/auth/callback`, ...) | `index.html`, for the app's own routes |
 | `/v1/...` (the gateway sends the paths it does not route here) | a 404 problem with `Cache-Control: private, no-store` |
@@ -309,6 +309,12 @@ Every response carries `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Refer
 is the gateway's, since TLS ends there. The document has the Content-Security-Policy: `default-src 'self'`, no inline
 script or style, `connect-src 'self'` and the origin of the issuer (and of `auditExportUrl` when `config.json` has
 one), `frame-ancestors 'none'`, `form-action 'self'`.
+
+**Two versions at once.** During an update Pods of the old and the new version serve side by side. The document names the files of
+its own version (`/assets/index-<hash>.js`), and the browser's next request may reach a Pod of the other one. So a Pod that lacks a
+file asks the others, whom it finds under the name `CHANCE_PEERS` (the chart's Service `web-pods`), and passes the answer on. Before
+that the page stayed blank for whoever came at the wrong moment. A Pod asked this way never asks further. Without `CHANCE_PEERS`, as
+in compose, a missing file is a 404 at once.
 
 The issuer is only known when the container runs, so `nginx/18-chance-csp.envsh` reads it from `config.json` at start,
 and the entrypoint then renders the template with its origin. The same goes for the optional `auditExportUrl`, whose
