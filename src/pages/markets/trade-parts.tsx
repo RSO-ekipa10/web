@@ -1,5 +1,7 @@
+import { Link } from "react-router";
 import { ApiError } from "../../api/errors";
 import type { Side } from "../../api/trading";
+import { ProblemDisplay } from "../../components/ProblemDisplay";
 
 // What buying and selling have in common.
 
@@ -12,6 +14,57 @@ export function amountOf(error: unknown, code: string, member: string): number |
   if (!(error instanceof ApiError) || error.code !== code) return null;
   const value = error.extensions[member];
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+/** A request whose answer was lost, kept as it was sent: only the very same one goes under the same key. */
+export interface OpenTrade<R> {
+  signature: string;
+  request: R;
+  error: unknown;
+}
+
+type TradeKind = "order" | "sale";
+
+interface OpenTradeNoticeProps {
+  /** What may have happened, e.g. "you bought YES for 30 credits". */
+  what: string;
+  kind: TradeKind;
+  error: unknown;
+  disabled: boolean;
+  onRepeat: () => void;
+}
+
+/** Says that nobody knows yet how an order or a sale ended, and sends the same one again. */
+export function OpenTradeNotice({ what, kind, error, disabled, onRepeat }: OpenTradeNoticeProps) {
+  return (
+    <>
+      <ProblemDisplay
+        error={error}
+        heading={`It is not known yet whether ${what}`}
+        advice={
+          <>
+            Send the same {kind} again to find out. That is safe: it is never carried out twice. This page forgets the {kind} once you leave it, so look at{" "}
+            <Link to="/portfolio">your portfolio</Link> before you {kind === "order" ? "buy" : "sell"} again.
+          </>
+        }
+      />
+      <div className="actions">
+        <button type="button" className="button button-quiet" disabled={disabled} onClick={onRepeat}>
+          Send the same {kind} again
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** Over a quote while the outcome of an earlier order or sale is open; `same` when buying or selling at it repeats that one. */
+export function OpenTradeWarning({ kind, same }: { kind: TradeKind; same: boolean }) {
+  if (same) return <p role="status">This is the same {kind} again, so it is never carried out twice.</p>;
+  return (
+    <p role="status">
+      This is another {kind}. The earlier one may have gone through already. Your balance and <Link to="/portfolio">your portfolio</Link> show it.
+    </p>
+  );
 }
 
 interface SideChoiceProps {

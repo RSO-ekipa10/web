@@ -29,6 +29,8 @@ export function MarketsPage() {
   const isAdmin = user?.roles.includes("tenant-admin") ?? false;
   const [making, setMaking] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
+  // Another round reads the lists again.
+  const [round, setRound] = useState(0);
   // A new market goes into the session's organization; with several, the name says which one that is.
   const organization = currentOrganization(organizations, user?.tenantId);
   const suspended = useCurrentSuspended();
@@ -42,6 +44,10 @@ export function MarketsPage() {
     wasOpen.current = formOpen;
   }, [formOpen]);
 
+  const showDrafts = () => {
+    setFilter("draft");
+    setRound((value) => value + 1);
+  };
   return (
     <section>
       <div className="page-header">
@@ -57,7 +63,7 @@ export function MarketsPage() {
       </div>
       {organization ? <p className="page-lede">{`Markets of ${organization.name}`}</p> : null}
       {isAdmin && suspended ? <p className="hint">No new markets while the organization is suspended.</p> : null}
-      {formOpen ? <CreateMarketForm onCancel={() => setMaking(false)} /> : null}
+      {formOpen ? <CreateMarketForm onCancel={() => setMaking(false)} onOutcomeUnknown={showDrafts} /> : null}
       <div className="field market-filter">
         <label htmlFor="market-filter">Show</label>
         <select id="market-filter" value={filter} onChange={(event) => setFilter(event.target.value as Filter)}>
@@ -69,7 +75,7 @@ export function MarketsPage() {
         </select>
       </div>
       <p className="hint">A YES price of 0.70 means the traders think YES is about 70 % likely. A NO share costs the rest of one credit.</p>
-      <MarketLists key={filter} filter={filter} isAdmin={isAdmin} />
+      <MarketLists key={`${filter}#${round}`} filter={filter} isAdmin={isAdmin} />
     </section>
   );
 }
