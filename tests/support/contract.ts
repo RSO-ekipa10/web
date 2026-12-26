@@ -12,7 +12,7 @@ import { parse } from "yaml";
 
 export const API_BASE = "http://gateway.test";
 
-export type SpecName = "tenants" | "payments" | "audit" | "trading" | "markets";
+export type SpecName = "tenants" | "payments" | "audit" | "trading" | "markets" | "market-data";
 
 // Parsed YAML, walked by key.
 type Json = any;
@@ -38,6 +38,7 @@ export const CONTRACT_FILES: Record<SpecName, string> = {
   audit: resolvePath(HERE, "../../contracts/audit.openapi.yaml"),
   trading: resolvePath(HERE, "../../contracts/trading.openapi.yaml"),
   markets: resolvePath(HERE, "../../contracts/markets.openapi.yaml"),
+  "market-data": resolvePath(HERE, "../../contracts/market-data.openapi.yaml"),
 };
 
 const ajv = new Ajv2020({ strict: false, allErrors: true, validateSchema: false });
@@ -47,6 +48,7 @@ ajv.addFormat("int64", true);
 const escapePointer = (part: string): string => part.replace(/~/g, "~0").replace(/\//g, "~1");
 
 const documents = new Map<SpecName, Json>();
+/** By id, and by "<service>:<id>": markets and market-data both have a listMarkets, and the plain id is the first one's. */
 const operations = new Map<string, Operation>();
 for (const spec of Object.keys(CONTRACT_FILES) as SpecName[]) {
   const document: Json = parse(readFileSync(CONTRACT_FILES[spec], "utf8"));
@@ -55,7 +57,10 @@ for (const spec of Object.keys(CONTRACT_FILES) as SpecName[]) {
   for (const [template, item] of Object.entries<Json>(document.paths)) {
     for (const method of METHODS) {
       const def = item[method];
-      if (def) operations.set(def.operationId, { id: def.operationId, spec, method, template, def, pointer: `#/paths/${escapePointer(template)}/${method}` });
+      if (!def) continue;
+      const found: Operation = { id: def.operationId, spec, method, template, def, pointer: `#/paths/${escapePointer(template)}/${method}` };
+      operations.set(`${spec}:${found.id}`, found);
+      if (!operations.has(found.id)) operations.set(found.id, found);
     }
   }
 }
@@ -216,6 +221,8 @@ export function reply(status: number, body?: unknown, init: { headers?: Record<s
 interface ProblemExtra {
   code?: string;
   detail?: string;
+  /** market-data always names the path. */
+  instance?: string;
   errors?: { field: string; message: string }[];
   withdrawalId?: string;
   /** With `next`: what markets adds for a link that is not for the caller. */
@@ -231,6 +238,12 @@ export function problem(status: number, title: string, extra: ProblemExtra = {})
 /** 503 with Retry-After, as every service answers while something it needs is away. */
 export function unavailable(code: string, seconds = 7): Response {
   return reply(503, problem(503, "Service unavailable", { code, detail: "A dependency does not answer." }), { headers: { "Retry-After": String(seconds) } });
+}
+
+/** The same from market-data. */
+export function pricesUnavailable(code = "tenant_not_ready", seconds = 7): Response {
+  const body = problem(503, "Service Unavailable", { code, detail: "Please try again in a moment", instance: "/v1/market-data/markets" });
+  return reply(503, body, { headers: { "Retry-After": String(seconds) } });
 }
 
 /** 401 with the Bearer challenge. */

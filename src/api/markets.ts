@@ -10,7 +10,8 @@ export type MarketStatus = (typeof MARKET_STATUSES)[number];
 export type Outcome = "YES" | "NO" | "INVALID";
 
 /** Whom a share link is for: the organization's members, the verified e-mail addresses on its list, or anybody. */
-export type LinkType = "members" | "profiles" | "everyone";
+export const LINK_TYPES = ["members", "profiles", "everyone"] as const;
+export type LinkType = (typeof LINK_TYPES)[number];
 
 export const LINK_TYPE_LABELS: Readonly<Record<LinkType, string>> = {
   members: "Members of the organization",
@@ -18,9 +19,11 @@ export const LINK_TYPE_LABELS: Readonly<Record<LinkType, string>> = {
   everyone: "Everyone who has the link",
 };
 
+export type WhoMayShare = "none" | "admins" | "members";
+
 /** Who may make share links of a market, and of which types; chosen with the market and fixed from then on. */
 export interface SharingPolicy {
-  whoMayShare: "none" | "admins" | "members";
+  whoMayShare: WhoMayShare;
   linkTypes: LinkType[];
 }
 
@@ -58,6 +61,7 @@ export interface CreateMarketRequest {
   closeTime: string;
   startingPrice: number;
   fundingAmount: number;
+  sharing: SharingPolicy;
 }
 
 // The service's rules (contract and its defaults); it checks them again.
@@ -70,11 +74,14 @@ export const FUNDING_MAX = 100_000;
 export const CLOSE_LEAD_MINUTES = 5;
 export const CLOSE_MAX_DAYS = 366;
 
-const cursorQuery = (cursor: string | null): { cursor: string } | undefined => (cursor ? { cursor } : undefined);
+export interface ListMarketsQuery {
+  status?: MarketStatus | undefined;
+  cursor?: string | null;
+}
 
 /** Newest first. Without a status filter a tenant admin gets every market and a trader the open, closed and resolved ones. */
-export const listMarkets = (api: ApiClient, cursor: string | null = null, signal?: AbortSignal): Promise<Page<Market>> =>
-  api.get<Page<Market>>("/v1/markets", { limit: 20, ...cursorQuery(cursor) }, signal);
+export const listMarkets = (api: ApiClient, { status, cursor }: ListMarketsQuery = {}, signal?: AbortSignal): Promise<Page<Market>> =>
+  api.get<Page<Market>>("/v1/markets", { status, limit: 20, cursor }, signal);
 
 export const createMarket = (api: ApiClient, body: CreateMarketRequest): Promise<Market> => api.post<Market>("/v1/markets", body);
 

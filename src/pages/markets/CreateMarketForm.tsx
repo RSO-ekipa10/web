@@ -3,8 +3,8 @@ import type { FormEvent, KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
 import { useApi } from "../../api/ApiContext";
 import { ApiError } from "../../api/errors";
-import { CLOSE_LEAD_MINUTES, CLOSE_MAX_DAYS, createMarket, DESCRIPTION_MAX, FUNDING_MAX, FUNDING_MIN, QUESTION_MAX, QUESTION_MIN } from "../../api/markets";
-import type { CreateMarketRequest } from "../../api/markets";
+import { CLOSE_LEAD_MINUTES, CLOSE_MAX_DAYS, createMarket, DESCRIPTION_MAX, FUNDING_MAX, FUNDING_MIN, LINK_TYPE_LABELS, LINK_TYPES, QUESTION_MAX, QUESTION_MIN } from "../../api/markets";
+import type { CreateMarketRequest, LinkType, SharingPolicy, WhoMayShare } from "../../api/markets";
 import { Field } from "../../components/Field";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
@@ -13,9 +13,16 @@ import { localFieldMoment, localFieldValue } from "../../lib/local-time";
 import { parseWholeNumber } from "../../lib/numbers";
 import { formatStartingPrice, noStartingPrice, parseStartingPrice } from "../../lib/units";
 
-type FieldName = "question" | "description" | "closeTime" | "startingPrice" | "fundingAmount";
+type TextField = "question" | "description" | "closeTime" | "startingPrice" | "fundingAmount";
+type FieldName = TextField | keyof SharingPolicy;
 type FieldErrors = Partial<Record<FieldName, string>>;
-const FIELDS: readonly FieldName[] = ["question", "description", "closeTime", "startingPrice", "fundingAmount"];
+const FIELDS: readonly FieldName[] = ["question", "description", "closeTime", "startingPrice", "fundingAmount", "whoMayShare", "linkTypes"];
+
+const WHO_MAY_SHARE: readonly [WhoMayShare, string][] = [
+  ["members", "Every member"],
+  ["admins", "Tenant admins only"],
+  ["none", "Nobody"],
+];
 
 const MINUTE = 60_000;
 
@@ -26,12 +33,8 @@ function proposedCloseTime(now: Date): string {
   return localFieldValue(date);
 }
 
-interface Values {
-  question: string;
-  description: string;
-  closeTime: string;
-  startingPrice: string;
-  fundingAmount: string;
+interface Values extends Record<TextField, string> {
+  sharing: SharingPolicy;
 }
 
 /** The request when every field holds, else the words for each field that does not. */
@@ -52,8 +55,11 @@ function check(values: Values, now: number): { request: CreateMarketRequest | nu
   if (startingPrice === null) errors.startingPrice = "Enter a price from 0.01 to 0.99, with at most two decimals.";
   const fundingAmount = parseWholeNumber(values.fundingAmount, FUNDING_MIN, FUNDING_MAX);
   if (fundingAmount === null) errors.fundingAmount = `Enter whole credits from ${FUNDING_MIN.toLocaleString("en-US")} to ${FUNDING_MAX.toLocaleString("en-US")}.`;
+  const { whoMayShare } = values.sharing;
+  const linkTypes = whoMayShare === "none" ? [] : LINK_TYPES.filter((type) => values.sharing.linkTypes.includes(type));
+  if (whoMayShare !== "none" && linkTypes.length === 0) errors.linkTypes = "Pick at least one, or let nobody share it.";
   if (Object.keys(errors).length > 0 || closeTime === null || startingPrice === null || fundingAmount === null) return { request: null, errors };
-  return { request: { question, ...(description ? { description } : {}), closeTime, startingPrice, fundingAmount }, errors };
+  return { request: { question, ...(description ? { description } : {}), closeTime, startingPrice, fundingAmount, sharing: { whoMayShare, linkTypes } }, errors };
 }
 
 /** markets names a field "closeTime", "/closeTime" or "body.closeTime"; the last part is the form's field. */
@@ -80,7 +86,14 @@ function adviceFor(error: unknown): string | null {
 export function CreateMarketForm({ onCancel }: { onCancel: () => void }) {
   const api = useApi();
   const navigate = useNavigate();
-  const [values, setValues] = useState<Values>(() => ({ question: "", description: "", closeTime: proposedCloseTime(new Date()), startingPrice: "0.50", fundingAmount: "1000" }));
+  const [values, setValues] = useState<Values>(() => ({
+    question: "",
+    description: "",
+    closeTime: proposedCloseTime(new Date()),
+    startingPrice: "0.50",
+    fundingAmount: "1000",
+    sharing: { whoMayShare: "members", linkTypes: ["members"] },
+  }));
   const [errors, setErrors] = useState<FieldErrors>({});
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
@@ -89,7 +102,8 @@ export function CreateMarketForm({ onCancel }: { onCancel: () => void }) {
   // The form takes the place of the button that opened it, which had the focus.
   useEffect(() => questionInput.current?.focus(), []);
 
-  const set = (name: FieldName) => (value: string) => setValues((previous) => ({ ...previous, [name]: value }));
+  const set = (name: TextField) => (value: string) => setValues((previous) => ({ ...previous, [name]: value }));
+  const setSharing = (change: Partial<SharingPolicy>) => setValues((previous) => ({ ...previous, sharing: { ...previous.sharing, ...change } }));
   const yesPrice = parseStartingPrice(values.startingPrice);
 
   async function submit(event: FormEvent) {
@@ -146,6 +160,7 @@ export function CreateMarketForm({ onCancel }: { onCancel: () => void }) {
       >
         {(control) => <input {...control} type="text" inputMode="numeric" value={values.fundingAmount} onChange={(event) => set("fundingAmount")(event.target.value)} />}
       </Field>
+      <SharingFields sharing={values.sharing} errors={errors} onChange={setSharing} />
       <div className="actions">
         <button type="submit" className="button" disabled={busy}>
           Make the draft
@@ -158,5 +173,46 @@ export function CreateMarketForm({ onCancel }: { onCancel: () => void }) {
       {failure ? <ProblemDisplay error={failure} heading="The market was not made" /> : null}
       {advice ? <p>{advice}</p> : null}
     </form>
+  );
+}
+
+interface SharingFieldsProps {
+  sharing: SharingPolicy;
+  errors: FieldErrors;
+  onChange: (change: Partial<SharingPolicy>) => void;
+}
+
+/** Who may make share links of the market, and for whom; the service never changes it later. */
+function SharingFields({ sharing, errors, onChange }: SharingFieldsProps) {
+  const toggle = (type: LinkType, on: boolean) => onChange({ linkTypes: on ? [...sharing.linkTypes, type] : sharing.linkTypes.filter((kept) => kept !== type) });
+  return (
+    <div className="field-group">
+      <Field id="market-who-may-share" label="Who may share it by link" hint="This cannot be changed later." error={errors.whoMayShare}>
+        {(control) => (
+          <select {...control} value={sharing.whoMayShare} onChange={(event) => onChange({ whoMayShare: event.target.value as WhoMayShare })}>
+            {WHO_MAY_SHARE.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        )}
+      </Field>
+      {sharing.whoMayShare === "none" ? null : (
+        <fieldset className="choices" aria-describedby={errors.linkTypes ? "market-link-types-error" : undefined}>
+          <legend>A link may be for</legend>
+          {LINK_TYPES.map((type) => (
+            <label key={type}>
+              <input type="checkbox" checked={sharing.linkTypes.includes(type)} onChange={(event) => toggle(type, event.target.checked)} /> {LINK_TYPE_LABELS[type]}
+            </label>
+          ))}
+          {errors.linkTypes ? (
+            <p id="market-link-types-error" className="field-error" role="alert">
+              {errors.linkTypes}
+            </p>
+          ) : null}
+        </fieldset>
+      )}
+    </div>
   );
 }

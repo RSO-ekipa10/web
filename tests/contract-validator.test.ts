@@ -78,6 +78,11 @@ describe("answers", () => {
     expect(checkResponse("getMe", { ...answer(200, {}), bodyText: "<html>" })).toEqual(["getMe response 200: the body is not JSON"]);
   });
 
+  it("belong to the service an id names when two services share the id", () => {
+    expect(operation("listMarkets").template).toBe("/v1/markets");
+    expect(operation("market-data:listMarkets").template).toBe("/v1/market-data/markets");
+  });
+
   it("know only the operations of the contracts", () => {
     expect(() => operation("launchRocket")).toThrow("No operation launchRocket in the contracts");
   });
