@@ -38,3 +38,40 @@ httpGet:
 periodSeconds: {{ .periodSeconds }}
 failureThreshold: {{ .failureThreshold }}
 {{- end -}}
+
+{{/* The Pod spec of the smoke test. Takes "root" and "service", the name of the Service it asks. */}}
+{{- define "web.smokeTestPod" -}}
+restartPolicy: Never
+automountServiceAccountToken: false
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 65534
+  runAsGroup: 65534
+  seccompProfile:
+    type: RuntimeDefault
+containers:
+  - name: smoke-test
+    image: {{ .root.Values.smokeTest.image }}
+    command:
+      - sh
+      - -ec
+      - |
+        web="http://{{ .service }}:{{ .root.Values.service.port }}"
+        # The network rules of a new Pod hold a moment after it starts: its first connection may be refused.
+        for attempt in 1 2 3 4 5; do
+          if wget -q -T 5 -O /dev/null "$web{{ .root.Values.probes.readiness.path }}"; then break; fi
+          sleep 2
+        done
+        echo "health";      wget -q -T 5 -O - "$web{{ .root.Values.probes.readiness.path }}"
+        echo "config.json"; wget -q -T 5 -O - "$web/config.json" | grep -q '"issuer"'
+        echo "no-cache";    wget -q -T 5 -S -O /dev/null "$web/" 2>&1 | grep -qi 'cache-control: no-cache'
+        echo "all passed"
+    resources:
+      requests:
+        cpu: 10m
+        memory: 16Mi
+      limits:
+        memory: 32Mi
+    securityContext:
+      {{- include "web.containerSecurityContext" .root | nindent 6 }}
+{{- end -}}

@@ -346,12 +346,20 @@ volumes of user 101.
 The Helm chart in `helm/` is installed as the release `web`: the Service takes the release's name, and the gateway
 routes `/` to `web:8080`. `values.yaml` documents every key. `config` becomes the `config.json` of a ConfigMap mounted
 over the image's file, and a change restarts the Pods; `networkPolicy.enabled` (on in prod) admits only the gateway;
-the chart's smoke test runs after every deploy (health endpoint, `config.json` names an issuer, `index.html` is
+the chart's smoke test runs with every deploy (health endpoint, `config.json` names an issuer, `index.html` is
 `no-cache`). The pipeline passes `image.repository`, `image.tag` and `image.digest`. `config.issuer` is empty in
 `values-prod.yaml` on purpose, and the schema lets an empty issuer render: the pipeline fills in
 `https://<public host>/realms/chance` from the organization variable `PUBLIC_HOST`. A version without it
 stops the container at start, so the old Pod goes on serving and the version is taken back instead of serving a sign-in that goes to
 localhost. The deposit return paths are paths on the same host, so they do not depend on the public host.
+
+With `blueGreen.enabled` (on in prod; needs [Argo Rollouts](https://argoproj.github.io/rollouts/) in the cluster) the chart makes
+a `Rollout` instead of a `Deployment` (ADR-074). A new version starts beside the old one, the smoke test asks it through
+the Service `web-preview`, and only when it passes does `web` move to it, in one step. After that the same test runs once
+more through `web`. The old version runs on for five minutes (`blueGreen.scaleDownDelaySeconds`), so going back within that
+time is a switch and no start. While two versions answer side by side, as in a rolling update, a browser may get the page
+from one and ask the other for its files, which it does not have.
+
 `config.auditExportUrl` is left out by default; where an export function runs, set its `https` address, and the schema
 refuses any other scheme, a query, a fragment or a user.
 `.github/workflows/ci-cd.yml` calls the organization's shared workflow with `service: web`. On `main` it builds and
@@ -361,7 +369,8 @@ the smoke test and has a failed version taken back.
 
 ```bash
 helm lint helm -f helm/values-prod.yaml --set-string image.tag=sha-test
-helm template web helm -n prod -f helm/values-prod.yaml --set-string image.tag=sha-test | kubeconform -strict -summary -kubernetes-version 1.35.0 -
+# no schemas for the two kinds of Argo Rollouts
+helm template web helm -n prod -f helm/values-prod.yaml --set-string image.tag=sha-test | kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.35.0 -
 ```
 
 ## Dependencies

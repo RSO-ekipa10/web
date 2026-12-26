@@ -1,6 +1,9 @@
 # Prod. The pipeline sets the image tag and digest; there is no Secret.
 replicaCount: 1
 
+blueGreen:
+  enabled: true
+
 config:
   # Left empty on purpose: the deploy fills in https://<public host>/realms/chance from the organization variable
   # PUBLIC_HOST (host-values in ci-cd.yml), the address the browser signs in at, as AUTH_ISSUER of the services.

@@ -13,6 +13,14 @@ image:
 
 replicaCount: 1
 
+# A new version gets the users only after its smoke test has passed beside the old one. Needs the controller of Argo
+# Rollouts in the cluster; without it the chart is a plain Deployment.
+blueGreen:
+  enabled: false
+  # How long the version before keeps running after the switch.
+  scaleDownDelaySeconds: 300
+  progressDeadlineSeconds: 240
+
 service:
   port: 8080
 
