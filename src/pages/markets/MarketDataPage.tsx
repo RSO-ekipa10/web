@@ -9,6 +9,7 @@ import { linePath } from "./price-line";
 import type { PricePoint } from "./price-line";
 import { useMarketOverview } from "./use-market-overview";
 import type { OverviewRow } from "./use-market-overview";
+import { priceText } from "./wording";
 
 const PERIOD_LABELS: Readonly<Record<Period, string>> = { "24h": "24 hours", "7d": "7 days" };
 
@@ -40,9 +41,6 @@ export function MarketDataPage() {
   );
 }
 
-/** An invalid market gives back what was paid. The price market-data has for it is its last trade's, not what a share paid. */
-const priceOf = ({ outcome, currentPriceYesMicro }: OverviewRow): string => (outcome === "INVALID" ? "-" : formatPrice(currentPriceYesMicro));
-
 /** A resolved market's price is what its shares paid, if anything, so it is not set against the prices before. */
 function changeOf({ status, currentPriceYesMicro, line }: OverviewRow): string {
   const first = line[0];
@@ -58,7 +56,7 @@ function Overview({ period, onRetry }: { period: Period; onRetry: () => void }) 
     onRetry();
   };
   const columns: readonly Column<OverviewRow>[] = [
-    { label: "YES price", value: priceOf },
+    { label: "YES price", value: ({ outcome, currentPriceYesMicro }) => priceText(outcome, currentPriceYesMicro) },
     { label: `Change in ${PERIOD_LABELS[period]}`, value: changeOf },
     { label: "Price over time", value: (row) => <Sparkline line={row.line} /> },
   ];

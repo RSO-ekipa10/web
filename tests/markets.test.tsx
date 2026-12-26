@@ -54,6 +54,13 @@ describe("the market list", () => {
     expect(within(table).getAllByText(/^in /)).toHaveLength(1);
   });
 
+  it("shows no price for a market resolved as invalid, whose shares paid none", async () => {
+    server.use(contractHandler("market-data:listMarkets", () => page([pricedMarket({ status: "resolved", outcome: "INVALID", currentPriceYesMicro: 620_000 })])));
+    renderApp({ user: traderOidc(), path: "/markets" });
+
+    expect(await rows()).toEqual([[market().question, "Resolved: INVALID", expect.any(String), "-", "1,250.50 credits"]]);
+  });
+
   it("shows an open market past its close time as trading ended, with no countdown", async () => {
     server.use(contractHandler("market-data:listMarkets", () => page([pricedMarket({ closeTime: "2020-01-01T12:00:00Z" }), pricedMarket({ marketId: SECOND_ID, ...SNOW })])));
     renderApp({ user: traderOidc(), path: "/markets" });
