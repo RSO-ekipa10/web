@@ -303,7 +303,11 @@ describe("buying shares", () => {
   it("works from the keyboard: the focus comes back to the form after the quote and after the buy", async () => {
     showMarket(market());
     server.use(
-      contractHandler("getQuote", () => reply(200, quote())),
+      contractHandler("getQuote", async () => {
+        // The field is off while the quote is on its way, and loses the focus only at the next frame.
+        await waitFor(() => expect(document.body).toHaveFocus());
+        return reply(200, quote());
+      }),
       contractHandler("placeOrder", () => reply(201, order())),
     );
     renderApp({ user: traderOidc(), path: PATH });
