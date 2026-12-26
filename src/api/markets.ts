@@ -70,11 +70,14 @@ export const FUNDING_MAX = 100_000;
 export const CLOSE_LEAD_MINUTES = 5;
 export const CLOSE_MAX_DAYS = 366;
 
-const cursorQuery = (cursor: string | null): { cursor: string } | undefined => (cursor ? { cursor } : undefined);
+export interface ListMarketsQuery {
+  status?: MarketStatus | undefined;
+  cursor?: string | null;
+}
 
 /** Newest first. Without a status filter a tenant admin gets every market and a trader the open, closed and resolved ones. */
-export const listMarkets = (api: ApiClient, cursor: string | null = null, signal?: AbortSignal): Promise<Page<Market>> =>
-  api.get<Page<Market>>("/v1/markets", { limit: 20, ...cursorQuery(cursor) }, signal);
+export const listMarkets = (api: ApiClient, { status, cursor }: ListMarketsQuery = {}, signal?: AbortSignal): Promise<Page<Market>> =>
+  api.get<Page<Market>>("/v1/markets", { status, limit: 20, cursor }, signal);
 
 export const createMarket = (api: ApiClient, body: CreateMarketRequest): Promise<Market> => api.post<Market>("/v1/markets", body);
 

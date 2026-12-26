@@ -1,0 +1,45 @@
+import type { Market, Outcome } from "./markets";
+import type { ApiClient, Page } from "./types";
+
+// What the web app asks market-data, which builds its answers from the events of markets and trading and so trails them
+// by a moment. contracts/market-data.openapi.yaml is the truth. A price is in microcredits per share: 550,000 is 0.55.
+
+/** It learns of a market when it opens: drafts and markets being opened are only in the markets service. */
+export type PricedStatus = Extract<Market["status"], "open" | "closed" | "resolved">;
+
+export interface PricedMarket {
+  marketId: string;
+  question: string;
+  status: PricedStatus;
+  closeTime: string;
+  openedAt: string;
+  closedAt: string | null;
+  resolvedAt: string | null;
+  outcome: Outcome | null;
+  startingPriceYesMicro: number;
+  /** Null before the first trade. */
+  lastPriceYesMicro: number | null;
+  /** The one to show: 1,000,000 or 0 once resolved YES or NO, else the last trade's, else the starting price. */
+  currentPriceYesMicro: number;
+  /** Microcredits traded. */
+  volumeMicro: number;
+  tradeCount: number;
+  /** The sequence of the newest trade included, 0 without one. */
+  lastTradeSequence: number;
+  lastTradeAt: string | null;
+  version: number;
+}
+
+export interface PricedMarketsQuery {
+  status?: PricedStatus | undefined;
+  cursor?: string | null;
+}
+
+/** The list of the markets service stands in for a slow answer, so nobody waits the usual limit for the prices. */
+export const PRICES_LIMIT_MS = 5000;
+
+/** Newest first; traders and tenant admins read the same list. */
+export async function listPricedMarkets(api: ApiClient, { status, cursor }: PricedMarketsQuery = {}, signal?: AbortSignal): Promise<Page<PricedMarket>> {
+  const query = { status, limit: 20, cursor };
+  return (await api.request<Page<PricedMarket>>("/v1/market-data/markets", { query, limitMs: PRICES_LIMIT_MS, ...(signal ? { signal } : {}) })).data;
+}

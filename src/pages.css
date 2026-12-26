@@ -336,6 +336,11 @@ td .pill {
 
 /* Markets */
 
+.market-filter {
+  max-width: 16rem;
+  margin-top: 1rem;
+}
+
 .create-market {
   margin-bottom: 1.5rem;
 }

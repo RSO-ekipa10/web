@@ -1,4 +1,5 @@
 import type { AuditEntry } from "../../src/api/audit";
+import type { PricedMarket } from "../../src/api/market-data";
 import type { Market, SharedMarket } from "../../src/api/markets";
 import type { Deposit, Withdrawal } from "../../src/api/payments";
 import type { Me, Member, MyOrganization, Tenant, TenantListItem } from "../../src/api/tenants";
@@ -117,6 +118,30 @@ export const market = (overrides: Partial<Market> = {}): Market => ({
   ...overrides,
 });
 
+/** The same market as market-data answers it, after two trades. */
+export const pricedMarket = (overrides: Partial<PricedMarket> = {}): PricedMarket => {
+  const { id, question, closeTime } = market();
+  return {
+    marketId: id,
+    question,
+    status: "open",
+    closeTime,
+    openedAt: CREATED_AT,
+    closedAt: null,
+    resolvedAt: null,
+    outcome: null,
+    startingPriceYesMicro: 500_000,
+    lastPriceYesMicro: 620_000,
+    currentPriceYesMicro: 620_000,
+    volumeMicro: 1_250_500_000,
+    tradeCount: 2,
+    lastTradeSequence: 2,
+    lastTradeAt: "2026-11-12T09:30:00Z",
+    version: 2,
+    ...overrides,
+  };
+};
+
 /** The token of a share link; the address it opens is /share#<token>. */
 export const SHARE_TOKEN = "s".repeat(43);
 
@@ -170,5 +195,6 @@ export const quietHandlers = () => [
   contractHandler("listMyOrganizations", () => reply(200, { items: [], nextCursor: null, identityPending: false })),
   contractHandler("getPortfolio", () => reply(200, portfolio())),
   contractHandler("listMarkets", emptyPage),
+  contractHandler("market-data:listMarkets", emptyPage),
   contractHandler("listAuditEntries", emptyPage),
 ];
