@@ -28,6 +28,7 @@ const linkTo = (kind: "deposits" | "withdrawals", id: string) => ({ Location: `/
 const started = () => reply(201, deposit(), { headers: linkTo("deposits", deposit().id) });
 const keyOf = (request: Request) => request.headers.get("Idempotency-Key") ?? "";
 const PAID = "2026-11-11T10:05:00Z";
+const PROBLEM_JSON = { "Content-Type": "application/problem+json" };
 
 async function submit(label: string, amount: string, button: string) {
   const user = typing();
@@ -172,6 +173,24 @@ describe("deposit", () => {
 
     await waitFor(() => expect(goToExternal).toHaveBeenCalled());
     expect(keys).toEqual([keys[0], keys[0]]);
+  });
+
+  it.each([
+    ["no answer", () => HttpResponse.error()],
+    ["the gateway's 502", () => new HttpResponse("Bad Gateway", { status: 502 })],
+    ["a failure nobody expected", () => HttpResponse.json(problem(500, "Internal Server Error", { code: "internal_error" }), { status: 500, headers: PROBLEM_JSON })],
+  ])("does not say that a deposit failed after %s, but that the same one can go on", async (_name, answer) => {
+    server.use(http.post(`${API_BASE}/v1/deposits`, answer));
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    await startDeposit("300");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("It is not known yet whether the deposit was started");
+    expect(alert).toHaveTextContent("You were not charged");
+    expect(alert).toHaveTextContent("the same deposit goes on");
+    expect(alert).not.toHaveTextContent("The deposit was not started");
+    // Still there, so pressing the button again is the same deposit.
+    expect(screen.getByLabelText("Credits to deposit")).toHaveValue("300");
   });
 
   it("keeps the key of a lost answer while another amount is refused in between", async () => {
@@ -488,6 +507,48 @@ describe("withdrawal", () => {
 
     expect(await screen.findByText("Paid out: 500 credits (EUR 5.00).")).toBeInTheDocument();
     expect(keys).toEqual([keys[0], keys[0], keys[0]]);
+  });
+
+  it("does not say that a withdrawal failed when the gateway stopped waiting, and reads the balance again", async () => {
+    let reads = 0;
+    server.use(
+      http.post(`${API_BASE}/v1/withdrawals`, () => new HttpResponse("Gateway Timeout", { status: 504 })),
+      contractHandler("getPortfolio", () => {
+        reads += 1;
+        return reply(200, portfolio({ balanceMicro: AMOUNT_MAX * 1_000_000, withdrawableCredits: AMOUNT_MAX }));
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await waitFor(() => expect(reads).toBeGreaterThan(0));
+    const before = reads;
+
+    await withdraw("500");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("It is not known yet whether the withdrawal was made");
+    expect(alert).toHaveTextContent("it is never paid out twice");
+    expect(alert).not.toHaveTextContent("The withdrawal was not made");
+    await waitFor(() => expect(reads).toBeGreaterThan(before));
+  });
+
+  it("still does not know when the repeat is refused before anybody looked for the first try, and does once it is answered", async () => {
+    const refusal = (status: number, title: string, code: string) => HttpResponse.json(problem(status, title, { code }), { status, headers: PROBLEM_JSON });
+    const answers = [
+      () => HttpResponse.error(),
+      () => refusal(503, "Not ready yet", "tenant_not_ready"),
+      () => refusal(409, "Conflict", "insufficient_credits"),
+    ];
+    server.use(http.post(`${API_BASE}/v1/withdrawals`, () => (answers.shift() ?? HttpResponse.error)()));
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    const again = () => typing().click(screen.getByRole("button", { name: "Withdraw" }));
+
+    await withdraw("500");
+    expect(await screen.findByText("The server cannot be reached")).toBeInTheDocument();
+    await again();
+    expect(await screen.findByText("Not ready yet")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("It is not known yet whether the withdrawal was made");
+    await again();
+    expect(await screen.findByText("The withdrawal was not made")).toBeInTheDocument();
+    expect(screen.getByText("Your balance is too low for this amount. Nothing was taken from it.")).toBeInTheDocument();
   });
 
   it.each([

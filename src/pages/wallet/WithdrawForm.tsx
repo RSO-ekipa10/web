@@ -40,7 +40,7 @@ export function WithdrawForm({ withdrawable = null }: { withdrawable?: number | 
   const [amountText, setAmountText] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const [failure, setFailure] = useState<unknown>(null);
+  const [failure, setFailure] = useState<{ error: unknown; outcomeUnknown: boolean } | null>(null);
   /** This visit's withdrawals, newest first. */
   const [withdrawals, setWithdrawals] = useState<Withdrawal[]>([]);
   const [underWay, setUnderWay] = useState<ReadonlySet<string>>(() => new Set());
@@ -75,16 +75,16 @@ export function WithdrawForm({ withdrawable = null }: { withdrawable?: number | 
       setAmountText("");
     } catch (error) {
       const stored = error instanceof ApiError && error.code !== null && STORED_REFUSALS.has(error.code);
-      keys.done(stored ? undefined : error);
-      setFailure(error);
-      // Too few credits for what the page showed: the balance moved elsewhere (another tab, a buy), so show it as it is.
-      if (error instanceof ApiError && error.code === "insufficient_credits") refresh();
+      const outcomeUnknown = keys.done(stored ? undefined : error);
+      setFailure({ error, outcomeUnknown });
+      // Too few credits for what the page showed (another tab, a buy), or perhaps taken after all: show the balance as it is.
+      if (outcomeUnknown || (error instanceof ApiError && error.code === "insufficient_credits")) refresh();
     } finally {
       setSending(false);
     }
   }
 
-  const advice = adviceFor(failure);
+  const advice = failure && !failure.outcomeUnknown ? adviceFor(failure.error) : null;
   const waiting = !sending && underWay.size > 0;
   const changeAmount = (value: string) => {
     setAmountText(value);
@@ -100,7 +100,15 @@ export function WithdrawForm({ withdrawable = null }: { withdrawable?: number | 
       </button>
       {waiting ? <p className="hint">The next withdrawal can start once this one is done.</p> : null}
       {sending ? <StatusMessage>Sending the withdrawal...</StatusMessage> : null}
-      {failure ? <ProblemDisplay error={failure} heading="The withdrawal was not made" showTitle={!isPaused(failure)} /> : null}
+      {failure?.outcomeUnknown ? (
+        <ProblemDisplay
+          error={failure.error}
+          heading="It is not known yet whether the withdrawal was made"
+          advice="Send the same amount again to find out. That is safe: it is never paid out twice. Another amount would be another withdrawal."
+        />
+      ) : failure ? (
+        <ProblemDisplay error={failure.error} heading="The withdrawal was not made" showTitle={!isPaused(failure.error)} />
+      ) : null}
       {advice ? <p>{advice}</p> : null}
       {withdrawals.map((made) => (
         <WithdrawalProgress key={made.id} initial={made} onUnderWay={track} />

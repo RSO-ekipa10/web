@@ -30,7 +30,7 @@ export function DepositForm() {
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [notice, setNotice] = useState<string | null>(null);
-  const [failure, setFailure] = useState<unknown>(null);
+  const [failure, setFailure] = useState<{ error: unknown; outcomeUnknown: boolean } | null>(null);
 
   // Back from the payment page may bring this page out of the back-forward cache, frozen in "leaving".
   useEffect(() => {
@@ -54,8 +54,7 @@ export function DepositForm() {
     try {
       deposit = (await createDeposit(api, amount, keys.keyFor(`deposit:${amount}`))).data;
     } catch (error) {
-      keys.done(error);
-      setFailure(error);
+      setFailure({ error, outcomeUnknown: keys.done(error) });
       setPhase("idle");
       return;
     }
@@ -84,7 +83,7 @@ export function DepositForm() {
   }
 
   const busy = phase !== "idle";
-  const paused = failure instanceof ApiError && failure.code === "deposits_paused";
+  const paused = failure?.error instanceof ApiError && failure.error.code === "deposits_paused";
   const changeAmount = (value: string) => {
     setAmountText(value);
     setFieldError(null);
@@ -101,7 +100,15 @@ export function DepositForm() {
       {phase === "sending" ? <StatusMessage>Preparing the payment...</StatusMessage> : null}
       {phase === "leaving" ? <StatusMessage>Opening the payment page...</StatusMessage> : null}
       {notice ? <p role="status">{notice}</p> : null}
-      {failure ? <ProblemDisplay error={failure} heading="The deposit was not started" showTitle={!paused} /> : null}
+      {failure?.outcomeUnknown ? (
+        <ProblemDisplay
+          error={failure.error}
+          heading="It is not known yet whether the deposit was started"
+          advice="You were not charged: you pay only on the payment page. Press the button again with the same amount, and the same deposit goes on."
+        />
+      ) : failure ? (
+        <ProblemDisplay error={failure.error} heading="The deposit was not started" showTitle={!paused} />
+      ) : null}
       {paused ? <p>You were not charged. Deposits you have already started go on.</p> : null}
     </form>
   );
