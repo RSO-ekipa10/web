@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { goToExternal } from "../src/lib/navigation";
+import { KEY_LIFETIME_MS } from "../src/lib/use-idempotency-key";
 import { API_BASE, contractHandler, reply } from "./support/contract";
 import { CHECKOUT_URL, deposit, portfolio, quietHandlers, traderOidc, withdrawal } from "./support/fixtures";
 import { renderApp } from "./support/render";
@@ -87,4 +88,72 @@ it("finishes the deposit that had no payment page yet after a reload", async () 
   await send("Deposit", "20");
   await waitFor(() => expect(keys).toHaveLength(3));
   expect(keys[2]).not.toBe(keys[0]);
+});
+
+describe("a withdrawal whose answer is not known, after a reload", () => {
+  const notice = "It is not known yet whether your withdrawal of 20 credits was made";
+  const press = (name: string) => userEvent.setup({ delay: null }).click(screen.getByRole("button", { name }));
+  const paidOut = () => reply(200, withdrawal({ amount: 20, status: "paid_out" }));
+  const heading = () => screen.getByRole("heading", { name: "Withdraw" });
+
+  /** Loses the answer to a withdrawal of 20 credits, and opens the page again. */
+  async function lose() {
+    await load();
+    await send("Withdraw", "20");
+    await screen.findByText(notice);
+    await load();
+  }
+
+  it("is still listed, and sent again under its key", async () => {
+    const keys = answers("/v1/withdrawals", () => HttpResponse.error(), paidOut);
+    await lose();
+    expect(screen.getByText(notice)).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("It was sent earlier from this tab");
+
+    // The amount in the field is another matter.
+    const field = screen.getByLabelText("Credits to withdraw");
+    await userEvent.setup({ delay: null }).type(field, "7");
+    await press("Send the same withdrawal again");
+    expect(await screen.findByText("Paid out: 20 credits (EUR 0.20).")).toBeInTheDocument();
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    expect(field).toHaveValue("7");
+    expect(heading()).toHaveFocus();
+    expect(keys).toEqual([keys[0], keys[0]]);
+
+    await load();
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+  });
+
+  it("goes when the user forgets it, and the same amount is a new withdrawal then", async () => {
+    const keys = answers("/v1/withdrawals", () => HttpResponse.error(), paidOut);
+    await lose();
+    await press("Forget this withdrawal");
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    expect(heading()).toHaveFocus();
+
+    await send("Withdraw", "20");
+    expect(await screen.findByText("Paid out: 20 credits (EUR 0.20).")).toBeInTheDocument();
+    expect(keys[1]).not.toBe(keys[0]);
+  });
+
+  it("is not sent under a new key once its own is more than a day old", async () => {
+    const keys = answers("/v1/withdrawals", () => HttpResponse.error(), paidOut);
+    await lose();
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + KEY_LIFETIME_MS);
+    await press("Send the same withdrawal again");
+    expect(await screen.findByText(/^Nothing was sent\./)).toBeInTheDocument();
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    expect(keys).toHaveLength(1);
+    vi.restoreAllMocks();
+  });
+
+  it("leaves out what no withdrawal here has sent", async () => {
+    answers("/v1/withdrawals", () => HttpResponse.error());
+    await lose();
+    const name = Object.keys(sessionStorage).find((key) => key.endsWith(".withdraw"))!;
+    const [kept] = JSON.parse(sessionStorage.getItem(name)!) as object[];
+    sessionStorage.setItem(name, JSON.stringify(["withdraw:0", "withdraw:1000001", "withdraw:2.5", "deposit:20"].map((signature) => ({ ...kept, signature }))));
+    await load();
+    expect(screen.queryByText(/It is not known yet/)).not.toBeInTheDocument();
+  });
 });

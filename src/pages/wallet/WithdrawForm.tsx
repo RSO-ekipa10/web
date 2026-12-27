@@ -1,12 +1,13 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useApi } from "../../api/ApiContext";
 import { ApiError } from "../../api/errors";
-import { createWithdrawal, isFinalWithdrawal } from "../../api/payments";
+import { AMOUNT_MAX, createWithdrawal, isFinalWithdrawal } from "../../api/payments";
 import type { Withdrawal } from "../../api/payments";
 import { useBalanceSignal } from "../../components/BalanceContext";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
+import { useFocusBack } from "../../lib/focus";
 import { formatCredits } from "../../lib/format";
 import { useIdempotencyKey } from "../../lib/use-idempotency-key";
 import { AMOUNT_RULE, AmountField, parseAmount } from "./AmountField";
@@ -28,22 +29,46 @@ function adviceFor(error: unknown): string | null {
   return null;
 }
 
+/** A withdrawal whose answer was lost. `error` says how; null when an earlier visit to the page sent it. */
+interface OpenWithdrawal {
+  amount: number;
+  error: unknown;
+}
+
+const signatureOf = (amount: number): string => `withdraw:${amount}`;
+
+/** The withdrawals of an earlier visit whose outcome is open, from what the tab's storage kept. */
+function earlierWithdrawals(signatures: string[]): OpenWithdrawal[] {
+  return signatures.flatMap((signature) => {
+    const amount = Number(/^withdraw:([1-9]\d*)$/.exec(signature)?.[1]);
+    return amount <= AMOUNT_MAX ? [{ amount, error: null }] : [];
+  });
+}
+
 /**
  * Pays credits out: POST /v1/withdrawals answers 202 while under way (the page follows it), 200 when the same key already
  * ended, 409 for too few credits and 503 when trading is away. One at a time: each accepted press is a new withdrawal,
  * so the next waits until the page no longer follows the last, and every one made here stays listed.
+ *
+ * One whose answer was lost is listed too, also after a reload, until the same amount is sent again or the user drops it.
  */
 export function WithdrawForm({ withdrawable = null }: { withdrawable?: number | null }) {
   const api = useApi();
   const { refresh } = useBalanceSignal();
   const keys = useIdempotencyKey("withdraw");
+  const heading = useRef<HTMLHeadingElement>(null);
   const [amountText, setAmountText] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const [failure, setFailure] = useState<{ error: unknown; outcomeUnknown: boolean } | null>(null);
+  /** Of the last request, once it is known that nothing was withdrawn. */
+  const [failure, setFailure] = useState<unknown>(null);
+  const [open, setOpen] = useState<OpenWithdrawal[]>(() => earlierWithdrawals(keys.openSignatures()));
+  // The key of the one to be sent again was gone.
+  const [lapsed, setLapsed] = useState(false);
   /** This visit's withdrawals, newest first. */
   const [withdrawals, setWithdrawals] = useState<Withdrawal[]>([]);
   const [underWay, setUnderWay] = useState<ReadonlySet<string>>(() => new Set());
+  useFocusBack(sending, heading);
 
   const track = useCallback((id: string, going: boolean) => {
     setUnderWay((previous) => {
@@ -55,28 +80,51 @@ export function WithdrawForm({ withdrawable = null }: { withdrawable?: number | 
     });
   }, []);
 
+  const isOpen = (amount: number) => open.some((other) => other.amount === amount);
+  const without = (amount: number) => (all: OpenWithdrawal[]) => all.filter((other) => other.amount !== amount);
+
+  function forget(amount: number) {
+    keys.forget(signatureOf(amount));
+    setOpen(without(amount));
+    // The button that was pressed goes.
+    heading.current?.focus();
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (sending || underWay.size > 0) return;
-    setFailure(null);
     const amount = parseAmount(amountText);
-    // Checked here only when the balance is known; trading decides anyway (409 insufficient_credits).
-    const tooMuch = amount !== null && withdrawable !== null && amount > withdrawable;
+    // Checked here only when the balance is known; trading decides anyway (409 insufficient_credits). An open one may
+    // have taken the credits already, so its repeat is never too much.
+    const tooMuch = amount !== null && withdrawable !== null && amount > withdrawable && !isOpen(amount);
     setFieldError(amount === null ? AMOUNT_RULE : tooMuch ? `You can withdraw at most ${formatCredits(withdrawable)} now.` : null);
-    if (amount === null || tooMuch) return;
+    setFailure(null);
+    setLapsed(false);
+    if (amount !== null && !tooMuch) await send(amount);
+  }
 
+  async function send(amount: number) {
+    setFailure(null);
+    setLapsed(false);
+    if (isOpen(amount) && !keys.holds(signatureOf(amount))) {
+      forget(amount);
+      setLapsed(true);
+      return;
+    }
     setSending(true);
     try {
-      const { data } = await createWithdrawal(api, amount, keys.keyFor(`withdraw:${amount}`));
+      const { data } = await createWithdrawal(api, amount, keys.keyFor(signatureOf(amount)));
       keys.done();
+      setOpen(without(amount));
       // Blocked from this render on: the progress reports itself only after it has mounted.
       track(data.id, !isFinalWithdrawal(data));
       setWithdrawals((previous) => [data, ...previous.filter((earlier) => earlier.id !== data.id)]);
-      setAmountText("");
+      setAmountText((text) => (parseAmount(text) === amount ? "" : text));
     } catch (error) {
       const stored = error instanceof ApiError && error.code !== null && STORED_REFUSALS.has(error.code);
       const outcomeUnknown = keys.done(stored ? undefined : error);
-      setFailure({ error, outcomeUnknown });
+      setOpen((all) => [...without(amount)(all), ...(outcomeUnknown ? [{ amount, error }] : [])]);
+      if (!outcomeUnknown) setFailure(error);
       // Too few credits for what the page showed (another tab, a buy), or perhaps taken after all: show the balance as it is.
       if (outcomeUnknown || (error instanceof ApiError && error.code === "insufficient_credits")) refresh();
     } finally {
@@ -84,7 +132,7 @@ export function WithdrawForm({ withdrawable = null }: { withdrawable?: number | 
     }
   }
 
-  const advice = failure && !failure.outcomeUnknown ? adviceFor(failure.error) : null;
+  const advice = adviceFor(failure);
   const waiting = !sending && underWay.size > 0;
   const changeAmount = (value: string) => {
     setAmountText(value);
@@ -92,7 +140,7 @@ export function WithdrawForm({ withdrawable = null }: { withdrawable?: number | 
   };
   return (
     <form className="card" noValidate aria-labelledby="withdraw-heading" aria-busy={sending} onSubmit={(event) => void submit(event)}>
-      <h2 id="withdraw-heading">Withdraw</h2>
+      <h2 id="withdraw-heading" ref={heading} tabIndex={-1}>Withdraw</h2>
       <p>The credits leave your balance first and are then paid out; a payout that fails puts them back.</p>
       <AmountField id="withdraw-amount" label="Credits to withdraw" value={amountText} error={fieldError} disabled={sending} onChange={changeAmount} />
       <button type="submit" className="button" disabled={sending || waiting}>
@@ -100,19 +148,47 @@ export function WithdrawForm({ withdrawable = null }: { withdrawable?: number | 
       </button>
       {waiting ? <p className="hint">The next withdrawal can start once this one is done.</p> : null}
       {sending ? <StatusMessage>Sending the withdrawal...</StatusMessage> : null}
-      {failure?.outcomeUnknown ? (
-        <ProblemDisplay
-          error={failure.error}
-          heading="It is not known yet whether the withdrawal was made"
-          advice="Send the same amount again to find out. That is safe: it is never paid out twice. Another amount would be another withdrawal."
-        />
-      ) : failure ? (
-        <ProblemDisplay error={failure.error} heading="The withdrawal was not made" showTitle={!isPaused(failure.error)} />
+      {open.map(({ amount, error }) => (
+        <OpenWithdrawalNotice key={amount} amount={amount} error={error} disabled={sending || waiting} onRepeat={() => void send(amount)} onForget={() => forget(amount)} />
+      ))}
+      {lapsed ? (
+        <p role="status">
+          Nothing was sent. The earlier withdrawal has been answered meanwhile or is more than a day old, so it cannot be sent again safely. Your balance shows
+          whether the credits were taken.
+        </p>
       ) : null}
+      {failure ? <ProblemDisplay error={failure} heading="The withdrawal was not made" showTitle={!isPaused(failure)} /> : null}
       {advice ? <p>{advice}</p> : null}
       {withdrawals.map((made) => (
         <WithdrawalProgress key={made.id} initial={made} onUnderWay={track} />
       ))}
     </form>
+  );
+}
+
+interface OpenWithdrawalNoticeProps extends OpenWithdrawal {
+  disabled: boolean;
+  onRepeat: () => void;
+  onForget: () => void;
+}
+
+/** Says that nobody knows yet whether a withdrawal was made, and sends the same one again or drops it. */
+function OpenWithdrawalNotice({ amount, error, disabled, onRepeat, onForget }: OpenWithdrawalNoticeProps) {
+  return (
+    <>
+      <ProblemDisplay
+        error={error}
+        heading={`It is not known yet whether your withdrawal of ${formatCredits(amount)} was made`}
+        advice={`${error === null ? "It was sent earlier from this tab, and its answer is not known here. " : ""}Send it again to find out. That is safe: it is never paid out twice. If the first try did not go through, this one does. Another amount would be another withdrawal.`}
+      />
+      <div className="actions">
+        <button type="button" className="button button-quiet" disabled={disabled} onClick={onRepeat}>
+          Send the same withdrawal again
+        </button>
+        <button type="button" className="button button-quiet" disabled={disabled} onClick={onForget}>
+          Forget this withdrawal
+        </button>
+      </div>
+    </>
   );
 }
