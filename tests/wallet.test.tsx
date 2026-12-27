@@ -505,7 +505,7 @@ describe("withdrawal", () => {
     expect(await screen.findByText(/The server cannot be reached/)).toBeInTheDocument();
     await again();
 
-    expect(await screen.findByText("Paid out: 500 credits (EUR 5.00).")).toBeInTheDocument();
+    expect(await screen.findByText(/Paid out: 500 credits \(EUR 5\.00\)\.$/)).toBeInTheDocument();
     expect(keys).toEqual([keys[0], keys[0], keys[0]]);
   });
 
@@ -524,10 +524,59 @@ describe("withdrawal", () => {
 
     await withdraw("500");
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("It is not known yet whether the withdrawal was made");
+    expect(alert).toHaveTextContent("It is not known yet whether your withdrawal of 500 credits was made");
     expect(alert).toHaveTextContent("it is never paid out twice");
     expect(alert).not.toHaveTextContent("The withdrawal was not made");
     await waitFor(() => expect(reads).toBeGreaterThan(before));
+  });
+
+  it("says that a repeat brought back the first withdrawal, and makes another one at the next press", async () => {
+    const keys: string[] = [];
+    server.use(
+      http.post(`${API_BASE}/v1/withdrawals`, ({ request }) => {
+        keys.push(keyOf(request));
+        if (keys.length === 1) return HttpResponse.error();
+        const id = `5e6f7a8b-0000-4000-8000-00000000000${keys.length}`;
+        return HttpResponse.json(withdrawal({ id, status: "paid_out", completedAt: PAID }), { status: 200 });
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    await withdraw("500");
+    expect(await screen.findByText(/It is not known yet whether your withdrawal of 500 credits was made/)).toBeInTheDocument();
+    await withdraw("500");
+    expect(await screen.findByText("This is the withdrawal you sent before, not a second one. Paid out: 500 credits (EUR 5.00).")).toBeInTheDocument();
+    expect(screen.queryByText(/It is not known yet/)).not.toBeInTheDocument();
+    expect(keys[1]).toBe(keys[0]);
+
+    await withdraw("500");
+    expect(await screen.findByText("Paid out: 500 credits (EUR 5.00).")).toBeInTheDocument();
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it("repeats a withdrawal of the whole balance although the first try took the credits", async () => {
+    let requests = 0;
+    server.use(
+      contractHandler("getPortfolio", () => reply(200, portfolio(requests === 0 ? { balanceMicro: 500_000_000, withdrawableCredits: 500 } : { balanceMicro: 0, withdrawableCredits: 0 }))),
+      http.post(`${API_BASE}/v1/withdrawals`, () => {
+        requests += 1;
+        return requests === 1 ? HttpResponse.error() : HttpResponse.json(withdrawal({ status: "paid_out", completedAt: PAID }), { status: 200 });
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    const shown = (text: RegExp) => waitFor(() => expect(screen.getByText("You can withdraw").nextElementSibling).toHaveTextContent(text));
+    await shown(/^500\.00 credits/);
+
+    await withdraw("500");
+    await shown(/^0\.00 credits/);
+    await withdraw("500");
+    expect(await screen.findByText(/Paid out: 500 credits \(EUR 5\.00\)\./)).toBeInTheDocument();
+    expect(requests).toBe(2);
+
+    // Settled, so the same amount is a new withdrawal and more than there is.
+    await withdraw("500");
+    expect(await screen.findByText("You can withdraw at most 0 credits now.")).toBeInTheDocument();
+    expect(requests).toBe(2);
   });
 
   it("still does not know when the repeat is refused before anybody looked for the first try, and does once it is answered", async () => {
@@ -545,7 +594,7 @@ describe("withdrawal", () => {
     expect(await screen.findByText("The server cannot be reached")).toBeInTheDocument();
     await again();
     expect(await screen.findByText("Not ready yet")).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("It is not known yet whether the withdrawal was made");
+    expect(screen.getByRole("alert")).toHaveTextContent("It is not known yet whether your withdrawal of 500 credits was made");
     await again();
     expect(await screen.findByText("The withdrawal was not made")).toBeInTheDocument();
     expect(screen.getByText("Your balance is too low for this amount. Nothing was taken from it.")).toBeInTheDocument();
