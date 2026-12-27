@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../src/api/errors";
 import { isFinalDeposit, isFinalWithdrawal, PENDING_DEPOSIT_KEY, recallDeposit, rememberDeposit } from "../src/api/payments";
-import { formatAmount, formatCredits, formatDateTime, formatEuro, formatRelative, initialsOf } from "../src/lib/format";
+import { formatAmount, formatCredits, formatDateTime, formatEuro, formatMoney, formatRelative, initialsOf } from "../src/lib/format";
 import { isUuid } from "../src/lib/ids";
 import { usePolling } from "../src/lib/use-polling";
 import { localFieldMoment, localFieldValue } from "../src/lib/local-time";
@@ -44,6 +44,7 @@ describe("amounts and moments", () => {
     expect(formatEuro(1250)).toBe("EUR 12.50");
     expect(formatEuro(5)).toBe("EUR 0.05");
     expect(formatEuro(1_000_000)).toBe("EUR 10,000.00");
+    expect(formatMoney("USD", 1250 * 1.1742)).toBe("USD 14.68");
     expect(formatAmount(1250)).toBe("1,250 credits (EUR 12.50)");
   });
 

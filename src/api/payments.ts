@@ -57,6 +57,17 @@ export const createWithdrawal = (api: ApiClient, amount: number, idempotencyKey:
 export const getWithdrawal = (api: ApiClient, id: string, signal?: AbortSignal): Promise<Withdrawal> =>
   api.get<Withdrawal>(`/v1/withdrawals/${encodeURIComponent(id)}`, undefined, signal);
 
+export interface ExchangeRates {
+  base: "EUR";
+  /** How much of each currency one euro buys. */
+  rates: Record<string, number>;
+  /** The day of the rates. */
+  publishedAt: string;
+}
+
+/** 404 while payments has no current ones. */
+export const getExchangeRates = (api: ApiClient, signal?: AbortSignal): Promise<ExchangeRates> => api.get<ExchangeRates>("/v1/exchange-rates", undefined, signal);
+
 /** The tab's memory of the deposit being paid, across the trip to the provider's page and back. */
 export const PENDING_DEPOSIT_KEY = "chance.pending-deposit";
 
