@@ -29,6 +29,12 @@ export function formatDateTime(value: string): string {
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
+/** The day alone, e.g. "11 Nov 2026". */
+export function formatDate(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
+}
+
 const MICRO = 1_000_000;
 const HUNDREDTH = 10_000;
 

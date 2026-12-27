@@ -268,6 +268,11 @@ td .pill {
   }
 }
 
+/* A line that belongs to the tiles above it. */
+.stats-note {
+  margin: -0.9rem 0 1.5rem;
+}
+
 /* Beside a market: a receipt, one figure per line. */
 .stats-compact {
   grid-template-columns: 1fr;
