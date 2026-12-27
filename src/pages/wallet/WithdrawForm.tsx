@@ -51,6 +51,7 @@ function earlierWithdrawals(signatures: string[]): OpenWithdrawal[] {
  * so the next waits until the page no longer follows the last, and every one made here stays listed.
  *
  * One whose answer was lost is listed too, also after a reload, until the same amount is sent again or the user drops it.
+ * That repeat brings back the first withdrawal, and the page says so: it would look like a second one.
  */
 export function WithdrawForm({ withdrawable = null }: { withdrawable?: number | null }) {
   const api = useApi();
@@ -66,7 +67,7 @@ export function WithdrawForm({ withdrawable = null }: { withdrawable?: number | 
   // The key of the one to be sent again was gone.
   const [lapsed, setLapsed] = useState(false);
   /** This visit's withdrawals, newest first. */
-  const [withdrawals, setWithdrawals] = useState<Withdrawal[]>([]);
+  const [withdrawals, setWithdrawals] = useState<{ made: Withdrawal; repeated: boolean }[]>([]);
   const [underWay, setUnderWay] = useState<ReadonlySet<string>>(() => new Set());
   useFocusBack(sending, heading);
 
@@ -104,9 +105,10 @@ export function WithdrawForm({ withdrawable = null }: { withdrawable?: number | 
   }
 
   async function send(amount: number) {
+    const repeated = isOpen(amount);
     setFailure(null);
     setLapsed(false);
-    if (isOpen(amount) && !keys.holds(signatureOf(amount))) {
+    if (repeated && !keys.holds(signatureOf(amount))) {
       forget(amount);
       setLapsed(true);
       return;
@@ -118,7 +120,7 @@ export function WithdrawForm({ withdrawable = null }: { withdrawable?: number | 
       setOpen(without(amount));
       // Blocked from this render on: the progress reports itself only after it has mounted.
       track(data.id, !isFinalWithdrawal(data));
-      setWithdrawals((previous) => [data, ...previous.filter((earlier) => earlier.id !== data.id)]);
+      setWithdrawals((previous) => [{ made: data, repeated }, ...previous.filter((earlier) => earlier.made.id !== data.id)]);
       setAmountText((text) => (parseAmount(text) === amount ? "" : text));
     } catch (error) {
       const stored = error instanceof ApiError && error.code !== null && STORED_REFUSALS.has(error.code);
@@ -159,8 +161,8 @@ export function WithdrawForm({ withdrawable = null }: { withdrawable?: number | 
       ) : null}
       {failure ? <ProblemDisplay error={failure} heading="The withdrawal was not made" showTitle={!isPaused(failure)} /> : null}
       {advice ? <p>{advice}</p> : null}
-      {withdrawals.map((made) => (
-        <WithdrawalProgress key={made.id} initial={made} onUnderWay={track} />
+      {withdrawals.map(({ made, repeated }) => (
+        <WithdrawalProgress key={made.id} initial={made} repeated={repeated} onUnderWay={track} />
       ))}
     </form>
   );

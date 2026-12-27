@@ -530,6 +530,30 @@ describe("withdrawal", () => {
     await waitFor(() => expect(reads).toBeGreaterThan(before));
   });
 
+  it("says that a repeat brought back the first withdrawal, and makes another one at the next press", async () => {
+    const keys: string[] = [];
+    server.use(
+      http.post(`${API_BASE}/v1/withdrawals`, ({ request }) => {
+        keys.push(keyOf(request));
+        if (keys.length === 1) return HttpResponse.error();
+        const id = `5e6f7a8b-0000-4000-8000-00000000000${keys.length}`;
+        return HttpResponse.json(withdrawal({ id, status: "paid_out", completedAt: PAID }), { status: 200 });
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    await withdraw("500");
+    expect(await screen.findByText(/It is not known yet whether your withdrawal of 500 credits was made/)).toBeInTheDocument();
+    await withdraw("500");
+    expect(await screen.findByText("This is the withdrawal you sent before, not a second one. Paid out: 500 credits (EUR 5.00).")).toBeInTheDocument();
+    expect(screen.queryByText(/It is not known yet/)).not.toBeInTheDocument();
+    expect(keys[1]).toBe(keys[0]);
+
+    await withdraw("500");
+    expect(await screen.findByText("Paid out: 500 credits (EUR 5.00).")).toBeInTheDocument();
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
   it("repeats a withdrawal of the whole balance although the first try took the credits", async () => {
     let requests = 0;
     server.use(

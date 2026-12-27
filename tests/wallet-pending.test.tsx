@@ -114,7 +114,7 @@ describe("a withdrawal whose answer is not known, after a reload", () => {
     const field = screen.getByLabelText("Credits to withdraw");
     await userEvent.setup({ delay: null }).type(field, "7");
     await press("Send the same withdrawal again");
-    expect(await screen.findByText("Paid out: 20 credits (EUR 0.20).")).toBeInTheDocument();
+    expect(await screen.findByText(/This is the withdrawal you sent before, not a second one\. Paid out: 20 credits/)).toBeInTheDocument();
     expect(screen.queryByText(notice)).not.toBeInTheDocument();
     expect(field).toHaveValue("7");
     expect(heading()).toHaveFocus();

@@ -12,12 +12,14 @@ export const WITHDRAWAL_POLL_MAX = 60;
 
 interface WithdrawalProgressProps {
   initial: Withdrawal;
+  /** The answer to a repeat, so the service may have made it at the first try. */
+  repeated?: boolean;
   /** Told whether the page still follows the withdrawal: false once it is final, or the reads gave up. */
   onUnderWay?: (id: string, underWay: boolean) => void;
 }
 
 /** Follows a withdrawal (GET /v1/withdrawals/{id}) until it is paid out, rejected or refunded. */
-export function WithdrawalProgress({ initial, onUnderWay }: WithdrawalProgressProps) {
+export function WithdrawalProgress({ initial, repeated = false, onUnderWay }: WithdrawalProgressProps) {
   const api = useApi();
   const load = useCallback((signal: AbortSignal) => getWithdrawal(api, initial.id, signal), [api, initial.id]);
   const poll = usePolling({ load, isDone: isFinalWithdrawal, intervalMs: WITHDRAWAL_POLL_MS, maxAttempts: WITHDRAWAL_POLL_MAX, enabled: !isFinalWithdrawal(initial) });
@@ -35,6 +37,7 @@ export function WithdrawalProgress({ initial, onUnderWay }: WithdrawalProgressPr
   return (
     <div className="withdrawal-progress">
       <p role="status" data-status={withdrawal.status}>
+        {repeated ? "This is the withdrawal you sent before, not a second one. " : ""}
         {withdrawalStatusText(withdrawal)}
       </p>
       {poll.error ? <ProblemDisplay error={poll.error} heading="Could not read the withdrawal's status" /> : null}

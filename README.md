@@ -272,9 +272,10 @@ counts as following), the amount empties after each accepted one, and every with
 next try gets a new key; after a `409` the balance is read again, since it moved elsewhere.
 
 One whose answer was lost stays listed, also after a reload, with a button that sends the same amount again under its key and
-one that forgets it. The first try may have taken the credits already, so a repeat goes out even when the balance is lower than
-its amount by now. Once the key is gone (settled meanwhile, or older than a day) nothing is sent: under a new key it could be
-paid out twice.
+one that forgets it. The service answers a repeat with the first withdrawal and does not mark it, so the page does: "This is the
+withdrawal you sent before, not a second one." The next press makes a new one. The first try may have taken the credits
+already, so a repeat goes out even when the balance is lower than its amount by now. Once the key is gone (settled meanwhile,
+or older than a day) nothing is sent: under a new key it could be paid out twice.
 
 **One key per attempt.** The key stays while the same request is sent again after an answer that leaves the outcome
 unknown (`ApiError.outcomeUnknown`) or asks to come back (`429`, `503`), so the service finishes the first try instead of
