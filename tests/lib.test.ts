@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../src/api/errors";
 import { isFinalDeposit, isFinalWithdrawal, PENDING_DEPOSIT_KEY, recallDeposit, rememberDeposit } from "../src/api/payments";
-import { formatAmount, formatCredits, formatDateTime, formatEuro, formatMoney, formatRelative, initialsOf } from "../src/lib/format";
+import { formatAmount, formatCredits, formatDate, formatDateTime, formatEuro, formatMoney, formatRelative, initialsOf } from "../src/lib/format";
 import { isUuid } from "../src/lib/ids";
 import { usePolling } from "../src/lib/use-polling";
 import { localFieldMoment, localFieldValue } from "../src/lib/local-time";
@@ -51,6 +51,18 @@ describe("amounts and moments", () => {
   it("show a moment, and leave one that cannot be read as it is", () => {
     expect(formatDateTime("2026-11-11T10:00:00Z")).toMatch(/2026/);
     expect(formatDateTime("not a date")).toBe("not a date");
+  });
+
+  it.each(["America/Los_Angeles", "UTC", "Pacific/Auckland"])("show the same day to a reader in %s", (zone) => {
+    vi.stubEnv("TZ", zone);
+    try {
+      expect(new Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(zone);
+      expect(formatDate("2027-01-01T00:00:01.000Z")).toMatch(/\b1\b.*2027/);
+      expect(formatDate("2026-12-31T23:59:59.000Z")).toMatch(/\b31\b.*2026/);
+      expect(formatDate("not a date")).toBe("not a date");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   // Days count by the calendar in the reader's zone, so the moments are made in local time: the test holds in any zone.

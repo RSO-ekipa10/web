@@ -29,10 +29,10 @@ export function formatDateTime(value: string): string {
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
-/** The day alone, e.g. "11 Nov 2026". */
+/** The day of something that belongs to a day and not to a moment, e.g. "11 Nov 2026": its UTC day, the same for every reader. */
 export function formatDate(value: string): string {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
+  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" }).format(date);
 }
 
 const MICRO = 1_000_000;
