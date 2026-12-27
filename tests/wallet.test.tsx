@@ -38,6 +38,44 @@ async function submit(label: string, amount: string, button: string) {
   await user.click(screen.getByRole("button", { name: button }));
 }
 
+describe("the balance in other currencies", () => {
+  const rates = { base: "EUR", rates: { CHF: 0.9318, GBP: 0.8731, USD: 1.1742 }, publishedAt: "2026-11-11T00:00:01.000Z" };
+  const holding = (credits: number) => contractHandler("getPortfolio", () => reply(200, portfolio({ balanceMicro: credits * 1_000_000 + 999_999, withdrawableCredits: credits })));
+  const about = () => screen.queryByText(/^Your balance is about/);
+
+  it("shows what the balance is about worth, of which day, and that it is for information only", async () => {
+    server.use(holding(1250), contractHandler("getExchangeRates", () => reply(200, rates)));
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    await waitFor(() => expect(about()).toHaveTextContent("Your balance is about CHF 11.65, GBP 10.91, USD 14.68 at the rates of"));
+    expect(about()).toHaveTextContent("2026. For information only: you pay and are paid in euros.");
+  });
+
+  it("shows no such line for an empty wallet", async () => {
+    const read = vi.fn(() => reply(200, rates));
+    server.use(contractHandler("getPortfolio", () => reply(200, portfolio())), contractHandler("getExchangeRates", read));
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    await waitFor(() => expect(read).toHaveBeenCalled());
+    await screen.findByText("You can withdraw");
+    expect(about()).toBeNull();
+  });
+
+  it.each([
+    ["payments has none", () => reply(404, problem(404, "Not Found", { code: "exchange_rates_unknown" }))],
+    ["payments is down", () => unavailable("database_unavailable")],
+  ])("leaves the wallet as it is when %s", async (_why, answer) => {
+    const read = vi.fn(answer);
+    server.use(holding(1250), contractHandler("getExchangeRates", read));
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    await waitFor(() => expect(read).toHaveBeenCalled());
+    expect(await screen.findAllByText(/1,250\.\d\d credits/)).not.toHaveLength(0);
+    expect(about()).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
 describe("deposit", () => {
   const startDeposit = (amount: string) => submit("Credits to deposit", amount, "Go to payment");
 

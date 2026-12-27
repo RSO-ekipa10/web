@@ -4,7 +4,7 @@ import type { Market, SharedMarket, ShareLink } from "../../src/api/markets";
 import type { Deposit, Withdrawal } from "../../src/api/payments";
 import type { Me, Member, MyOrganization, Tenant, TenantListItem } from "../../src/api/tenants";
 import type { Order, Payout, Portfolio, PortfolioTrade, Quote } from "../../src/api/trading";
-import { contractHandler, reply } from "./contract";
+import { contractHandler, problem, reply } from "./contract";
 import { oidcUser } from "./fake-oidc";
 
 export const TENANT_ID = "3f2c1d3e-8a7b-4c1d-9e2f-5a6b7c8d9e0f";
@@ -284,6 +284,7 @@ export const quietHandlers = () => [
   contractHandler("listMembers", emptyPage),
   contractHandler("listMyOrganizations", () => reply(200, { items: [], nextCursor: null, identityPending: false })),
   contractHandler("getPortfolio", () => reply(200, portfolio())),
+  contractHandler("getExchangeRates", () => reply(404, problem(404, "Not Found", { code: "exchange_rates_unknown" }))),
   contractHandler("listMarkets", emptyPage),
   contractHandler("market-data:listMarkets", emptyPage),
   contractHandler("market-data:getMarket", () => reply(200, pricedMarket())),

@@ -3,6 +3,7 @@ import { Stat } from "../../components/Stat";
 import { formatCreditsLikeBalance, formatMicroCredits } from "../../lib/format";
 import { usePortfolio } from "../use-portfolio";
 import { DepositForm } from "./DepositForm";
+import { OtherCurrencies } from "./OtherCurrencies";
 import { WithdrawForm } from "./WithdrawForm";
 
 export function WalletPage() {
@@ -20,6 +21,7 @@ export function WalletPage() {
           <Stat label="You can withdraw">{formatCreditsLikeBalance(portfolio.withdrawableCredits)}</Stat>
         </dl>
       ) : null}
+      {portfolio ? <OtherCurrencies credits={Math.floor(portfolio.balanceMicro / 1_000_000)} /> : null}
       {/* The forms work without it; trading checks the amount anyway. */}
       {error && !portfolio ? <p>Your balance could not be read right now.</p> : null}
       {/* What the forms list and report belongs to one user in one organization. */}

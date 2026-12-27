@@ -10,10 +10,13 @@ export function formatCredits(amount: number): string {
   return `${amount.toLocaleString("en-US")} ${amount === 1 ? "credit" : "credits"}`;
 }
 
-/** The same amount in euros: a credit is a euro cent, so 1,250 credits are "EUR 12.50". */
-export function formatEuro(amount: number): string {
-  return `EUR ${(amount / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** An amount in hundredths of a currency: 1,250 and "USD" are "USD 12.50". */
+export function formatMoney(currency: string, hundredths: number): string {
+  return `${currency} ${(hundredths / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
+
+/** The same amount in euros: a credit is a euro cent, so 1,250 credits are "EUR 12.50". */
+export const formatEuro = (amount: number): string => formatMoney("EUR", amount);
 
 /** "1,250 credits (EUR 12.50)": an amount always shows both. */
 export function formatAmount(amount: number): string {
@@ -24,6 +27,12 @@ export function formatAmount(amount: number): string {
 export function formatDateTime(value: string): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+}
+
+/** The day alone, e.g. "11 Nov 2026". */
+export function formatDate(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
 }
 
 const MICRO = 1_000_000;
