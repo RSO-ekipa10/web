@@ -111,6 +111,8 @@ export function WithdrawForm({ withdrawable = null }: { withdrawable?: number | 
     if (repeated && !keys.holds(signatureOf(amount))) {
       forget(amount);
       setLapsed(true);
+      // The page says to look at the balance, which may be from before the first try took the credits.
+      refresh();
       return;
     }
     setSending(true);

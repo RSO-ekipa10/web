@@ -1,3 +1,4 @@
+import { useAuth } from "../../auth/AuthContext";
 import { Stat } from "../../components/Stat";
 import { formatCreditsLikeBalance, formatMicroCredits } from "../../lib/format";
 import { usePortfolio } from "../use-portfolio";
@@ -5,6 +6,7 @@ import { DepositForm } from "./DepositForm";
 import { WithdrawForm } from "./WithdrawForm";
 
 export function WalletPage() {
+  const { user } = useAuth();
   const { portfolio, error } = usePortfolio();
   return (
     <section>
@@ -20,7 +22,8 @@ export function WalletPage() {
       ) : null}
       {/* The forms work without it; trading checks the amount anyway. */}
       {error && !portfolio ? <p>Your balance could not be read right now.</p> : null}
-      <div className="two-columns">
+      {/* What the forms list and report belongs to one user in one organization. */}
+      <div className="two-columns" key={`${user?.id ?? ""}.${user?.tenantId ?? ""}`}>
         <DepositForm />
         <WithdrawForm withdrawable={portfolio?.withdrawableCredits ?? null} />
       </div>
