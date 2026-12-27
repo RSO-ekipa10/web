@@ -1,11 +1,13 @@
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
+import type { NavigateFunction } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { goToExternal } from "../src/lib/navigation";
 import { KEY_LIFETIME_MS } from "../src/lib/use-idempotency-key";
 import { API_BASE, contractHandler, reply } from "./support/contract";
-import { CHECKOUT_URL, deposit, portfolio, quietHandlers, traderOidc, withdrawal } from "./support/fixtures";
+import { createFakeOidc, oidcUser } from "./support/fake-oidc";
+import { CHECKOUT_URL, deposit, OTHER_TENANT_ID, portfolio, quietHandlers, TENANT_ID, traderOidc, USER_ID, withdrawal } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
@@ -145,6 +147,47 @@ describe("a withdrawal whose answer is not known, after a reload", () => {
     expect(screen.queryByText(notice)).not.toBeInTheDocument();
     expect(keys).toHaveLength(1);
     vi.restoreAllMocks();
+  });
+
+  it("reads the balance again when its answer reached the page left before", async () => {
+    let answerFirst: (response: Response) => void = () => undefined;
+    let taken = false;
+    server.use(contractHandler("getPortfolio", () => reply(200, portfolio({ balanceMicro: taken ? 80_000_000 : 100_000_000, withdrawableCredits: taken ? 80 : 100 }))));
+    const keys = answers("/v1/withdrawals", () => new Promise((resolve) => (answerFirst = resolve)));
+    const shown = (text: string) => waitFor(() => expect(screen.getByText("You can withdraw").nextElementSibling).toHaveTextContent(text));
+    let navigate: NavigateFunction = () => undefined;
+    renderApp({ user: traderOidc(), path: "/wallet", onNavigate: (value) => (navigate = value) });
+    await screen.findByRole("form", { name: "Withdraw" });
+    await send("Withdraw", "20");
+    await waitFor(() => expect(keys).toHaveLength(1));
+    await act(async () => navigate("/profile"));
+    await act(async () => navigate("/wallet"));
+    await shown("100.00 credits");
+
+    taken = true;
+    answerFirst(paidOut());
+    await waitFor(() => expect(Object.keys(sessionStorage).filter((key) => key.endsWith(".withdraw"))).toEqual([]));
+    await press("Send the same withdrawal again");
+    expect(await screen.findByText(/^Nothing was sent\./)).toBeInTheDocument();
+    await shown("80.00 credits");
+    expect(keys).toHaveLength(1);
+  });
+
+  it.each([
+    ["another user", { sub: "someone-else", organization: [TENANT_ID] }],
+    ["another organization", { sub: USER_ID, organization: [OTHER_TENANT_ID] }],
+  ])("goes from the open page when the session becomes one of %s", async (_case, next) => {
+    answers("/v1/withdrawals", () => HttpResponse.error());
+    const oidc = createFakeOidc(traderOidc());
+    renderApp({ oidc, path: "/wallet" });
+    await screen.findByRole("form", { name: "Withdraw" });
+    await send("Withdraw", "20");
+    await screen.findByText(notice);
+    act(() => oidc.emit.loaded(oidcUser({ ...next, roles: ["trader"] })));
+    expect(await screen.findByRole("form", { name: "Withdraw" })).toBeInTheDocument();
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    act(() => oidc.emit.loaded(traderOidc()));
+    expect(await screen.findByText(notice)).toBeInTheDocument();
   });
 
   it("leaves out what no withdrawal here has sent", async () => {
