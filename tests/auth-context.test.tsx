@@ -144,7 +144,7 @@ describe("back from the identity provider", () => {
 
   it("finishes the login and goes on to the page the user asked for", async () => {
     const oidc = createFakeOidc();
-    oidc.signinCallback.mockResolvedValue(oidcUser({ roles: ["trader"], organization: ["acme"], state: { returnTo: "/wallet" } }));
+    oidc.signinCallback.mockResolvedValue(oidcUser({ roles: ["platform-admin"], state: { returnTo: "/wallet" } }));
     mount(oidc, { path: CALLBACK });
     await settled("authenticated");
     // The navigation comes a render after the status.
@@ -270,6 +270,55 @@ describe("back from the identity provider", () => {
     oidc.signinCallback.mockResolvedValue(undefined);
     mount(oidc, { path: CALLBACK });
     await settled("unauthenticated");
+  });
+});
+
+describe("a plain sign-in whose token names one organization", () => {
+  const CALLBACK = "/auth/callback?code=abc&state=plain";
+  const plain = () => oidcUser({ roles: ["trader"], organization: ["globex-id"], state: { returnTo: "/wallet" } });
+
+  /** The callback of that sign-in; the library stores the user it brings. */
+  function plainCallback() {
+    const answer = plain();
+    const oidc = createFakeOidc();
+    oidc.signinCallback.mockImplementation(() => {
+      oidc.user = answer;
+      return Promise.resolve(answer);
+    });
+    return oidc;
+  }
+
+  it("signs in once more by its name, in place of this page, and still knows where to go", async () => {
+    const oidc = plainCallback();
+    mount(oidc, { path: CALLBACK, strict: true });
+
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledOnce());
+    expect(oidc.signinRedirect).toHaveBeenCalledWith({
+      state: { returnTo: "/wallet", switchTo: { alias: "globex-id", name: "your organization" } },
+      scope: "openid profile email chance-organization:globex-id",
+      redirectMethod: "replace",
+    });
+    expect(read("status")).toBe("loading");
+  });
+
+  it("goes on after the sign-in by name, without a third one", async () => {
+    const oidc = createFakeOidc();
+    oidc.signinCallback.mockResolvedValue(
+      oidcUser({ roles: ["trader"], organization: ["globex-id"], state: { returnTo: "/wallet", switchTo: { alias: "globex-id", name: "your organization" } } }),
+    );
+    mount(oidc, { path: CALLBACK });
+    await waitFor(() => expect(read("path")).toBe("/wallet"));
+    expect(read("user")).toBe("Ana Novak / trader / globex-id");
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+  });
+
+  it("goes on with the session it has when the second sign-in cannot start", async () => {
+    const oidc = plainCallback();
+    oidc.signinRedirect.mockRejectedValue(new Error("The identity provider cannot be reached"));
+    mount(oidc, { path: CALLBACK });
+    await waitFor(() => expect(read("path")).toBe("/wallet"));
+    expect(read("user")).toBe("Ana Novak / trader / globex-id");
+    expect(read("error")).toBe("");
   });
 });
 

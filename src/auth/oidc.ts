@@ -10,7 +10,8 @@ export const BASE_SCOPE = "openid profile email";
  * The realm's client scope that adds the organization and its groups to the token. Plain, the first sign-in of a member
  * of several organizations names none (the realm asks for the password first) and a second one in the same session
  * shows Keycloak's picker; "chance-organization:<alias>" asks for that one, and a non-member's token names none
- * (organization-switch.ts).
+ * (organization-switch.ts). A session of the plain scope loses its role at the first renewal after the user joins another
+ * organization, so AuthProvider follows it with a sign-in by name.
  */
 export const ORGANIZATION_SCOPE = "chance-organization";
 

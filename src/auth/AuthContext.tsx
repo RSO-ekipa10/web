@@ -4,7 +4,7 @@ import type { User } from "oidc-client-ts";
 import { useLocation, useNavigate } from "react-router";
 import { CALLBACK_PATH, isEndedSigninStep, isMissingSigninState, scopeFor, SIGN_UP_PROMPT } from "./oidc";
 import { forgetPickerAsked } from "./organization-picker";
-import { refusedSwitchIn, refusedSwitchState, switchTargetOf } from "./organization-switch";
+import { refusedSwitchIn, refusedSwitchState, switchTargetOf, UNNAMED_ORGANIZATION } from "./organization-switch";
 import type { SwitchTarget } from "./organization-switch";
 import type { OidcClient } from "./oidc";
 import { LONG_PAUSES_MS, SHORT_PAUSES_MS, isRefusal, renewPatiently } from "./renewal";
@@ -20,6 +20,8 @@ export interface LoginOptions {
   organization?: SwitchTarget | null;
   /** Opens the identity provider's sign-up form instead of its login form; a new account has no organization yet. */
   create?: boolean;
+  /** Takes this page's place in the history: for a sign-in nobody asked for, which Back must not come upon. */
+  replace?: boolean;
 }
 
 export interface AuthContextValue {
@@ -142,7 +144,7 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
 
   // The refresh token keeps the scope it was granted, so a switch survives the silent renewals.
   const login = useCallback(
-    async (returnTo = "/", { organization = null, create = false }: LoginOptions = {}) => {
+    async (returnTo = "/", { organization = null, create = false, replace = false }: LoginOptions = {}) => {
       // Only what the answer needs: the login state is kept as JSON until the callback.
       const switchTo = organization ? { alias: organization.alias, name: organization.name } : null;
       const state = { returnTo: safeReturnTo(returnTo), ...(switchTo ? { switchTo } : {}) };
@@ -151,6 +153,7 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
         state,
         ...(switchTo ? { scope: scopeFor(switchTo.alias) } : {}),
         ...(create ? { prompt: SIGN_UP_PROMPT } : {}),
+        ...(replace ? { redirectMethod: "replace" as const } : {}),
       });
     },
     [manager],
@@ -203,6 +206,12 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
           setSession(sessionOf(stored ? await keep(stored, user) : user));
           void navigate(returnTo, { replace: true, state: refusedSwitchState(target) });
           return;
+        }
+        // A token of the plain scope names its organization without a role once the user joins a second one; asked for by
+        // name it stays whole. If that sign-in cannot start, the session at hand still works.
+        if (!target && next.user?.tenantId) {
+          const organization = { alias: next.user.tenantId, name: UNNAMED_ORGANIZATION };
+          if (await login(returnTo, { organization, replace: true }).then(() => true, () => false)) return;
         }
         setSession(next);
         void navigate(returnTo, { replace: true });

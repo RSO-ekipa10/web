@@ -162,6 +162,11 @@ read it again.
   header's select then says "Choose an organization". Signing out forgets that it asked. It does not ask from
   a join or a new organization on until the page after the profile it opens: the profile moves the session itself, and
   only one sign-in may start. Nor does it ask on the page of a share link, which names its organization.
+- **One more sign-in by name.** When the token of a plain sign-in names an organization (the only one, or the one picked),
+  the app signs in once more with `chance-organization:<alias>` before it shows a page; Keycloak's session answers without
+  a form. A session of the plain scope would lose its role at the first renewal after the user joins another organization,
+  on a phone for instance: Keycloak then names the old one without the group. One asked for by name keeps it. If the second
+  sign-in cannot start, the app goes on with the first session.
 - **After joining.** The database knows the new membership at once, the identity provider a moment later (tenants
   writes it there in the background), and the token only after a renewal. The profile page therefore waits while
   `GET /v1/me` says `identityPending`, then renews the session once if `tokenNeedsRefresh`; it never renews in a loop.
