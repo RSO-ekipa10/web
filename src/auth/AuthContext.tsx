@@ -190,8 +190,8 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
   /** A sign-in of its own is under way, and the browser about to leave. */
   const leaving = useRef(false);
 
-  // The realm rotates refresh tokens and refuses a reused one, so all callers share the renewal in flight, its later
-  // tries included.
+  // The realm rotates refresh tokens and takes a used one once more at most, for a lost answer, so all callers share the
+  // renewal in flight, its later tries included.
   const renew = useCallback(
     (pausesMs: readonly number[] = SHORT_PAUSES_MS): Promise<User | null> => {
       const wanted = async () => (await manager.getUser()) !== null;

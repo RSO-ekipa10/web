@@ -63,7 +63,7 @@ export type OidcClient = Pick<UserManager, "getUser" | "storeUser" | "signinRedi
  * The tokens and the short-lived login state stay in sessionStorage (ADR-024). No user info call: the ID token has
  * the name, the access token the roles and the tenant.
  *
- * automaticSilentRenew is off on purpose. The realm rotates refresh tokens and refuses a reused one, so the library's
+ * automaticSilentRenew is off on purpose. The realm rotates refresh tokens and takes a used one once more at most, so the library's
  * timer next to a renewal of our own could spend the same refresh token twice. AuthProvider renews on the "expiring"
  * event through the one renewal that every caller shares.
  *
