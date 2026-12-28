@@ -7,7 +7,7 @@ import { forgetPickerAsked, pickerAskedFor, rememberPickerAsked } from "../src/a
 import { ORGANIZATIONS_PENDING_LIMIT_MS, ORGANIZATIONS_PENDING_WAIT_MS, ORGANIZATIONS_SOON_WAIT_MS, ORGANIZATIONS_SOON_WAITS } from "../src/organizations/OrganizationsContext";
 import { useFakeClock } from "./support/clock";
 import { contractHandler, reply, unavailable } from "./support/contract";
-import { createFakeOidc, oidcUser } from "./support/fake-oidc";
+import { createFakeOidc, oidcUser, renewTo } from "./support/fake-oidc";
 import {
   INVITE_CODE,
   market,
@@ -212,6 +212,46 @@ describe("a switch the identity provider refuses", () => {
     await act(() => navigate("/profile"));
     await screen.findByRole("heading", { level: 1, name: "Profile" });
     expect(screen.queryByText(/Could not switch/)).not.toBeInTheDocument();
+  });
+});
+
+describe("a tab left behind by another one that switched", () => {
+  /** What Keycloak renews this tab's token to: Acme without the role, and Globex, where the other tab is. */
+  const mixed = () => oidcUser({ sub: USER_ID, organization: { [OTHER_TENANT_ID]: { groups: ["/tenant-admin"] }, [organization().alias]: {} } });
+
+  it("says so instead of the page, and goes back by name to the same page when asked", async () => {
+    memberships([organization(), otherOrganization()]);
+    const oidc = renderApp({ user: traderOidc(), path: "/wallet?tab=withdraw" });
+    await switcher();
+
+    renewTo(oidc, mixed());
+    await act(() => Promise.resolve(oidc.emit.expiring()));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Another tab has moved on" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("This tab was in Acme Traders");
+    expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+    await settled();
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+
+    oidc.signinRedirect.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await typing().click(screen.getByRole("button", { name: "Go back to Acme Traders" }));
+    expect(await screen.findByText("The sign-in could not start.")).toBeInTheDocument();
+    await typing().click(screen.getByRole("button", { name: "Go back to Acme Traders" }));
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith({
+      state: { returnTo: "/wallet?tab=withdraw", switchTo: { alias: organization().alias, name: "Acme Traders" } },
+      scope: `openid profile email chance-organization:${organization().alias}`,
+    });
+  });
+
+  it("offers the choice of an organization to who cannot go back", async () => {
+    memberships([organization(), otherOrganization()]);
+    const oidc = renderApp({ user: traderOidc(), path: "/wallet" });
+    await switcher();
+    renewTo(oidc, mixed());
+    await act(() => Promise.resolve(oidc.emit.expiring()));
+
+    await typing().click(await screen.findByRole("button", { name: "Choose an organization" }));
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith({ state: { returnTo: "/" } });
   });
 });
 

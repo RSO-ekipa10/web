@@ -13,6 +13,7 @@ const failed = (status: number, code: string | null = null) => new ApiError({ st
 const session = (id: string, tenantId: string | null): AuthContextValue => ({
   status: "authenticated",
   user: { id, username: "ana", name: "Ana Novak", email: null, roles: ["trader"], tenantId },
+  movedFrom: null,
   error: null,
   notice: null,
   login: () => Promise.resolve(),

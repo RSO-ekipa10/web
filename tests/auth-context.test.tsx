@@ -5,11 +5,13 @@ import type { User } from "oidc-client-ts";
 import { StrictMode, useState } from "react";
 import { MemoryRouter, useLocation } from "react-router";
 import { describe, expect, it, vi } from "vitest";
+import { ApiError } from "../src/api/errors";
 import { AuthProvider, useAuth } from "../src/auth/AuthContext";
 import { pickerAskedFor, rememberPickerAsked } from "../src/auth/organization-picker";
 import { refusedSwitchOf } from "../src/auth/organization-switch";
+import { nameTabOrganization } from "../src/auth/tab-organization";
 import { useFakeClock } from "./support/clock";
-import { createFakeOidc, oidcUser } from "./support/fake-oidc";
+import { createFakeOidc, oidcUser, renewTo } from "./support/fake-oidc";
 import type { FakeOidc } from "./support/fake-oidc";
 
 const GLOBEX = { alias: "globex-id", name: "Globex" };
@@ -30,6 +32,7 @@ function Panel() {
       <output aria-label="user">{auth.user ? [auth.user.name, auth.user.roles.join("+"), auth.user.tenantId ?? "-"].join(" / ") : "-"}</output>
       <output aria-label="error">{auth.error?.message}</output>
       <output aria-label="notice">{auth.notice}</output>
+      <output aria-label="moved from">{auth.movedFrom?.name}</output>
       <output aria-label="answer">{answer}</output>
       <button onClick={() => void auth.login("/wallet")}>log in to the wallet</button>
       <button onClick={() => void auth.login("https://elsewhere.test")}>log in elsewhere</button>
@@ -37,7 +40,7 @@ function Panel() {
       <button onClick={() => void auth.login("/portfolio", { organization: GLOBEX_MEMBERSHIP })}>log in to Globex</button>
       <button onClick={() => void auth.login("/join", { create: true })}>create an account</button>
       <button onClick={() => void auth.logout()}>log out</button>
-      <button onClick={() => void auth.getAccessToken().then(show)}>token</button>
+      <button onClick={() => void auth.getAccessToken().then(show, (error: unknown) => show(error instanceof ApiError ? `${error.status} ${error.code}` : error))}>token</button>
       <button onClick={() => void auth.refreshSession().then(show)}>refresh</button>
       <button onClick={() => void auth.expireSession()}>expire</button>
     </>
@@ -739,6 +742,144 @@ describe("tokens and renewal", () => {
     await waitFor(() => expect(oidc.signinSilent).toHaveBeenCalledOnce());
     expect(read("status")).toBe("authenticated");
     expect(read("notice")).toBe("");
+  });
+});
+
+describe("a renewal after another tab signed in to another organization", () => {
+  const inAcme = (options: Parameters<typeof oidcUser>[0] = {}) => oidcUser({ roles: ["trader"], organization: ["acme"], ...options });
+  /** Keycloak 26.8's answer to a tab in Acme then: this tab's organization without its role, and the other tab's. */
+  const mixed = () => oidcUser({ organization: { globex: { groups: ["/trader"] }, acme: {} } });
+
+  async function renewedTo(user: User) {
+    const oidc = createFakeOidc(inAcme());
+    const view = mount(oidc);
+    await settled("authenticated");
+    renewTo(oidc, user);
+    await act(() => Promise.resolve(oidc.emit.expiring()));
+    return { oidc, view };
+  }
+
+  it.each([
+    ["both organizations", mixed()],
+    ["the other one alone", oidcUser({ roles: ["trader"], organization: ["globex"] })],
+  ])("says that this tab was left behind when the token names %s", async (_, user) => {
+    const { oidc } = await renewedTo(user);
+    await settled("moved");
+    expect(read("user")).toBe("-");
+    expect(read("error")).toBe("");
+    // Never by itself: the other tab would then be left behind at its next renewal, and so on in turn.
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+  });
+
+  it("still says so after a reload", async () => {
+    const { oidc, view } = await renewedTo(mixed());
+    await settled("moved");
+    view.unmount();
+    mount(oidc);
+    await settled("moved");
+  });
+
+  it("knows the name of the organization once the memberships were read", async () => {
+    const oidc = createFakeOidc(inAcme());
+    mount(oidc);
+    await settled("authenticated");
+    nameTabOrganization({ alias: "globex", name: "Globex" });
+    nameTabOrganization({ alias: "acme", name: "Acme Traders" });
+    renewTo(oidc, mixed());
+    await act(() => Promise.resolve(oidc.emit.expiring()));
+    await settled("moved");
+    expect(read("moved from")).toBe("Acme Traders");
+  });
+
+  it("hands no request a token of the other organization, and ends no session for it", async () => {
+    const { oidc } = await renewedTo(mixed());
+    await settled("moved");
+    await press("token");
+    expect(read("answer")).toBe("401 unauthorized");
+    expect(oidc.removeUser).not.toHaveBeenCalled();
+
+    oidc.user = inAcme({ expired: true });
+    await press("token");
+    expect(read("answer")).toBe("401 unauthorized");
+    await press("refresh");
+    expect(read("status")).toBe("moved");
+  });
+
+  it("goes on where it was when the other tab went back", async () => {
+    const { oidc } = await renewedTo(mixed());
+    await settled("moved");
+    renewTo(oidc, inAcme());
+    await act(() => Promise.resolve(oidc.emit.expiring()));
+    await settled("authenticated");
+    expect(read("user")).toBe("Ana Novak / trader / acme");
+  });
+
+  it("takes a change of role in the same organization as it comes", async () => {
+    await renewedTo(oidcUser({ roles: ["tenant-admin"], organization: ["acme"] }));
+    await waitFor(() => expect(read("user")).toBe("Ana Novak / tenant-admin / acme"));
+  });
+
+  it("takes the first organization of a user who had none", async () => {
+    const oidc = createFakeOidc(oidcUser());
+    mount(oidc);
+    await settled("authenticated");
+    renewTo(oidc, inAcme());
+    await act(() => Promise.resolve(oidc.emit.expiring()));
+    expect(read("user")).toBe("Ana Novak / trader / acme");
+    renewTo(oidc, mixed());
+    await act(() => Promise.resolve(oidc.emit.expiring()));
+    expect(read("status")).toBe("moved");
+  });
+
+  describe("and the way back", () => {
+    const back = { returnTo: "/portfolio", switchTo: { alias: "acme", name: "Acme Traders" } };
+
+    async function comeBack(answer: User) {
+      const { oidc, view } = await renewedTo(mixed());
+      await settled("moved");
+      view.unmount();
+      oidc.signinCallback.mockImplementation(() => {
+        oidc.user = answer;
+        oidc.emit.loaded(answer);
+        return Promise.resolve(answer);
+      });
+      mount(oidc, { path: "/auth/callback?code=abc&state=back" });
+      await waitFor(() => expect(read("path")).toBe("/portfolio"));
+    }
+
+    it("is a sign-in by name", async () => {
+      await comeBack(inAcme({ state: back }));
+      expect(read("user")).toBe("Ana Novak / trader / acme");
+    });
+
+    it("does not end where it began for a user who is no member any more", async () => {
+      await comeBack(oidcUser({ state: back }));
+      expect(read("user")).toBe("Ana Novak /  / -");
+      expect(read("refused switch")).toBe("Acme Traders");
+    });
+  });
+
+  it("is not seen in a switch of this tab itself", async () => {
+    const statuses: (string | null)[] = [];
+    const answer = oidcUser({ roles: ["trader"], organization: ["globex-id"], state: { returnTo: "/portfolio", switchTo: GLOBEX } });
+    const first = mount(createFakeOidc(inAcme()));
+    await settled("authenticated");
+    first.unmount();
+
+    const oidc = createFakeOidc(inAcme());
+    oidc.signinCallback.mockImplementation(async () => {
+      oidc.user = answer;
+      act(() => oidc.emit.loaded(answer));
+      statuses.push(read("status"));
+      return Promise.resolve(answer);
+    });
+    mount(oidc, { path: "/auth/callback?code=abc&state=switch" });
+    await waitFor(() => expect(read("path")).toBe("/portfolio"));
+    expect(read("user")).toBe("Ana Novak / trader / globex-id");
+    expect(statuses).toEqual(["authenticated"]);
+    renewTo(oidc, oidcUser({ roles: ["trader"], organization: ["globex-id"] }));
+    await act(() => Promise.resolve(oidc.emit.expiring()));
+    expect(read("status")).toBe("authenticated");
   });
 });
 

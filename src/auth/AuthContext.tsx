@@ -2,6 +2,7 @@ import { createContext, use, useCallback, useEffect, useMemo, useRef, useState }
 import type { ReactNode } from "react";
 import type { User } from "oidc-client-ts";
 import { useLocation, useNavigate } from "react-router";
+import { ApiError } from "../api/errors";
 import { CALLBACK_PATH, isEndedSigninStep, isMissingSigninState, scopeFor, SIGN_UP_PROMPT } from "./oidc";
 import { forgetPickerAsked } from "./organization-picker";
 import { refusedSwitchIn, refusedSwitchState, switchTargetOf, UNNAMED_ORGANIZATION } from "./organization-switch";
@@ -9,7 +10,8 @@ import type { SwitchTarget } from "./organization-switch";
 import type { OidcClient } from "./oidc";
 import { LONG_PAUSES_MS, SHORT_PAUSES_MS, isRefusal, renewPatiently } from "./renewal";
 import { safeReturnTo } from "./return-to";
-import { userFromTokens } from "./token";
+import { rememberTabOrganization, tabOrganization } from "./tab-organization";
+import { organizationsIn, userFromTokens } from "./token";
 import type { AuthStatus, AuthUser } from "./types";
 
 export interface LoginOptions {
@@ -28,6 +30,8 @@ export interface AuthContextValue {
   status: AuthStatus;
   /** Set only while status is "authenticated". */
   user: AuthUser | null;
+  /** The organization this tab was in; set only while status is "moved". */
+  movedFrom: SwitchTarget | null;
   /** Why the login failed; set only while status is "error". */
   error: Error | null;
   /** A line for the sign-in page, such as why the session ended. */
@@ -42,7 +46,10 @@ export interface AuthContextValue {
   login: (returnTo?: string, options?: LoginOptions) => Promise<void>;
   /** Ends the session at the identity provider, which sends the browser back to the start page. */
   logout: () => Promise<void>;
-  /** An access token for the API, renewed first when it has run out; null without a session. */
+  /**
+   * An access token for the API, renewed first when it has run out; null without a session. While status is "moved" it
+   * throws the 401 the services would answer with: no request of this tab may go out for the other organization.
+   */
   getAccessToken: () => Promise<string | null>;
   /** Renews the tokens so changed roles or a new tenant reach them. True when that worked. */
   refreshSession: () => Promise<boolean>;
@@ -50,7 +57,7 @@ export interface AuthContextValue {
   expireSession: () => Promise<void>;
 }
 
-type Session = Pick<AuthContextValue, "status" | "user" | "error" | "notice">;
+type Session = Pick<AuthContextValue, "status" | "user" | "movedFrom" | "error" | "notice">;
 
 const SESSION_ENDED = "Your session has ended. Sign in again to continue.";
 const UNREACHABLE = "The identity provider does not answer. Load the page again in a moment to go on where you were.";
@@ -88,25 +95,54 @@ function firstSignInAgain(): boolean {
   }
 }
 
-const LOADING: Session = { status: "loading", user: null, error: null, notice: null };
+const NOTHING = { user: null, movedFrom: null, error: null, notice: null };
+const LOADING: Session = { ...NOTHING, status: "loading" };
 
-const signedOut = (notice: string | null = null): Session => ({ status: "unauthenticated", user: null, error: null, notice });
+const signedOut = (notice: string | null = null): Session => ({ ...NOTHING, status: "unauthenticated", notice });
 
-const broken = (cause: unknown): Session => ({
-  status: "error",
-  user: null,
-  error: cause instanceof Error ? cause : new Error(String(cause)),
-  notice: null,
-});
+const broken = (cause: unknown): Session => ({ ...NOTHING, status: "error", error: cause instanceof Error ? cause : new Error(String(cause)) });
 
 function sessionOf(oidcUser: User | null | undefined): Session {
   if (!oidcUser || oidcUser.expired) return signedOut();
   try {
-    return { status: "authenticated", user: userFromTokens(oidcUser.access_token, oidcUser.profile), error: null, notice: null };
+    return { ...NOTHING, status: "authenticated", user: userFromTokens(oidcUser.access_token, oidcUser.profile) };
   } catch (error) {
     return broken(error);
   }
 }
+
+/** The session of a sign-in or of a token that is still this tab's: from here on the tab is in the organization it names. */
+function sessionInto(oidcUser: User | null | undefined): Session {
+  const session = sessionOf(oidcUser);
+  if (session.user) {
+    const { tenantId } = session.user;
+    const name = [switchTargetOf(oidcUser?.state), tabOrganization()].find((known) => known?.alias === tenantId)?.name ?? null;
+    rememberTabOrganization(tenantId === null ? null : { alias: tenantId, name });
+  }
+  return session;
+}
+
+/** The organization this tab was in, when the token names another one, alone or as well. */
+function leftBehind(accessToken: string): SwitchTarget | null {
+  const own = tabOrganization();
+  if (own === null || organizationsIn(accessToken).every((alias) => alias === own.alias)) return null;
+  return { alias: own.alias, name: own.name ?? UNNAMED_ORGANIZATION };
+}
+
+/** The session of a token that was stored or renewed. */
+function sessionAfter(oidcUser: User | null | undefined): Session {
+  if (!oidcUser || oidcUser.expired) return sessionOf(oidcUser);
+  try {
+    const movedFrom = leftBehind(oidcUser.access_token);
+    return movedFrom === null ? sessionInto(oidcUser) : { ...NOTHING, status: "moved", movedFrom };
+  } catch (error) {
+    return broken(error);
+  }
+}
+
+/** What a request gets in place of a token meanwhile: the 401 it would come back with, so a kept Idempotency-Key stays. */
+const movedOn = () =>
+  new ApiError({ status: 401, type: "about:blank", code: "unauthorized", title: "Another tab has moved on", detail: "Go back to the organization of this tab first." });
 
 export const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -193,7 +229,7 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
           // or answers a step sent again after the sign-in finished; a refused switch leaves the session where it was.
           // With a session that is still valid nothing else is wrong; any other failure is.
           if (!stored || stored.expired || !(refused || isMissingSigninState(error) || isEndedSigninStep(error))) throw error;
-          setSession(sessionOf(stored));
+          setSession(sessionAfter(stored));
           void navigate(safeReturnTo(recallReturnTo()), refused ? { replace: true, state: refusedSwitchState(refused) } : { replace: true });
           return;
         }
@@ -203,7 +239,8 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
         const next = sessionOf(user);
         // A switch whose token names another organization, or none, was refused; someone else signing in was not.
         if (user && target && next.user && next.user.tenantId !== target.alias && (!stored || stored.profile.sub === user.profile.sub)) {
-          setSession(sessionOf(stored ? await keep(stored, user) : user));
+          const kept = stored && leftBehind(stored.access_token) === null ? await keep(stored, user) : user;
+          setSession(kept === user ? sessionInto(user) : sessionAfter(kept));
           void navigate(returnTo, { replace: true, state: refusedSwitchState(target) });
           return;
         }
@@ -213,7 +250,7 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
           const organization = { alias: next.user.tenantId, name: UNNAMED_ORGANIZATION };
           if (await login(returnTo, { organization, replace: true }).then(() => true, () => false)) return;
         }
-        setSession(next);
+        setSession(sessionInto(user));
         void navigate(returnTo, { replace: true });
         return;
       }
@@ -226,13 +263,14 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
             return null;
           })
         : stored;
-      setSession(sessionOf(user));
+      setSession(sessionAfter(user));
     })().catch((error: unknown) => setSession(broken(error)));
   }, [manager, navigate, renew, login]);
 
   useEffect(() => {
     const unsubscribe = [
-      manager.events.addUserLoaded((user) => setSession(sessionOf(user))),
+      // A renewal, or the callback, which goes on from here by itself.
+      manager.events.addUserLoaded((user) => setSession(inFlight.current === undefined ? sessionOf(user) : sessionAfter(user))),
       manager.events.addUserUnloaded(() => setSession(signedOut())),
       // A renewal that is still trying has the last word; its new user arrives through "loaded".
       manager.events.addAccessTokenExpired(() => {
@@ -259,12 +297,13 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
   const getAccessToken = useCallback(async () => {
     const stored = await manager.getUser();
     const user = stored?.expired ? await renew().catch(() => null) : stored;
+    if (user && leftBehind(user.access_token) !== null) throw movedOn();
     return user?.access_token ?? null;
   }, [manager, renew]);
 
   const refreshSession = useCallback(async () => {
     const user = await renew().catch(() => null);
-    if (user) setSession(sessionOf(user));
+    if (user) setSession(sessionAfter(user));
     return user !== null;
   }, [renew]);
 

@@ -1,6 +1,7 @@
 import type { Role } from "./roles";
 
-export type AuthStatus = "loading" | "unauthenticated" | "authenticated" | "error";
+/** "moved": another tab signed in to another organization, and the renewed token is no longer for this tab's one. */
+export type AuthStatus = "loading" | "unauthenticated" | "authenticated" | "moved" | "error";
 
 /** The signed-in user as the tokens describe them: enough for the menu and the header. Each service checks the token itself. */
 export interface AuthUser {

@@ -9,6 +9,7 @@ import { PublicFrame } from "../components/PublicFrame";
 import { StatusMessage } from "../components/StatusMessage";
 import { useConfig } from "../config/ConfigContext";
 import { AuthErrorPage } from "../pages/AuthErrorPage";
+import { MovedOnPage } from "../pages/MovedOnPage";
 import { NotFoundPage } from "../pages/NotFoundPage";
 import { SharePage } from "../pages/share/SharePage";
 import { SignInPage } from "../pages/SignInPage";
@@ -24,9 +25,12 @@ function SigningIn() {
   );
 }
 
-/** Without a session only the page of a share link and the sign-in page exist; with one, the route table inside the layout. */
+/**
+ * Without a session only the page of a share link and the sign-in page exist; with one, the route table inside the layout,
+ * unless another tab has moved it to another organization.
+ */
 export function AppRoutes() {
-  const { status, user } = useAuth();
+  const { status, user, movedFrom } = useAuth();
   const { pathname } = useLocation();
   const config = useConfig();
   const routes = useMemo(() => buildRoutes(config), [config]);
@@ -36,6 +40,13 @@ export function AppRoutes() {
     return (
       <PublicFrame>
         <AuthErrorPage />
+      </PublicFrame>
+    );
+  }
+  if (movedFrom !== null) {
+    return (
+      <PublicFrame>
+        <MovedOnPage from={movedFrom} />
       </PublicFrame>
     );
   }

@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { goToExternal } from "../src/lib/navigation";
 import { KEY_LIFETIME_MS } from "../src/lib/use-idempotency-key";
 import { API_BASE, contractHandler, reply } from "./support/contract";
-import { createFakeOidc, oidcUser } from "./support/fake-oidc";
+import { createFakeOidc, oidcUser, renewTo } from "./support/fake-oidc";
 import { CHECKOUT_URL, deposit, OTHER_TENANT_ID, portfolio, quietHandlers, TENANT_ID, traderOidc, USER_ID, withdrawal } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
@@ -188,6 +188,42 @@ describe("a withdrawal whose answer is not known, after a reload", () => {
     expect(screen.queryByText(notice)).not.toBeInTheDocument();
     act(() => oidc.emit.loaded(traderOidc()));
     expect(await screen.findByText(notice)).toBeInTheDocument();
+  });
+
+  describe("when the token of the next request belongs to another tab's organization", () => {
+    /** The wallet with a token that has run out; its renewal names Globex, where another tab went on. */
+    async function loadLeftBehind() {
+      cleanup();
+      const oidc = renderApp({ user: traderOidc(), path: "/wallet" });
+      await screen.findByRole("form", { name: "Withdraw" });
+      oidc.user = oidcUser({ sub: USER_ID, roles: ["trader"], organization: [TENANT_ID], expired: true });
+      renewTo(oidc, oidcUser({ sub: USER_ID, organization: { [OTHER_TENANT_ID]: { groups: ["/trader"] }, [TENANT_ID]: {} } }));
+    }
+    const leftBehind = () => screen.findByRole("heading", { level: 1, name: "Another tab has moved on" });
+
+    it("is not sent there, and keeps its key for the way back", async () => {
+      const keys = answers("/v1/withdrawals", () => HttpResponse.error(), paidOut);
+      await lose();
+      await loadLeftBehind();
+      await press("Send the same withdrawal again");
+      expect(await leftBehind()).toBeInTheDocument();
+      expect(keys).toHaveLength(1);
+
+      await load();
+      await press("Send the same withdrawal again");
+      expect(await screen.findByText(/This is the withdrawal you sent before/)).toBeInTheDocument();
+      expect(keys).toEqual([keys[0], keys[0]]);
+    });
+
+    it("is not listed when it never went out", async () => {
+      const keys = answers("/v1/withdrawals", paidOut);
+      await loadLeftBehind();
+      await send("Withdraw", "20");
+      expect(await leftBehind()).toBeInTheDocument();
+      expect(keys).toEqual([]);
+      await load();
+      expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    });
   });
 
   it("leaves out what no withdrawal here has sent", async () => {

@@ -68,15 +68,18 @@ export function rolesFromClaims(claims: Claims): Role[] {
   return APP_ROLES.filter((role) => found.has(role));
 }
 
-function aliasesOf(organization: unknown): unknown[] {
-  if (typeof organization === "string") return [organization];
-  if (Array.isArray(organization)) return organization;
-  return isObject(organization) ? Object.keys(organization) : [];
+/** The organization claim as one alias, a list of aliases or an object keyed by alias. */
+function aliasesOf(organization: unknown): string[] {
+  const aliases: unknown[] = typeof organization === "string" ? [organization] : Array.isArray(organization) ? organization : isObject(organization) ? Object.keys(organization) : [];
+  return aliases.filter((alias): alias is string => typeof alias === "string" && alias !== "");
 }
 
-/** The tenant: the organization claim as one alias, a list of aliases or an object keyed by alias. One at most. */
+/** Every organization the token names. A valid one has one at most; a renewal can bring two (tab-organization.ts). */
+export const organizationsIn = (accessToken: string): string[] => aliasesOf(decodeJwtPayload(accessToken)["organization"]);
+
+/** The tenant: the one organization of the claim. */
 export function tenantFromClaims(claims: Claims): string | null {
-  const aliases = aliasesOf(claims["organization"]).filter((alias): alias is string => typeof alias === "string" && alias !== "");
+  const aliases = aliasesOf(claims["organization"]);
   if (aliases.length > 1) throw new TokenError("The token belongs to more than one organization");
   return aliases[0] ?? null;
 }

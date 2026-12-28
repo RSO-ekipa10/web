@@ -6,6 +6,7 @@ import { listMyOrganizations } from "../api/tenants";
 import type { MyOrganization } from "../api/tenants";
 import { useAuth } from "../auth/AuthContext";
 import { forgetPickerAsked, pickerAskedFor, rememberPickerAsked } from "../auth/organization-picker";
+import { nameTabOrganization } from "../auth/tab-organization";
 import { SHARE_PATH } from "../share/link";
 import { joinedOf } from "./joined";
 
@@ -124,6 +125,8 @@ export function OrganizationsProvider({ children }: { children: ReactNode }) {
     if (!user || snapshot.loading || snapshot.error) return;
     if (user.tenantId) {
       forgetPickerAsked();
+      const current = currentOrganization(snapshot.organizations, user.tenantId);
+      if (current) nameTabOrganization(current);
       return;
     }
     // A share link names its organization, so the picker has nothing to ask on its page; the next page may.

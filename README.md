@@ -167,6 +167,14 @@ read it again.
   a form. A session of the plain scope would lose its role at the first renewal after the user joins another organization,
   on a phone for instance: Keycloak then names the old one without the group. One asked for by name keeps it. If the second
   sign-in cannot start, the app goes on with the first session.
+- **Two tabs, two organizations.** Keycloak holds one session for all tabs of a browser and puts the organization of the
+  latest sign-in, whichever tab made it, into every later renewal. So when one tab switches, the next renewal of another
+  one (within about four minutes) names both organizations, with the role of the wrong one. Each tab therefore remembers
+  its own (`chance.tab-organization` in `sessionStorage`, `auth/tab-organization.ts`), and a stored or renewed token that
+  names any other makes it say "Another tab has moved on" in place of its page, with a button that signs in by name and
+  comes back to the same page. It never goes back by itself: the other tab would be left behind next, and so on in turn.
+  Until then no request goes out with such a token, so nothing meant for one organization reaches another one, and the
+  `Idempotency-Key` of a purchase, a deposit or a withdrawal without an answer stays.
 - **After joining.** The database knows the new membership at once, the identity provider a moment later (tenants
   writes it there in the background), and the token only after a renewal. The profile page therefore waits while
   `GET /v1/me` says `identityPending`, then renews the session once if `tokenNeedsRefresh`; it never renews in a loop.
