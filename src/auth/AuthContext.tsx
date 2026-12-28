@@ -329,6 +329,15 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
         const returnTo = safeReturnTo(state?.returnTo);
         const target = switchTargetOf(state);
         const silent = isSilent(state);
+        // The browser has somebody else's session by now. This tab was still at its own user's work, and nobody asked here
+        // to go on as another.
+        if (silent && stored && user && stored.profile.sub !== user.profile.sub) {
+          await manager.removeUser();
+          rememberTabOrganization(null);
+          setSession(signedOut(SESSION_ENDED));
+          void navigate(returnTo, { replace: true });
+          return;
+        }
         if (!silent) allowSigningInByItself();
         const next = sessionOf(user);
         // A switch whose token names another organization, or none, was refused; someone else signing in was not.
@@ -342,6 +351,8 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
         // name it stays whole. If that sign-in cannot start, the session at hand still works.
         if (!target && next.user?.tenantId) {
           const organization = { alias: next.user.tenantId, name: UNNAMED_ORGANIZATION };
+          // The note of the session before, maybe another user's: a second sign-in that is cut off must not be held against it.
+          if (tabOrganization()?.alias !== organization.alias) rememberTabOrganization(null);
           if (await login(returnTo, { organization, replace: true, silent }).then(() => true, () => false)) return;
         }
         setSession(sessionInto(user));
@@ -381,6 +392,7 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
 
   const logout = useCallback(async () => {
     forgetPickerAsked();
+    rememberTabOrganization(null);
     try {
       await manager.signoutRedirect();
     } catch {
