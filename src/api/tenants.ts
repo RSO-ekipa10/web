@@ -154,5 +154,23 @@ export interface MyOrganizationPage extends Page<MyOrganization> {
 export const listMyOrganizations = (api: ApiClient, cursor: string | null = null, signal?: AbortSignal): Promise<MyOrganizationPage> =>
   api.get<MyOrganizationPage>("/v1/me/organizations", { limit: 100, ...cursorQuery(cursor) }, signal);
 
+// A page holds 100; ten pages are far more organizations than a person joins, and a runaway cursor stops here.
+const MAX_PAGES = 10;
+
+/** Every membership of the caller, all pages in one. */
+export async function listAllMyOrganizations(api: ApiClient, signal?: AbortSignal): Promise<{ organizations: MyOrganization[]; identityPending: boolean }> {
+  const organizations: MyOrganization[] = [];
+  let identityPending = false;
+  let cursor: string | null = null;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const result = await listMyOrganizations(api, cursor, signal);
+    organizations.push(...result.items);
+    identityPending = identityPending || result.identityPending;
+    cursor = result.nextCursor;
+    if (cursor === null) break;
+  }
+  return { organizations, identityPending };
+}
+
 export const changeMemberRole = (api: ApiClient, tenantId: string, userId: string, role: MemberRole): Promise<Membership> =>
   api.put<Membership>(`/v1/tenants/${segment(tenantId)}/members/${segment(userId)}/role`, { role });

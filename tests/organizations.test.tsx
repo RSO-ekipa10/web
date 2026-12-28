@@ -128,6 +128,22 @@ describe("the organization in the header", () => {
     expect(oidc.signinRedirect).toHaveBeenCalledTimes(1);
   });
 
+  it("asks again on the next page when the sign-in for the picker could not start", async () => {
+    memberships([organization(), otherOrganization()]);
+    let navigate!: NavigateFunction;
+    const oidc = createFakeOidc(newcomerOidc());
+    oidc.signinRedirect.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    renderApp({ oidc, path: "/wallet", onNavigate: (to) => (navigate = to) });
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledTimes(1));
+    await settled();
+    expect(oidc.signinRedirect).toHaveBeenCalledTimes(1);
+    expect(pickerAskedFor(USER_ID)).toBe(false);
+
+    await act(() => navigate("/profile"));
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledTimes(2));
+    expect(pickerAskedFor(USER_ID)).toBe(true);
+  });
+
   it("does not ask for a single membership, which the first token already names", async () => {
     memberships([organization()]);
     const oidc = renderApp({ user: newcomerOidc(), path: "/profile" });
@@ -189,6 +205,33 @@ describe("the organization in the header", () => {
     await advance(ORGANIZATIONS_PENDING_WAIT_MS - ORGANIZATIONS_SOON_WAIT_MS);
     await waitFor(() => expect(select).toBeEnabled());
     expect(reads).toBe(2);
+  });
+});
+
+describe("a switch that cannot start because the identity provider is away", () => {
+  const stalled = "The sign-in could not start.";
+
+  it("is told under the select, which keeps the organization and can be used again", async () => {
+    memberships([organization(), otherOrganization()]);
+    const oidc = renderApp({ user: traderOidc(), path: "/wallet" });
+    oidc.signinRedirect.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+    const select = await switcher();
+    await typing().selectOptions(select, "Globex · Tenant admin");
+    expect(await inHeader((h) => h.getByRole("alert"))).toHaveTextContent(stalled);
+    expect(select).toHaveValue(organization().alias);
+
+    await typing().selectOptions(select, "Globex · Tenant admin");
+    expect(oidc.signinRedirect).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(header().queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  it("is told over the list of the profile", async () => {
+    memberships([organization(), otherOrganization()]);
+    const oidc = renderApp({ user: traderOidc(), path: "/profile" });
+    oidc.signinRedirect.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await typing().click(await screen.findByRole("button", { name: "Switch to Globex" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(stalled);
   });
 });
 
@@ -736,6 +779,7 @@ describe("moving the session into the organization just joined or created", () =
 
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Switch to Globex" })).toHaveLength(2));
     expect(screen.queryByText("Moving you into Globex...")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("The sign-in could not start.");
     await typing().click(screen.getAllByRole("button", { name: "Switch to Globex" })[0]!);
     expect(oidc.signinRedirect).toHaveBeenCalledTimes(2);
     expect(oidc.signinRedirect).toHaveBeenLastCalledWith(intoGlobex);

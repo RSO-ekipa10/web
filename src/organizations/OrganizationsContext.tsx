@@ -2,7 +2,7 @@ import { createContext, use, useCallback, useEffect, useMemo, useRef, useState }
 import type { ReactNode } from "react";
 import { useLocation } from "react-router";
 import { useApi } from "../api/ApiContext";
-import { listMyOrganizations } from "../api/tenants";
+import { listAllMyOrganizations } from "../api/tenants";
 import type { MyOrganization } from "../api/tenants";
 import { useAuth } from "../auth/AuthContext";
 import { forgetPickerAsked, pickerAskedFor, rememberPickerAsked } from "../auth/organization-picker";
@@ -54,9 +54,6 @@ export function useCurrentSuspended(): boolean {
   return currentOrganization(organizations, user?.tenantId)?.status === "suspended";
 }
 
-// A page holds 100; ten pages are far more organizations than a person joins, and a runaway cursor stops here.
-const MAX_PAGES = 10;
-
 /** While identityPending the list is read again after this pause, until the waits add up to the limit (as the profile). */
 export const ORGANIZATIONS_PENDING_WAIT_MS = 5000;
 export const ORGANIZATIONS_PENDING_LIMIT_MS = 120_000;
@@ -78,23 +75,10 @@ export function OrganizationsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    async function readAll(): Promise<Snapshot> {
-      const organizations: MyOrganization[] = [];
-      let identityPending = false;
-      let cursor: string | null = null;
-      for (let page = 0; page < MAX_PAGES; page += 1) {
-        const result = await listMyOrganizations(api, cursor, controller.signal);
-        organizations.push(...result.items);
-        identityPending = identityPending || result.identityPending;
-        cursor = result.nextCursor;
-        if (cursor === null) break;
-      }
-      return { organizations, identityPending, loading: false, error: null };
-    }
-    readAll().then(
+    listAllMyOrganizations(api, controller.signal).then(
       (next) => {
         if (controller.signal.aborted) return;
-        setSnapshot(next);
+        setSnapshot({ ...next, loading: false, error: null });
         if (next.identityPending && round.waited < ORGANIZATIONS_PENDING_LIMIT_MS) {
           const pause = round.reloaded && round.waits < ORGANIZATIONS_SOON_WAITS ? ORGANIZATIONS_SOON_WAIT_MS : ORGANIZATIONS_PENDING_WAIT_MS;
           timer = setTimeout(() => setRound(({ count, waits, waited, reloaded }) => ({ count: count + 1, waits: waits + 1, waited: waited + pause, reloaded })), pause);
@@ -132,8 +116,9 @@ export function OrganizationsProvider({ children }: { children: ReactNode }) {
     // A share link names its organization, so the picker has nothing to ask on its page; the next page may.
     if (pathname === SHARE_PATH) return;
     if (leaving.current !== null || handedOver || snapshot.identityPending || snapshot.organizations.length < 2 || pickerAskedFor(user.id)) return;
+    // Before the sign-in, whose promise stays open once the browser leaves; taken back when it cannot start.
     rememberPickerAsked(user.id);
-    void login(`${pathname}${search}`);
+    login(`${pathname}${search}`).catch(forgetPickerAsked);
   }, [user, snapshot, login, pathname, search, key, handedOver]);
 
   const reload = useCallback(() => setRound(({ count }) => ({ count: count + 1, waits: 0, waited: 0, reloaded: true })), []);

@@ -2,10 +2,12 @@ import { useLocation } from "react-router";
 import { MEMBER_ROLE_LABELS } from "../api/tenants";
 import type { MyOrganization } from "../api/tenants";
 import { useAuth } from "../auth/AuthContext";
+import { useSignIn } from "../auth/use-sign-in";
 import { useConfig } from "../config/ConfigContext";
 import { initialsOf } from "../lib/format";
 import { currentOrganization, useOrganizations } from "../organizations/OrganizationsContext";
 import { pathAfterSwitch } from "../organizations/return-path";
+import { SignInStalled } from "./SignInStalled";
 
 /** "Acme · Tenant admin": the role belongs to the membership, so it can differ from one organization to the next. */
 export const membershipLabel = (organization: MyOrganization): string =>
@@ -19,7 +21,8 @@ export const membershipLabel = (organization: MyOrganization): string =>
  * without memberships, the name alone for one.
  */
 export function OrganizationSwitcher() {
-  const { user, login } = useAuth();
+  const { user } = useAuth();
+  const { signIn, failed } = useSignIn();
   const { organizations, identityPending } = useOrganizations();
   const { pathname, search } = useLocation();
   const config = useConfig();
@@ -40,33 +43,36 @@ export function OrganizationSwitcher() {
     );
   }
   return (
-    <div className="organization organization-switcher">
-      {mark}
-      <label htmlFor="organization-switcher" className="sr-only">
-        Organization
-      </label>
-      <select
-        id="organization-switcher"
-        value={current?.alias ?? ""}
-        // A sign-in to a membership the identity provider does not hold yet fails; the list reads again until it does.
-        disabled={identityPending}
-        title={identityPending ? "Your newest organization is still being set up" : undefined}
-        onChange={(event) => {
-          const chosen = organizations.find((organization) => organization.alias === event.target.value);
-          if (chosen && chosen.alias !== current?.alias) void login(pathAfterSwitch(pathname, search, config), { organization: chosen });
-        }}
-      >
-        {current ? null : (
-          <option value="" disabled>
-            Choose an organization
-          </option>
-        )}
-        {organizations.map((organization) => (
-          <option key={organization.alias} value={organization.alias}>
-            {membershipLabel(organization)}
-          </option>
-        ))}
-      </select>
-    </div>
+    <>
+      <div className="organization organization-switcher">
+        {mark}
+        <label htmlFor="organization-switcher" className="sr-only">
+          Organization
+        </label>
+        <select
+          id="organization-switcher"
+          value={current?.alias ?? ""}
+          // A sign-in to a membership the identity provider does not hold yet fails; the list reads again until it does.
+          disabled={identityPending}
+          title={identityPending ? "Your newest organization is still being set up" : undefined}
+          onChange={(event) => {
+            const chosen = organizations.find((organization) => organization.alias === event.target.value);
+            if (chosen && chosen.alias !== current?.alias) signIn(pathAfterSwitch(pathname, search, config), { organization: chosen });
+          }}
+        >
+          {current ? null : (
+            <option value="" disabled>
+              Choose an organization
+            </option>
+          )}
+          {organizations.map((organization) => (
+            <option key={organization.alias} value={organization.alias}>
+              {membershipLabel(organization)}
+            </option>
+          ))}
+        </select>
+      </div>
+      {failed ? <SignInStalled /> : null}
+    </>
   );
 }

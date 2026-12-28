@@ -3,8 +3,9 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { slugFrom } from "../src/pages/CreateOrganizationPage";
-import { contractHandler, problem, reply } from "./support/contract";
-import { me, newcomerOidc, OTHER_TENANT_ID, platformAdminOidc, quietHandlers, tenant, traderOidc, USER_ID } from "./support/fixtures";
+import type { MyOrganization } from "../src/api/tenants";
+import { contractHandler, problem, reply, unavailable } from "./support/contract";
+import { me, newcomerOidc, organization, OTHER_TENANT_ID, otherOrganization, platformAdminOidc, quietHandlers, tenant, traderOidc, USER_ID } from "./support/fixtures";
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
@@ -92,6 +93,73 @@ describe("new organization", () => {
     expect(alert).toHaveTextContent(extra.detail);
     expect(screen.getByText(advice)).toBeInTheDocument();
     expect(screen.queryByText(/from your network/)).not.toBeInTheDocument();
+  });
+
+  describe("when the answer to the creation is lost", () => {
+    const globex = () => otherOrganization();
+    const lost = () => new HttpResponse(null, { status: 504 });
+    const refused = (code: string) => () => reply(409, problem(409, "Conflict", { code, detail: "Refused" }));
+    const memberships = (...items: MyOrganization[]) => reply(200, { items, nextCursor: null, identityPending: false });
+
+    /** Answers one POST after the other; `list` gives the memberships after that many of them. */
+    function answers(list: (posts: number) => Response, ...given: (() => Response)[]) {
+      let posts = 0;
+      server.use(
+        http.post("*/v1/tenants", () => given[posts++]!()),
+        contractHandler("listMyOrganizations", () => list(posts)),
+      );
+      return () => posts;
+    }
+    const submit = () => typing().click(screen.getByRole("button", { name: "Create organization" }));
+    const unknown = "It is not known yet whether the organization was created";
+
+    it("goes on with the organization when the memberships have it", async () => {
+      const posts = answers((count) => (count > 0 ? memberships(organization(), globex()) : memberships(organization())), lost);
+      renderApp({ user: traderOidc(), path: "/organizations/new" });
+      await screen.findByText("Acme Traders");
+      await fill("Globex");
+      expect(await screen.findByText("You created Globex and are its tenant admin.")).toBeInTheDocument();
+      expect(posts()).toBe(1);
+    });
+
+    it.each(["slug_taken", "tenant_limit_reached"])("says so, and goes on with the first one when the repeat is refused with %s", async (code) => {
+      const posts = answers((count) => (count > 1 ? memberships(organization(), globex()) : memberships(organization())), lost, refused(code));
+      renderApp({ user: traderOidc(), path: "/organizations/new" });
+      await screen.findByText("Acme Traders");
+      await fill("Globex");
+      expect(await screen.findByText(unknown)).toBeInTheDocument();
+      expect(screen.queryByText("The organization was not created")).not.toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent("Press the button again with the same slug");
+
+      await submit();
+      expect(await screen.findByText("You created Globex and are its tenant admin.")).toBeInTheDocument();
+      expect(posts()).toBe(2);
+    });
+
+    it("says so as well while the memberships cannot be read", async () => {
+      answers((count) => (count > 0 ? unavailable("database_unavailable") : memberships(organization())), lost);
+      renderApp({ user: traderOidc(), path: "/organizations/new" });
+      await screen.findByText("Acme Traders");
+      await fill("Globex");
+      expect(await screen.findByText(unknown)).toBeInTheDocument();
+    });
+
+    it("does not claim to have made an organization the user was in before", async () => {
+      answers(() => memberships(organization(), globex()), refused("slug_taken"));
+      renderApp({ user: traderOidc(), path: "/organizations/new" });
+      await screen.findByRole("combobox", { name: "Organization" });
+      await fill("Globex");
+      expect(await screen.findByText("The organization was not created")).toBeInTheDocument();
+      expect(screen.getByText(/Your organization Globex has this slug/)).toBeInTheDocument();
+      expect(screen.queryByText("Pick another slug.")).not.toBeInTheDocument();
+    });
+
+    it("goes on without a claim when the memberships from before are not known", async () => {
+      answers((count) => (count > 0 ? memberships(globex()) : unavailable("database_unavailable")), refused("slug_taken"));
+      renderApp({ user: newcomerOidc(), path: "/organizations/new" });
+      await fill("Globex");
+      expect(await screen.findByText("You are a member of Globex as Tenant admin.")).toBeInTheDocument();
+    });
   });
 
   it("explains the gateway's bare 429 as the limit of the network's address", async () => {
