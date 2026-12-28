@@ -31,6 +31,9 @@ export function scopeFor(alias?: string | null): string {
  */
 export const SIGN_UP_PROMPT = "create";
 
+/** The "prompt" of a request that must not show a page: the session answers it, or the callback gets login_required. */
+export const SILENT_PROMPT = "none";
+
 // oidc-client-ts 3.5 has no error class for it, only this message; the oidc tests pin it against the library.
 const MISSING_STATE = "No matching state found in storage";
 

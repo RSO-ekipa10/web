@@ -135,7 +135,12 @@ read it again.
   minutes, and `AuthProvider` renews it with the refresh token when the library says it is about to run out. The realm
   rotates refresh tokens and refuses a reused one, so every renewal (start, a token request, a session refresh, the
   expiring token) goes through one shared call, and the library's own renewal timer is off. A refused renewal ends the
-  session with a line on the sign-in page. One that got no answer says nothing about the session, so it is tried again
+  session, but often not the one at Keycloak: a duplicated tab copies the refresh token, and its second use ends what every
+  tab got from it. So when the token runs out (or a request needs a new one) the tab signs in once by itself, for its
+  organization and back to its page, with `prompt=none`: Keycloak answers from its own session or not at all, never with a
+  form. If it does not, or the next renewal is refused as well, the sign-in page says that the session has ended; a renewal
+  that works allows the next try (`chance.signed-in-by-itself`). A renewed token that lost the role in the tab's
+  organization is answered in the same way. A renewal that got no answer says nothing about the session, so it is tried again
   (`src/auth/renewal.ts`): twice within 4 s when somebody waits, five times within 47 s for the one that starts a minute
   before the token ends, each pause shortened at random. The end of the token waits for a try that is still under way,
   and a page loaded during the outage keeps the stored session for the next load.
