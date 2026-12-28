@@ -433,7 +433,8 @@ volumes of user 101.
 
 The Helm chart in `helm/` is installed as the release `web`: the Service takes the release's name, and the gateway
 routes `/` to `web:8080`. `values.yaml` documents every key. `config` becomes the `config.json` of a ConfigMap mounted
-over the image's file, and a change restarts the Pods; `networkPolicy.enabled` (on in prod) admits only the gateway;
+over the image's file, and a change restarts the Pods; `networkPolicy.enabled` (on in prod) admits only the gateway, and lets the
+Pods out only to each other (the files of the other version, above) and to DNS;
 the chart's smoke test runs after every deploy (health endpoint, `config.json` names an issuer, `index.html` is `no-cache`
 and its script is there). An update begins with a canary (`canary.enabled`, turned on by the repository `deployments`, ADR-075): one Pod of the
 new version gets a share of the requests for a minute, while a judge in it repeats the smoke test. Only then does the

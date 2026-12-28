@@ -15,6 +15,6 @@ resources:
   limits:
     memory: 64Mi
 
-# Only the gateway reaches it.
+# Only the gateway reaches it, and it reaches only its own Pods.
 networkPolicy:
   enabled: true
