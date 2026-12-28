@@ -29,11 +29,24 @@ export interface TenantListItem extends Tenant {
 }
 
 export interface Invite {
+  /** Names the invite in the list and to revoke it; nobody can join with it. */
+  id: string;
   /** Shown once, in the answer that makes the invite. */
   code: string;
   role: MemberRole;
   maxUses: number;
   expiresAt: string;
+}
+
+/** An invite that still lets somebody in, as the list has it: never with its code. */
+export interface OpenInvite {
+  id: string;
+  role: MemberRole;
+  usesLeft: number;
+  expiresAt: string;
+  /** The user id of the tenant admin who made it. */
+  createdBy: string;
+  createdAt: string;
 }
 
 /** The creator is the new tenant's tenant admin from the start. */
@@ -137,6 +150,15 @@ export const joinByShareLink = (api: ApiClient, token: string, signal?: AbortSig
 
 export const createInvite = (api: ApiClient, tenantId: string, body: CreateInviteRequest): Promise<Invite> =>
   api.post<Invite>(`/v1/tenants/${segment(tenantId)}/invites`, body);
+
+/** Oldest first, without those used up or expired. */
+export const listInvites = (api: ApiClient, tenantId: string, cursor: string | null, signal?: AbortSignal): Promise<Page<OpenInvite>> =>
+  api.get<Page<OpenInvite>>(`/v1/tenants/${segment(tenantId)}/invites`, cursorQuery(cursor), signal);
+
+/** Also in a suspended tenant. Repeating it changes nothing. */
+export async function revokeInvite(api: ApiClient, tenantId: string, inviteId: string): Promise<void> {
+  await api.request(`/v1/tenants/${segment(tenantId)}/invites/${segment(inviteId)}`, { method: "DELETE" });
+}
 
 export const listMembers = (
   api: ApiClient,

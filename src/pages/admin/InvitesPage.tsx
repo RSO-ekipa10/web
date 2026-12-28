@@ -1,9 +1,9 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router";
 import { useApi } from "../../api/ApiContext";
-import { ApiError } from "../../api/errors";
-import { createInvite, INVITE_EXPIRY_HOURS, INVITE_MAX_USES, MEMBER_ROLES, MEMBER_ROLE_LABELS } from "../../api/tenants";
+import { ApiError, isOutcomeUnknown } from "../../api/errors";
+import { createInvite, INVITE_EXPIRY_HOURS, INVITE_MAX_USES, listInvites, MEMBER_ROLES, MEMBER_ROLE_LABELS } from "../../api/tenants";
 import type { Invite, MemberRole } from "../../api/tenants";
 import { useAuth } from "../../auth/AuthContext";
 import { Field } from "../../components/Field";
@@ -11,8 +11,10 @@ import { OneTimeCode } from "../../components/OneTimeCode";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
 import { parseWholeNumber } from "../../lib/numbers";
+import { usePagedList } from "../../lib/use-paged-list";
 import { currentOrganization, useCurrentSuspended, useOrganizations } from "../../organizations/OrganizationsContext";
 import { InviteDetails } from "../InviteDetails";
+import { OpenInvites } from "./OpenInvites";
 
 const USES_ERROR = `Enter a whole number from ${INVITE_MAX_USES.min} to ${INVITE_MAX_USES.max}.`;
 const HOURS_ERROR = `Enter a whole number of hours from ${INVITE_EXPIRY_HOURS.min} to ${INVITE_EXPIRY_HOURS.max}.`;
@@ -32,7 +34,7 @@ function adviceFor(error: unknown) {
   return null;
 }
 
-/** A tenant admin makes an invite code for their own tenant; the code is on screen once. */
+/** A tenant admin makes invite codes for their own tenant, each on screen once, and revokes the ones still open. */
 export function InvitesPage() {
   const { user } = useAuth();
   const { organizations } = useOrganizations();
@@ -44,12 +46,24 @@ export function InvitesPage() {
       {organization ? <p className="page-lede">{`For ${organization.name}`}</p> : null}
       <p>Whoever enters an invite code joins your tenant with the role it gives. Only a hash of the code is stored, so write it down when it appears.</p>
       {/* The route needs a tenant; the guard keeps everyone else out before this renders. */}
-      {user?.tenantId ? <InviteForm tenantId={user.tenantId} /> : null}
+      {user?.tenantId ? <Invites tenantId={user.tenantId} userId={user.id} /> : null}
     </section>
   );
 }
 
-function InviteForm({ tenantId }: { tenantId: string }) {
+function Invites({ tenantId, userId }: { tenantId: string; userId: string }) {
+  const api = useApi();
+  const fetchPage = useCallback((cursor: string | null, signal: AbortSignal) => listInvites(api, tenantId, cursor, signal), [api, tenantId]);
+  const list = usePagedList(fetchPage);
+  return (
+    <>
+      <InviteForm tenantId={tenantId} onAnswered={list.reload} />
+      <OpenInvites tenantId={tenantId} userId={userId} list={list} />
+    </>
+  );
+}
+
+function InviteForm({ tenantId, onAnswered }: { tenantId: string; onAnswered: () => void }) {
   const api = useApi();
   const suspended = useCurrentSuspended();
   const [role, setRole] = useState<MemberRole>("trader");
@@ -76,6 +90,8 @@ function InviteForm({ tenantId }: { tenantId: string }) {
       setFailure(error);
     } finally {
       setSending(false);
+      // After a failure too: a request whose answer was lost may have made one.
+      onAnswered();
     }
   }
 
@@ -118,7 +134,15 @@ function InviteForm({ tenantId }: { tenantId: string }) {
         {suspended ? <p className="hint">No new invites while the organization is suspended.</p> : null}
         {sending ? <StatusMessage>Creating the invite...</StatusMessage> : null}
       </form>
-      {failure ? <ProblemDisplay error={failure} heading="No invite was created" /> : null}
+      {failure && isOutcomeUnknown(failure) ? (
+        <ProblemDisplay
+          error={failure}
+          heading="It is not known yet whether the invite was created"
+          advice="If it was, it is among the open invites below. Its code is lost, so revoke it there and create another one."
+        />
+      ) : failure ? (
+        <ProblemDisplay error={failure} heading="No invite was created" />
+      ) : null}
       {advice ? <p className="hint">{advice}</p> : null}
       {invite ? (
         <OneTimeCode
