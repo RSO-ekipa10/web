@@ -2,7 +2,7 @@ import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { AMOUNT_MAX, PENDING_DEPOSIT_KEY, recallDeposit } from "../src/api/payments";
+import { AMOUNT_MAX, PENDING_DEPOSIT_KEY, recallDeposit, rememberDeposit } from "../src/api/payments";
 import { goToExternal } from "../src/lib/navigation";
 import { DEPOSIT_POLL_MAX, DEPOSIT_POLL_MS } from "../src/pages/wallet/DepositReturnPage";
 import { WITHDRAWAL_POLL_MAX, WITHDRAWAL_POLL_MS } from "../src/pages/wallet/WithdrawalProgress";
@@ -193,6 +193,42 @@ describe("deposit", () => {
     expect(alert).not.toHaveTextContent("Service Unavailable");
     expect(screen.getByText("You were not charged. Deposits you have already started go on.")).toBeInTheDocument();
     expect(goToExternal).not.toHaveBeenCalled();
+  });
+
+  describe("with too many open ones", () => {
+    const tooMany = () =>
+      contractHandler("createDeposit", () =>
+        reply(409, problem(409, "Conflict", { code: "too_many_open_deposits", detail: "The user has too many deposits that are not paid yet: pay or cancel one, or wait until they expire" })),
+      );
+
+    it("says how to get on, and leads to the one this tab started last", async () => {
+      rememberDeposit(deposit().id);
+      server.use(tooMany(), contractHandler("getDeposit", () => reply(200, deposit())));
+      renderApp({ user: traderOidc(), path: "/wallet" });
+      await startDeposit("300");
+
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("The deposit was not started");
+      expect(alert).not.toHaveTextContent("Conflict");
+      expect(screen.getByText(/ends by itself after 30 minutes/)).toBeInTheDocument();
+      expect(await screen.findByRole("link", { name: "Go on with the deposit of 1,250 credits (EUR 12.50)" })).toHaveAttribute("href", CHECKOUT_URL);
+    });
+
+    it.each([
+      ["is over", () => reply(200, deposit({ status: "succeeded" }))],
+      ["has no payment page yet", () => reply(200, deposit({ checkoutUrl: null }))],
+      ["has an address the app does not open", () => reply(200, deposit({ checkoutUrl: "javascript:alert(1)" }))],
+      ["belongs to another organization", () => reply(404, problem(404, "Not Found", { code: "deposit_not_found" }))],
+    ])("shows no link when that one %s", async (_case, answer) => {
+      const read = vi.fn(answer);
+      rememberDeposit(deposit().id);
+      server.use(tooMany(), contractHandler("getDeposit", read));
+      renderApp({ user: traderOidc(), path: "/wallet" });
+      await startDeposit("300");
+      expect(await screen.findByText(/ends by itself after 30 minutes/)).toBeInTheDocument();
+      await waitFor(() => expect(read).toHaveBeenCalled());
+      expect(screen.queryByRole("link", { name: /Go on with the deposit/ })).not.toBeInTheDocument();
+    });
   });
 
   it("sends the same key again when the gateway stopped waiting for the first answer", async () => {

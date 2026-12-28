@@ -12,6 +12,7 @@ import { goToExternal, isSafeCheckoutUrl } from "../../lib/navigation";
 import { useIdempotencyKey } from "../../lib/use-idempotency-key";
 import { useCurrentSuspended } from "../../organizations/OrganizationsContext";
 import { AMOUNT_RULE, AmountField, parseAmount } from "./AmountField";
+import { TooManyDeposits } from "./TooManyDeposits";
 
 type Phase = "idle" | "sending" | "leaving";
 
@@ -83,7 +84,9 @@ export function DepositForm() {
   }
 
   const busy = phase !== "idle";
-  const paused = failure?.error instanceof ApiError && failure.error.code === "deposits_paused";
+  const refusal = failure?.error instanceof ApiError ? failure.error.code : null;
+  const paused = refusal === "deposits_paused";
+  const tooMany = refusal === "too_many_open_deposits";
   const changeAmount = (value: string) => {
     setAmountText(value);
     setFieldError(null);
@@ -107,9 +110,10 @@ export function DepositForm() {
           advice="You were not charged: you pay only on the payment page. Press the button again with the same amount, and the same deposit goes on."
         />
       ) : failure ? (
-        <ProblemDisplay error={failure.error} heading="The deposit was not started" showTitle={!paused} />
+        <ProblemDisplay error={failure.error} heading="The deposit was not started" showTitle={!paused && !tooMany} />
       ) : null}
       {paused ? <p>You were not charged. Deposits you have already started go on.</p> : null}
+      {tooMany ? <TooManyDeposits /> : null}
     </form>
   );
 }
