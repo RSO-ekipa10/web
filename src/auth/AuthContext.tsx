@@ -4,6 +4,7 @@ import { ErrorResponse } from "oidc-client-ts";
 import type { User } from "oidc-client-ts";
 import { useLocation, useNavigate } from "react-router";
 import { ApiError } from "../api/errors";
+import { reloadPage } from "../lib/navigation";
 import { CALLBACK_PATH, isEndedSigninStep, isMissingSigninState, scopeFor, SIGN_UP_PROMPT, SILENT_PROMPT } from "./oidc";
 import { forgetPickerAsked } from "./organization-picker";
 import { refusedSwitchIn, refusedSwitchState, switchTargetOf, UNNAMED_ORGANIZATION } from "./organization-switch";
@@ -155,6 +156,10 @@ function sessionAfter(oidcUser: User | null | undefined): Session {
   }
 }
 
+/** Whether what the page shows is still of this tab's user and organization. */
+const isCurrent = (shown: AuthUser | null, stored: User | null): boolean =>
+  shown === null ? stored === null : stored?.profile.sub === shown.id && shown.tenantId === (tabOrganization()?.alias ?? null);
+
 const lacksRole = ({ user }: Session): boolean => user !== null && user.tenantId !== null && user.roles.every((role) => role === "platform-admin");
 
 /** What a request gets in place of a token meanwhile: the 401 it would come back with, so a kept Idempotency-Key stays. */
@@ -189,6 +194,28 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
   const refused = useRef(false);
   /** A sign-in of its own is under way, and the browser about to leave. */
   const leaving = useRef(false);
+  const shown = useRef<AuthUser | null>(null);
+  useEffect(() => {
+    shown.current = session.user;
+  }, [session.user]);
+
+  // Back brings an earlier page out of the back-forward cache as it was left, also when this tab has switched the
+  // organization, signed out or signed somebody else in since.
+  useEffect(() => {
+    const restored = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      void manager
+        .getUser()
+        .catch(() => null)
+        .then((stored) => {
+          if (isCurrent(shown.current, stored)) return;
+          setSession(LOADING);
+          reloadPage();
+        });
+    };
+    window.addEventListener("pageshow", restored);
+    return () => window.removeEventListener("pageshow", restored);
+  }, [manager]);
 
   // The realm rotates refresh tokens and takes a used one once more at most, for a lost answer, so all callers share the
   // renewal in flight, its later tries included.
@@ -406,6 +433,8 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
     const stored = await manager.getUser();
     const user = stored?.expired ? await renew().catch(() => null) : stored;
     if (user && leftBehind(user.access_token) !== null) throw movedOn();
+    // Of a page that Back brought up in another organization, before it is loaded again.
+    if (user && shown.current?.tenantId && !isCurrent(shown.current, user)) throw movedOn();
     return user?.access_token ?? null;
   }, [manager, renew]);
 

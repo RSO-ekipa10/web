@@ -4,15 +4,18 @@ import { ErrorResponse } from "oidc-client-ts";
 import type { User } from "oidc-client-ts";
 import { StrictMode, useState } from "react";
 import { MemoryRouter, useLocation } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../src/api/errors";
 import { AuthProvider, useAuth } from "../src/auth/AuthContext";
 import { pickerAskedFor, rememberPickerAsked } from "../src/auth/organization-picker";
 import { refusedSwitchOf } from "../src/auth/organization-switch";
-import { nameTabOrganization, tabOrganization } from "../src/auth/tab-organization";
+import { nameTabOrganization, rememberTabOrganization, tabOrganization } from "../src/auth/tab-organization";
+import { reloadPage } from "../src/lib/navigation";
 import { useFakeClock } from "./support/clock";
 import { createFakeOidc, oidcUser, renewTo } from "./support/fake-oidc";
 import type { FakeOidc } from "./support/fake-oidc";
+
+vi.mock("../src/lib/navigation", async (importOriginal) => ({ ...(await importOriginal<Record<string, unknown>>()), reloadPage: vi.fn() }));
 
 const GLOBEX = { alias: "globex-id", name: "Globex" };
 /** A membership as the list has it, with more than the switch needs. */
@@ -898,6 +901,66 @@ describe("a renewal after another tab signed in to another organization", () => 
     renewTo(oidc, oidcUser({ roles: ["trader"], organization: ["globex-id"] }));
     await act(() => Promise.resolve(oidc.emit.expiring()));
     expect(read("status")).toBe("authenticated");
+  });
+});
+
+describe("a page that Back brings out of the back-forward cache", () => {
+  const inAcme = () => oidcUser({ roles: ["trader"], organization: ["acme"] });
+  const inGlobex = (options: Parameters<typeof oidcUser>[0] = {}) => oidcUser({ roles: ["trader"], organization: ["globex-id"], ...options });
+  const comeBack = (persisted = true) => act(() => Promise.resolve(window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted }))));
+
+  beforeEach(() => vi.mocked(reloadPage).mockClear());
+
+  /** The page was left in Acme; meanwhile another page of the same tab changed what the tab keeps. */
+  async function leftInAcme(user: User | null, organization: string | null) {
+    const oidc = createFakeOidc(inAcme());
+    mount(oidc);
+    await settled("authenticated");
+    oidc.user = user;
+    rememberTabOrganization(organization === null ? null : { alias: organization, name: null });
+    return oidc;
+  }
+
+  it.each([
+    ["switched the organization", inGlobex(), "globex-id"],
+    ["signed out", null, null],
+    ["signed somebody else in", oidcUser({ sub: "user-2", roles: ["trader"], organization: ["acme"] }), "acme"],
+  ])("shows nothing of the old session and loads again when the tab has %s since", async (_, user, organization) => {
+    await leftInAcme(user, organization);
+    await comeBack();
+    expect(reloadPage).toHaveBeenCalledOnce();
+    expect(read("status")).toBe("loading");
+    expect(read("user")).toBe("-");
+  });
+
+  it("sends no request into the new organization in the moment before", async () => {
+    await leftInAcme(inGlobex(), "globex-id");
+    await press("token");
+    await waitFor(() => expect(read("answer")).toBe("401 unauthorized"));
+  });
+
+  it("goes on as it was in the same organization, with a newer token too", async () => {
+    await leftInAcme(inAcme(), "acme");
+    await comeBack();
+    expect(read("user")).toBe("Ana Novak / trader / acme");
+    expect(reloadPage).not.toHaveBeenCalled();
+  });
+
+  it("is left alone when it was loaded and not brought back", async () => {
+    await leftInAcme(inGlobex(), "globex-id");
+    await comeBack(false);
+    expect(reloadPage).not.toHaveBeenCalled();
+  });
+
+  it("loads the sign-in page again for a tab that is signed in by now", async () => {
+    const oidc = createFakeOidc(null);
+    mount(oidc);
+    await settled("unauthenticated");
+    await comeBack();
+    expect(reloadPage).not.toHaveBeenCalled();
+    oidc.user = inAcme();
+    await comeBack();
+    expect(reloadPage).toHaveBeenCalledOnce();
   });
 });
 

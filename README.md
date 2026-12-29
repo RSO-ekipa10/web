@@ -130,6 +130,9 @@ read it again.
   answered `temporarily_unavailable` with `authentication_expired`. Neither is an error while the stored session is still valid:
   the app goes on with that session, to the page the tab's latest sign-in was headed for. Any other failed callback
   shows the sign-in error page, also with a valid session.
+- **Back after a switch or a sign-out.** The browser may bring the page back as it was left, with what the other
+  organization or user saw. When the tab's session is another one by then, the page is emptied and loaded again; a
+  request it sends in the moment before gets no token.
 - **Where the tokens live.** In `sessionStorage`, the library's user and its short-lived login state alike; never in
   `localStorage`. A lint rule forbids the name and a test checks where the library writes. The access token lives five
   minutes, and `AuthProvider` renews it with the refresh token when the library says it is about to run out. The realm
