@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { NavigateFunction } from "react-router";
 import type { MyOrganization } from "../src/api/tenants";
 import { forgetPickerAsked, pickerAskedFor, rememberPickerAsked } from "../src/auth/organization-picker";
+import { tabOrganization } from "../src/auth/tab-organization";
 import { ORGANIZATIONS_PENDING_LIMIT_MS, ORGANIZATIONS_PENDING_WAIT_MS, ORGANIZATIONS_SOON_WAIT_MS, ORGANIZATIONS_SOON_WAITS } from "../src/organizations/OrganizationsContext";
 import { useFakeClock } from "./support/clock";
 import { contractHandler, reply, unavailable } from "./support/contract";
@@ -288,6 +289,8 @@ describe("a tab left behind by another one that switched", () => {
     memberships([organization(), otherOrganization()]);
     const oidc = renderApp({ user: traderOidc(), path: "/wallet?tab=withdraw" });
     await switcher();
+    // Noted a moment after the select is there.
+    await waitFor(() => expect(tabOrganization()?.name).toBe("Acme Traders"));
 
     renewTo(oidc, mixed());
     await act(() => Promise.resolve(oidc.emit.expiring()));
@@ -874,5 +877,10 @@ describe("moving the session into the organization just joined or created", () =
 
     await advance(3 * ORGANIZATIONS_PENDING_WAIT_MS);
     expect(reads()).toBe(1 + ORGANIZATIONS_SOON_WAITS + longWaits);
+
+    expect(screen.getByText(/which takes longer than usual/)).toBeInTheDocument();
+    await typing().click(screen.getByRole("button", { name: "Read the list again" }));
+    await waitFor(() => expect(reads()).toBe(2 + ORGANIZATIONS_SOON_WAITS + longWaits));
+    expect(await screen.findByText(/the list checks by itself/)).toBeInTheDocument();
   });
 });

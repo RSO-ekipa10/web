@@ -12,6 +12,7 @@ import { useOrganizations } from "../organizations/OrganizationsContext";
 import { readyPath } from "../share/link";
 
 const PENDING_NOTE = "Your newest organization is still being set up at the identity provider. Switching works again in a moment; the list checks by itself.";
+const STOPPED_NOTE = "Your newest organization is still being set up at the identity provider, which takes longer than usual.";
 
 /**
  * Every membership with the role in it; the session's one is marked and any other is a sign-in away, a suspended one
@@ -19,7 +20,7 @@ const PENDING_NOTE = "Your newest organization is still being set up at the iden
  */
 export function MembershipList({ current }: { current: MyOrganization | null }) {
   const { signIn, failed } = useSignIn();
-  const { organizations, identityPending, error, reload } = useOrganizations();
+  const { organizations, identityPending, stoppedWaiting, error, reload } = useOrganizations();
 
   if (organizations.length === 0) {
     if (!error) return null;
@@ -35,7 +36,12 @@ export function MembershipList({ current }: { current: MyOrganization | null }) 
   return (
     <section aria-labelledby="your-organizations">
       <h2 id="your-organizations">Your organizations</h2>
-      {identityPending ? <StatusMessage>{PENDING_NOTE}</StatusMessage> : null}
+      {identityPending ? <StatusMessage>{stoppedWaiting ? STOPPED_NOTE : PENDING_NOTE}</StatusMessage> : null}
+      {stoppedWaiting ? (
+        <button type="button" className="button button-quiet" onClick={reload}>
+          Read the list again
+        </button>
+      ) : null}
       {failed ? <SignInStalled /> : null}
       <div className="table-wrap">
         <table aria-labelledby="your-organizations">

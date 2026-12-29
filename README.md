@@ -197,8 +197,8 @@ read it again.
   apart from the memberships it knew before, and then only offers the switch.
 - **Organizations and the switcher.** A user can belong to several organizations, with a different role in each.
   `OrganizationsProvider` in the signed-in layout reads every page of `GET /v1/me/organizations` once, again after a
-  join or a new organization, and while it says `identityPending` every 5 s (about 2 minutes at most), every second for
-  the first five reads after a join or a new organization. The header names the session's organization, or offers a
+  join or a new organization, and while it says `identityPending` every 5 s (about 2 minutes at most, then the profile
+  has a button for it), every second for the first five reads after a join or a new organization. The header names the session's organization, or offers a
   select of every membership with its role; the profile lists them with role, status and the date joined, and a Switch
   button for each other one. Switching signs in again with the scope
   `chance-organization:<alias>`, so the token names that one; Keycloak's session answers without a form and the browser

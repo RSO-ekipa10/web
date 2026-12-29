@@ -15,6 +15,8 @@ export interface OrganizationsValue {
   organizations: MyOrganization[];
   /** The identity provider may lack one of the memberships yet: signing in to that one would fail until it is false. */
   identityPending: boolean;
+  /** The list is not read again by itself any more, although identityPending still holds. */
+  stoppedWaiting: boolean;
   loading: boolean;
   /** Why the list could not be read; every page works without it. */
   error: unknown;
@@ -31,7 +33,7 @@ interface Snapshot {
   error: unknown;
 }
 
-const NONE: OrganizationsValue = { organizations: [], identityPending: false, loading: false, error: null, reload: () => undefined, handOver: () => undefined };
+const NONE: OrganizationsValue = { organizations: [], identityPending: false, stoppedWaiting: false, loading: false, error: null, reload: () => undefined, handOver: () => undefined };
 
 const OrganizationsContext = createContext<OrganizationsValue>(NONE);
 
@@ -131,6 +133,7 @@ export function OrganizationsProvider({ children }: { children: ReactNode }) {
     leaving.current = key;
     reload();
   }, [key, reload]);
-  const value = useMemo<OrganizationsValue>(() => ({ ...snapshot, reload, handOver }), [snapshot, reload, handOver]);
+  const stoppedWaiting = snapshot.identityPending && round.waited >= ORGANIZATIONS_PENDING_LIMIT_MS;
+  const value = useMemo<OrganizationsValue>(() => ({ ...snapshot, stoppedWaiting, reload, handOver }), [snapshot, stoppedWaiting, reload, handOver]);
   return <OrganizationsContext value={value}>{children}</OrganizationsContext>;
 }
