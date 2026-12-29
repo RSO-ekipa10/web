@@ -336,7 +336,8 @@ price stays when only the history fails.
 **The chart after a trade.** Trading answers a buy or a sale with its `tradeSequence`. The price and the history are then read
 with it as `afterSequence`, which market-data answers with `409 updating` until it has the trade, so the chart never shows a state
 without it as the new one. The page asks every 500 ms, five times in all; the price from before the trade stays meanwhile. Then it
-says that the chart is still being updated, that the trade is made, and offers to read again.
+reads once without `afterSequence`, since a trade may never arrive there, and shows the newest price there is. It says that the
+chart is still being updated, that the trade is made, and offers to read again.
 
 **What a trader holds.** While a market takes trades, its page shows a trader the balance and the YES and NO shares held in it
 (`GET /v1/trading/portfolio?limit=1`, whose positions come whole), read again after each trade.

@@ -60,7 +60,8 @@ export interface PriceState extends Omit<Answer, "read"> {
 
 /**
  * A market's price and history, read again when the interval or the market's status changes, after a trade (its
- * `afterSequence`, which both must include), and on reload().
+ * `afterSequence`, which both must include), and on reload(). When the trade does not come in time, the price is the one
+ * without it and `error` is the last `updating`.
  */
 export function usePrice(marketId: string, interval: HistoryInterval, status: MarketStatus, afterSequence?: number): PriceState {
   const api = useApi();
@@ -86,8 +87,11 @@ export function usePrice(marketId: string, interval: HistoryInterval, status: Ma
         else setAnswer({ price, error: null, read });
       } catch (error) {
         if (controller.signal.aborted) return;
-        if (isBehind(error) && count < CATCH_UP_READS) again(count);
-        else setAnswer((previous) => ({ ...previous, error, read }));
+        if (isBehind(error) && count < CATCH_UP_READS) return again(count);
+        // The trade may never arrive there, so the newest price without it is shown, beside the reason.
+        const without = isUpdating(error) ? await readPrice(api, marketId, interval, undefined, controller.signal).catch(() => null) : null;
+        if (controller.signal.aborted) return;
+        setAnswer((previous) => ({ price: without ?? previous.price, error, read }));
       }
     }
 
