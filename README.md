@@ -414,7 +414,7 @@ digest; Dependabot proposes updates) serves it on port 8080 as user 101. `nginx/
 | `/healthz` | `ok`, never cached and not logged: the probes and the image's health check |
 | anything but GET or HEAD | 405 |
 
-Every response carries `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, a
+Every response but nginx's own 400 and 405 carries `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, a
 `Permissions-Policy` and the cross-origin policies; `server_tokens` is off and text is gzipped. Strict transport security
 is the gateway's, since TLS ends there. The document has the Content-Security-Policy: `default-src 'self'`, no inline
 script or style, `connect-src 'self'` and the origin of the issuer (and of `auditExportUrl` when `config.json` has
@@ -467,6 +467,6 @@ helm template web helm -n prod -f helm/values-prod.yaml --set-string image.tag=s
 ## Dependencies
 
 All pinned to exact versions in `package.json` (`.npmrc` has `save-exact`), with `package-lock.json`; versions taken
-from the npm registry on 2026-11-11. TypeScript stays on 6.0.3: typescript-eslint 8.72 supports TypeScript only below
+from the npm registry on 2026-11-11. TypeScript stays on 6.0.3: typescript-eslint 8.77 supports TypeScript only below
 6.1.0, so 7.0 is out of its range. `ajv`, `ajv-formats` and `yaml` (tests only) read the contract copies and check the
 mocked requests and answers against them, and `graphql` (tests only) does so for market-data's GraphQL schema; `msw` is the mock API.

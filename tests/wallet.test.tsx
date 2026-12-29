@@ -226,6 +226,16 @@ describe("deposit", () => {
         reply(409, problem(409, "Conflict", { code: "too_many_open_deposits", detail: "The user has too many deposits that are not paid yet: pay or cancel one, or wait until they expire" })),
       );
 
+    it("leaves the way out to the service when the organization's limit is reached: the user may have none to pay", async () => {
+      const detail = "The organization has too many deposits that are not paid yet; try again once some are paid or expire";
+      server.use(contractHandler("createDeposit", () => reply(409, problem(409, "Conflict", { code: "too_many_open_deposits", detail }))));
+      renderApp({ user: traderOidc(), path: "/wallet" });
+      await startDeposit("300");
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+      expect(screen.queryByText(/pay or cancel/i)).not.toBeInTheDocument();
+    });
+
     it("says how to get on, and leads to the one this tab started last", async () => {
       rememberDeposit(deposit().id);
       server.use(tooMany(), contractHandler("getDeposit", () => reply(200, deposit())));

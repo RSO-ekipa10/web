@@ -27,7 +27,7 @@ export function TooManyDeposits() {
 
   return (
     <>
-      <p>You were not charged. Pay or cancel a deposit that is still open, or wait: one that is not paid ends by itself after 30 minutes.</p>
+      <p>You were not charged. A deposit that is not paid ends by itself after 30 minutes.</p>
       {open ? (
         <p>
           <a href={open.checkoutUrl}>Go on with the deposit of {formatAmount(open.amount)}</a>
