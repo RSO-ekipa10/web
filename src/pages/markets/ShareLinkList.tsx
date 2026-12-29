@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useApi } from "../../api/ApiContext";
 import { LINK_TYPE_LABELS, revokeShareLink } from "../../api/markets";
 import type { ShareLink } from "../../api/markets";
+import { ChangeProblem } from "../../components/ChangeProblem";
 import { ListFooter } from "../../components/ListFooter";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
@@ -162,7 +163,7 @@ function LinkRow({ marketId, link, isOwn, onRevoked }: LinkRowProps) {
               </div>
             ) : null}
             {step.kind === "revoking" ? <StatusMessage>Revoking the link...</StatusMessage> : null}
-            {step.kind === "failed" ? <ProblemDisplay error={step.error} heading="The link was not revoked" /> : null}
+            {step.kind === "failed" ? <ChangeProblem error={step.error} refused="The link was not revoked" done="the link was revoked" again="Revoke it again to be sure. Doing it twice changes nothing." /> : null}
           </td>
         </tr>
       ) : null}

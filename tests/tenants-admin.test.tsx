@@ -115,6 +115,16 @@ describe("tenants, for a platform admin", () => {
     expect(within(screen.getByRole("table")).getByText("3")).toBeInTheDocument();
   });
 
+  it("does not say that the status stayed when the answer was lost", async () => {
+    server.use(
+      contractHandler("listTenants", () => page([tenantRow({ status: "suspended", statusVersion: 1, suspendedAt: "2026-11-02T10:00:00Z", suspendedReason: "Spam" })])),
+      http.post(`*/v1/tenants/${TENANT_ID}/reactivate`, () => new HttpResponse(null, { status: 504 })),
+    );
+    renderApp({ user: platformAdminOidc(), path: "/platform/tenants" });
+    await typing().click(await screen.findByRole("button", { name: "Reactivate Acme Traders" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("It is not known yet whether the status was changed");
+  });
+
   it("reactivates a suspended tenant, and shows a refusal in the service's words", async () => {
     let fail = true;
     server.use(
@@ -254,16 +264,19 @@ describe("the open invites, for a tenant admin", () => {
     expect(document.activeElement).toHaveRole("row");
   });
 
-  it("stay open when the revocation fails, which can be tried again", async () => {
+  it.each([
+    ["overloaded", "The invite was not revoked"],
+    ["database_unavailable", "It is not known yet whether the invite was revoked"],
+  ])("stay open when the revocation fails with %s, which can be tried again", async (code, said) => {
     server.use(
       contractHandler("listInvites", () => page([openInvite()])),
-      contractHandler("revokeInvite", () => unavailable("database_unavailable")),
+      contractHandler("revokeInvite", () => unavailable(code)),
     );
     renderApp({ user: tenantAdminOidc(), path: "/organization/invites" });
     await table();
     await press("Revoke");
     await press("Revoke the invite");
-    expect(await screen.findByText("The invite was not revoked")).toBeInTheDocument();
+    expect(await screen.findByText(said)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Revoke" })).toBeEnabled();
   });
 
@@ -500,6 +513,25 @@ describe("members, for a tenant admin", () => {
     expect(alert).toHaveTextContent("The role was not changed");
     expect(alert).toHaveTextContent("A tenant keeps at least one tenant admin.");
     expect(screen.getByLabelText(`Role for ${USER_ID}`)).toHaveValue("tenant-admin");
+  });
+
+  it("does not say that a role stayed when the answer was lost, and keeps the choice to be saved again", async () => {
+    const userId = member().userId;
+    const saved = { tenantId: TENANT_ID, userId, role: "tenant-admin", joinedAt: "2026-11-11T10:00:00Z", updatedAt: "2026-11-11T11:00:00Z" };
+    let changes = 0;
+    server.use(
+      contractHandler("listMembers", ({ query }) => page(query.get("role") === "tenant-admin" ? [member({ userId: USER_ID, role: "tenant-admin" })] : [member()])),
+      http.put(`*/v1/tenants/${TENANT_ID}/members/${userId}/role`, () => (++changes === 1 ? new HttpResponse(null, { status: 504 }) : HttpResponse.json(saved))),
+    );
+    renderApp({ user: tenantAdminOidc(), path: "/organization/members" });
+    await pickRole(userId, "tenant-admin");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("It is not known yet whether the role was changed");
+    expect(alert).toHaveTextContent("Save it again to be sure.");
+    expect(screen.getByLabelText(`Role for ${userId}`)).toHaveValue("tenant-admin");
+    await typing().click(screen.getByRole("button", { name: `Save the role of ${userId}` }));
+    expect(await screen.findByText(/Saved: Tenant admin/)).toBeInTheDocument();
   });
 
   it("keeps the only tenant admin's own role and says how to change it, until another member is tenant admin", async () => {

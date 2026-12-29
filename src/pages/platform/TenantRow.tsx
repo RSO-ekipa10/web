@@ -4,7 +4,7 @@ import { useApi } from "../../api/ApiContext";
 import { reactivateTenant, SUSPEND_REASON_MAX, suspendTenant } from "../../api/tenants";
 import type { Tenant, TenantListItem } from "../../api/tenants";
 import { Field } from "../../components/Field";
-import { ProblemDisplay } from "../../components/ProblemDisplay";
+import { ChangeProblem } from "../../components/ChangeProblem";
 import { StatusMessage } from "../../components/StatusMessage";
 import { Time } from "../../components/Time";
 import { focusLost } from "../../lib/focus";
@@ -117,7 +117,7 @@ export function TenantRow({ tenant, onChanged }: { tenant: TenantListItem; onCha
               </form>
             ) : null}
             {step.kind === "saving" ? <StatusMessage>Saving...</StatusMessage> : null}
-            {step.kind === "failed" ? <ProblemDisplay error={step.error} heading="The status was not changed" /> : null}
+            {step.kind === "failed" ? <ChangeProblem error={step.error} refused="The status was not changed" done="the status was changed" again="Do it again to be sure. Doing it twice changes nothing." /> : null}
           </td>
         </tr>
       )}

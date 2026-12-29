@@ -4,8 +4,8 @@ import { useNavigate } from "react-router";
 import { useApi } from "../api/ApiContext";
 import { ApiError } from "../api/errors";
 import { INVITE_CODE_MAX, INVITE_CODE_MIN, acceptInvite } from "../api/tenants";
+import { ChangeProblem } from "../components/ChangeProblem";
 import { Field } from "../components/Field";
-import { ProblemDisplay } from "../components/ProblemDisplay";
 import { StatusMessage } from "../components/StatusMessage";
 import type { JoinedState } from "../organizations/joined";
 import { useOrganizations } from "../organizations/OrganizationsContext";
@@ -81,7 +81,7 @@ export function JoinPage() {
         </button>
       </form>
       {busy ? <StatusMessage>Joining...</StatusMessage> : null}
-      {failure ? <ProblemDisplay error={failure} heading="You could not join" showTitle={false} /> : null}
+      {failure ? <ChangeProblem error={failure} refused="You could not join" done="you joined" again="Press Join again. If you are a member already, that changes nothing." showTitle={false} /> : null}
       {advice ? <p>{advice}</p> : null}
     </section>
   );

@@ -315,15 +315,18 @@ describe("the links made so far", () => {
     expect((await rows())[0]).toHaveFocus();
   });
 
-  it("says why a link was not revoked and offers it again", async () => {
+  it.each([
+    ["tenant_not_ready", "The link was not revoked"],
+    ["database_unavailable", "It is not known yet whether the link was revoked"],
+  ])("says what is known after a revocation failed with %s, and offers it again", async (code, said) => {
     showMarket();
     linksAre(shareLink());
-    server.use(contractHandler("revokeShareLink", () => unavailable("database_unavailable")));
+    server.use(contractHandler("revokeShareLink", () => unavailable(code)));
     renderApp({ user: traderOidc(), path: PATH });
     await openLinks();
     await typing().click(await screen.findByRole("button", { name: "Revoke" }));
     await typing().click(screen.getByRole("button", { name: "Revoke the link" }));
-    expect(await screen.findByText("The link was not revoked")).toBeInTheDocument();
+    expect(await screen.findByText(said)).toBeInTheDocument();
     expect(screen.getByText("Active")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Revoke" })).toHaveFocus();
   });

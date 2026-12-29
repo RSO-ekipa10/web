@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useApi } from "../../api/ApiContext";
+import { isOutcomeUnknown } from "../../api/errors";
 import { changeMemberRole, MEMBER_ROLES, MEMBER_ROLE_LABELS } from "../../api/tenants";
 import type { Member, MemberRole, Membership } from "../../api/tenants";
-import { ProblemDisplay } from "../../components/ProblemDisplay";
+import { ChangeProblem } from "../../components/ChangeProblem";
 import { StatusMessage } from "../../components/StatusMessage";
 import { Time } from "../../components/Time";
 import { focusLost } from "../../lib/focus";
@@ -45,8 +46,9 @@ export function MemberRow({ tenantId, member, isSelf, onlyAdmin = false, locked 
       setOutcome({ kind: "saved", role: membership.role });
       onChanged(membership);
     } catch (error) {
-      // E.g. demoting the last tenant admin: the service says why, and the picker goes back to the real role.
-      setPicked(member.role);
+      // E.g. demoting the last tenant admin: the service says why, and the picker goes back to the real role. After a lost
+      // answer nobody knows which one that is, and the choice stays to be saved again.
+      if (!isOutcomeUnknown(error)) setPicked(member.role);
       setOutcome({ kind: "failed", error });
     }
   }
@@ -107,7 +109,7 @@ export function MemberRow({ tenantId, member, isSelf, onlyAdmin = false, locked 
                 Saved: {MEMBER_ROLE_LABELS[outcome.role]}. The member&apos;s current session keeps the old role until it renews, at most 5 minutes.
               </p>
             ) : null}
-            {outcome.kind === "failed" ? <ProblemDisplay error={outcome.error} heading="The role was not changed" /> : null}
+            {outcome.kind === "failed" ? <ChangeProblem error={outcome.error} refused="The role was not changed" done="the role was changed" again="Save it again to be sure. Doing it twice changes nothing." /> : null}
           </td>
         </tr>
       )}

@@ -174,11 +174,23 @@ describe("deposit", () => {
     renderApp({ user: traderOidc(), path: "/wallet" });
 
     await startDeposit("300");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Try again in about 9 seconds.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Press the button again in about 9 seconds with the same amount");
     await typing().click(screen.getByRole("button", { name: "Go to payment" }));
 
     await waitFor(() => expect(goToExternal).toHaveBeenCalled());
     expect(keys).toEqual([keys[0], keys[0]]);
+  });
+
+  it("says that a deposit waits while the provider is away: payments has it, and the same amount goes on with it", async () => {
+    server.use(contractHandler("createDeposit", () => unavailable("provider_unavailable")));
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await startDeposit("300");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The deposit waits for the payment provider");
+    expect(alert).toHaveTextContent("You were not charged.");
+    expect(alert).toHaveTextContent("with the same amount, and the same deposit goes on");
+    expect(alert).not.toHaveTextContent("not started");
   });
 
   it("says that deposits are paused, and that the ones under way are not", async () => {

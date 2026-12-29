@@ -3,7 +3,7 @@ import { useNavigate } from "react-router";
 import { useApi } from "../../api/ApiContext";
 import { ApiError } from "../../api/errors";
 import { joinByShareLink } from "../../api/tenants";
-import { ProblemDisplay } from "../../components/ProblemDisplay";
+import { ChangeProblem } from "../../components/ChangeProblem";
 import { StatusMessage } from "../../components/StatusMessage";
 import { useFocusBack } from "../../lib/focus";
 import type { JoinedState } from "../../organizations/joined";
@@ -57,7 +57,7 @@ export function JoinByLink({ token, name }: { token: string; name: string }) {
         </button>
       </div>
       {busy ? <StatusMessage>{`Joining ${name}...`}</StatusMessage> : null}
-      {failure ? <ProblemDisplay error={failure} heading="You could not join" showTitle={false} /> : null}
+      {failure ? <ChangeProblem error={failure} refused="You could not join" done="you joined" again="Press the button again. If you are a member already, that changes nothing." showTitle={false} /> : null}
       {advice ? <p>{advice}</p> : null}
     </>
   );

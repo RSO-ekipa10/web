@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useApi } from "../../api/ApiContext";
 import { MEMBER_ROLE_LABELS, revokeInvite } from "../../api/tenants";
 import type { OpenInvite } from "../../api/tenants";
+import { ChangeProblem } from "../../components/ChangeProblem";
 import { ListFooter } from "../../components/ListFooter";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
@@ -136,7 +137,7 @@ function InviteRow({ tenantId, invite, isOwn }: { tenantId: string; invite: Open
               </div>
             ) : null}
             {step.kind === "revoking" ? <StatusMessage>Revoking the invite...</StatusMessage> : null}
-            {step.kind === "failed" ? <ProblemDisplay error={step.error} heading="The invite was not revoked" /> : null}
+            {step.kind === "failed" ? <ChangeProblem error={step.error} refused="The invite was not revoked" done="the invite was revoked" again="Revoke it again to be sure. Doing it twice changes nothing." /> : null}
           </td>
         </tr>
       ) : null}
