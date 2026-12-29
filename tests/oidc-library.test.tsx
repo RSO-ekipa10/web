@@ -1,4 +1,4 @@
-import { act, render, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, delay, http } from "msw";
 import { User } from "oidc-client-ts";
 import { MemoryRouter } from "react-router";
@@ -11,7 +11,7 @@ import { TEST_CONFIG } from "./support/render";
 import { server } from "./support/server";
 
 // The login state over the library itself, for what the fake of the other tests does not do: it raises "expired" a second
-// after a session that ran out is read.
+// after a session that ran out is read, and stores the tokens of a renewal whatever happened meanwhile.
 
 const REALM = TEST_CONFIG.issuer;
 const seconds = () => Math.floor(Date.now() / 1000);
@@ -35,10 +35,15 @@ const identity = (ms: number) =>
 let seen: string[];
 
 function Panel() {
-  const { status, notice, error } = useAuth();
+  const { status, notice, error, logout, refreshSession } = useAuth();
   const line = [status, notice, error?.message].filter(Boolean).join(": ");
   if (seen.at(-1) !== line) seen.push(line);
-  return null;
+  return (
+    <>
+      <button onClick={() => void logout()}>Sign out</button>
+      <button onClick={() => void refreshSession()}>Renew</button>
+    </>
+  );
 }
 
 /** The provider over the real library, with a session that ends in `left` seconds. */
@@ -58,6 +63,7 @@ async function withSession(left: number) {
 }
 
 const pause = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+const press = (name: string) => act(() => screen.getByRole("button", { name }).click());
 
 beforeEach(() => {
   seen = [];
@@ -84,4 +90,20 @@ describe("the end of the session from before, while the page starts", () => {
     await waitFor(() => expect(seen.at(-1)).toBe("authenticated"), { timeout: 5000 });
     expect(seen).toEqual(["loading", "authenticated"]);
   }, 10_000);
+});
+
+it("a sign-out leaves nothing of a renewal that was under way", async () => {
+  identity(300);
+  const { manager, mount } = await withSession(200);
+  mount("/wallet");
+  await waitFor(() => expect(seen.at(-1)).toBe("authenticated"));
+
+  press("Renew");
+  await pause(100);
+  press("Sign out");
+  await pause(600);
+
+  await expect(manager.getUser()).resolves.toBeNull();
+  expect(sessionStorage.getItem("chance.tab-organization")).toBeNull();
+  expect(seen.at(-1)).toBe("unauthenticated");
 });

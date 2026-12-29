@@ -193,7 +193,7 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
   const inFlight = useRef<Promise<User | null>>(undefined);
   /** The last renewal was refused: its refresh token is spent. */
   const refused = useRef(false);
-  /** A sign-in of its own is under way, and the browser about to leave. */
+  /** A sign-in of its own or a sign-out is under way, and the browser about to leave. */
   const leaving = useRef(false);
   const shown = useRef<AuthUser | null>(null);
   useEffect(() => {
@@ -427,13 +427,20 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
   }, [manager, renew, goOn, endSession]);
 
   const logout = useCallback(async () => {
+    leaving.current = true;
     forgetPickerAsked();
+    const forget = async () => {
+      rememberTabOrganization(null);
+      await manager.removeUser();
+    };
     rememberTabOrganization(null);
+    // The library stores the tokens of a renewal under way whenever they come, also after the sign-out.
+    void inFlight.current?.then(forget, () => undefined);
     try {
       await manager.signoutRedirect();
     } catch {
       // The end-session request did not start; this tab signs out anyway.
-      await manager.removeUser();
+      await forget();
       setSession(signedOut());
     }
   }, [manager]);
