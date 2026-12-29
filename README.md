@@ -401,7 +401,7 @@ Outside `src`: `nginx/` (server, headers, the start script that builds the polic
 
 `npm run bundle` writes `dist/` (`npm run build` type-checks first). The `Dockerfile` has two stages: the pinned Node.js
 bundles the app, and a pinned nginx (the official image, Alpine, the stable branch, tag and
-digest; Dependabot proposes updates) serves it on port 8080 as user 101. `nginx/nginx.conf` lets it run without root, `nginx/default.conf.template` is the server,
+digest, moved by hand) serves it on port 8080 as user 101. `nginx/nginx.conf` lets it run without root, `nginx/default.conf.template` is the server,
 `nginx/security-headers.conf` the headers every response gets.
 
 | Request | Answer |
