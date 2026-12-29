@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { MEMBER_ROLE_LABELS } from "../api/tenants";
 import type { MyOrganization } from "../api/tenants";
@@ -19,6 +20,9 @@ export const membershipLabel = (organization: MyOrganization): string =>
  * the same page, or to its list when the page belongs to the old organization. A suspended organization can be picked
  * as well (ADR-066): its members still read and withdraw there, and its label says it is suspended. Nothing for a user
  * without memberships, the name alone for one.
+ *
+ * Some browsers change a closed select at every arrow key. Whoever chooses with the keyboard therefore confirms with a
+ * button; signing in at once would never let them past the next organization in the list.
  */
 export function OrganizationSwitcher() {
   const { user } = useAuth();
@@ -27,6 +31,13 @@ export function OrganizationSwitcher() {
   const { pathname, search } = useLocation();
   const config = useConfig();
   const current = currentOrganization(organizations, user?.tenantId);
+  const byKey = useRef(false);
+  /** The alias chosen with a key, until the button confirms it. */
+  const [picked, setPicked] = useState<string | null>(null);
+  const switchTo = (alias: string) => {
+    const chosen = organizations.find((organization) => organization.alias === alias);
+    if (chosen && chosen.alias !== current?.alias) signIn(pathAfterSwitch(pathname, search, config), { organization: chosen });
+  };
 
   if (organizations.length === 0) return null;
   const mark = (
@@ -51,13 +62,16 @@ export function OrganizationSwitcher() {
         </label>
         <select
           id="organization-switcher"
-          value={current?.alias ?? ""}
+          value={picked ?? current?.alias ?? ""}
           // A sign-in to a membership the identity provider does not hold yet fails; the list reads again until it does.
           disabled={identityPending}
           title={identityPending ? "Your newest organization is still being set up" : undefined}
+          onPointerDown={() => (byKey.current = false)}
+          onKeyDown={() => (byKey.current = true)}
           onChange={(event) => {
-            const chosen = organizations.find((organization) => organization.alias === event.target.value);
-            if (chosen && chosen.alias !== current?.alias) signIn(pathAfterSwitch(pathname, search, config), { organization: chosen });
+            const { value } = event.target;
+            if (byKey.current) setPicked(value === current?.alias ? null : value);
+            else switchTo(value);
           }}
         >
           {current ? null : (
@@ -72,6 +86,11 @@ export function OrganizationSwitcher() {
           ))}
         </select>
       </div>
+      {picked === null ? null : (
+        <button type="button" className="button button-quiet" disabled={identityPending} onClick={() => switchTo(picked)}>
+          Switch
+        </button>
+      )}
       {failed ? <SignInStalled /> : null}
     </>
   );

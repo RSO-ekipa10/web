@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { NavigateFunction } from "react-router";
@@ -114,6 +114,30 @@ describe("the organization in the header", () => {
     await typing().selectOptions(await switcher(), "Globex · Tenant admin");
 
     expect(oidc.signinRedirect).toHaveBeenLastCalledWith(switchToGlobex("/wallet?tab=withdraw"));
+  });
+
+  it("waits for the button when an arrow key has changed the choice, and takes it back with the choice", async () => {
+    const third = organization({ alias: "0193f1c2-7a4e-7c3b-9d51-2f6a8b0c4e99", tenantId: "0193f1c2-7a4e-7c3b-9d51-2f6a8b0c4e99", name: "Initech" });
+    memberships([organization(), otherOrganization(), third]);
+    const oidc = renderApp({ user: traderOidc(), path: "/wallet" });
+    const select = await switcher();
+    // jsdom leaves the choice to the browser, so the key and the change it makes are sent by hand.
+    const arrow = (value: string) => {
+      fireEvent.keyDown(select, { key: "ArrowDown" });
+      fireEvent.change(select, { target: { value } });
+    };
+
+    arrow(otherOrganization().alias);
+    expect(header().getByRole("button", { name: "Switch" })).toBeInTheDocument();
+    arrow(third.alias);
+    expect(select).toHaveValue(third.alias);
+    arrow(organization().alias);
+    expect(header().queryByRole("button", { name: "Switch" })).not.toBeInTheDocument();
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+
+    arrow(otherOrganization().alias);
+    await typing().click(header().getByRole("button", { name: "Switch" }));
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith(switchToGlobex("/wallet"));
   });
 
   it("asks the identity provider once more when the token names none of several memberships", async () => {
