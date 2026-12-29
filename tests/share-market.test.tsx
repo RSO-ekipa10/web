@@ -200,6 +200,19 @@ describe("making a link", () => {
     expect(await screen.findByText(detail)).toBeInTheDocument();
   });
 
+  it("says when the next link can be made after a day's worth of them", async () => {
+    const detail = "You have made 50 share links in the last 24 hours; try again later";
+    showMarket();
+    linksAre();
+    const usedUp = problem(429, "Too Many Requests", { code: "share_link_limit_reached", detail });
+    server.use(contractHandler("createShareLink", () => reply(429, usedUp, { headers: { "Retry-After": "30600" } })));
+    renderApp({ user: traderOidc(), path: PATH });
+    await openLinks();
+    await make();
+    expect(await screen.findByText(detail)).toBeInTheDocument();
+    expect(screen.getByText("Try again in about 9 hours.")).toBeInTheDocument();
+  });
+
   it("makes no link in a suspended organization but still revokes one", async () => {
     server.use(
       contractHandler("getMe", () => reply(200, me({ tenantStatus: "suspended" }))),

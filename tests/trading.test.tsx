@@ -237,6 +237,24 @@ describe("buying shares", () => {
     expect(asked).toEqual(["NO 100", "NO 62"]);
   });
 
+  it("keeps the quote when the trades of a day are used up, and says when there is room", async () => {
+    const detail = "You have reached the limit of 300 trades in 24 hours; nothing was traded";
+    showMarket(market());
+    const usedUp = problem(429, "Too Many Requests", { code: "too_many_trades", detail });
+    server.use(
+      contractHandler("getQuote", () => reply(200, quote())),
+      contractHandler("placeOrder", () => reply(429, usedUp, { headers: { "Retry-After": "600" } })),
+    );
+    renderApp({ user: traderOidc(), path: PATH });
+
+    const user = await askQuote("YES", "30");
+    await user.click(await screen.findByRole("button", { name: "Buy YES for 30 credits" }));
+    expect(await screen.findByText("Nothing was bought")).toBeInTheDocument();
+    expect(screen.getByText(detail)).toBeInTheDocument();
+    expect(screen.getByText("Try again in about 10 minutes.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Buy YES for 30 credits" })).toBeEnabled();
+  });
+
   it("says so when the offers can take nothing at all", async () => {
     showMarket(market());
     server.use(
