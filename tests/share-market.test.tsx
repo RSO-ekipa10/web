@@ -189,6 +189,17 @@ describe("making a link", () => {
     await waitFor(() => expect(lists()).toBe(2));
   });
 
+  it("says how to make room for one more link", async () => {
+    const detail = "You already have 20 active links to this market; revoke one to make another";
+    showMarket();
+    linksAre();
+    server.use(contractHandler("createShareLink", () => reply(409, problem(409, "Conflict", { code: "too_many_share_links", detail }))));
+    renderApp({ user: traderOidc(), path: PATH });
+    await openLinks();
+    await make();
+    expect(await screen.findByText(detail)).toBeInTheDocument();
+  });
+
   it("makes no link in a suspended organization but still revokes one", async () => {
     server.use(
       contractHandler("getMe", () => reply(200, me({ tenantStatus: "suspended" }))),

@@ -11,7 +11,7 @@ import { StatusMessage } from "../../components/StatusMessage";
 import { focusLost } from "../../lib/focus";
 import { formatCredits } from "../../lib/format";
 import { useCurrentSuspended } from "../../organizations/OrganizationsContext";
-import { MARKET_STATUS_LABELS, tradingEnded } from "./wording";
+import { MARKET_STATUS_LABELS, openedTooLate, tradingEnded } from "./wording";
 
 type Action = { kind: "open" } | { kind: "close" } | { kind: "resolve"; outcome: Outcome };
 
@@ -53,6 +53,9 @@ function adviceFor(action: Action, error: unknown) {
       );
     case "funding_rejected":
       return "Trading refused the funding and took nothing; the market is a draft again.";
+    case "validation_failed":
+      // The close time came while the page was open; the problem names the field.
+      return action.kind === "open" ? "Nothing was taken from your balance." : null;
     case "invalid_state":
       return "The market changed meanwhile; the page now shows where it stands.";
     case "tenant_suspended":
@@ -148,7 +151,13 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
   };
 
   let buttons = null;
-  if (market.status === "draft") {
+  if (openedTooLate(market)) {
+    buttons = (
+      <p className="hint">
+        The close time of this draft has passed, so it can no longer be opened. Make a new one on the <Link to="/markets">markets</Link> page.
+      </p>
+    );
+  } else if (market.status === "draft") {
     buttons =
       market.createdBy === userId ? (
         <button type="button" className="button" data-action="open" disabled={suspended} onClick={() => ask({ kind: "open" })}>

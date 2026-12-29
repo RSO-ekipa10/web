@@ -202,6 +202,35 @@ describe("running a market", () => {
     expect(screen.queryByRole("button", { name: "Open the market" })).not.toBeInTheDocument();
   });
 
+  it("offers no opening of a draft whose close time has passed", async () => {
+    marketReads(draft({ closeTime: PAST }));
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    const region = await actions();
+    expect(within(region).getByText(/The close time of this draft has passed, so it can no longer be opened\./)).toBeInTheDocument();
+    expect(within(region).getByRole("link", { name: "markets" })).toHaveAttribute("href", "/markets");
+    expect(screen.queryByRole("button", { name: "Open the market" })).not.toBeInTheDocument();
+    expect(screen.getByText(/^Was to close /)).toBeInTheDocument();
+  });
+
+  it("explains a draft whose close time came while the page was open", async () => {
+    marketReads(draft());
+    const refusal = problem(400, "Bad Request", {
+      code: "validation_failed",
+      detail: "Some fields of the request are not acceptable",
+      errors: [{ field: "closeTime", message: "The closeTime of this market has passed, so it can no longer be opened" }],
+    });
+    server.use(contractHandler("openMarket", () => reply(400, refusal)));
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    const user = typing();
+
+    await user.click(within(await actions()).getByRole("button", { name: "Open the market" }));
+    await user.click(screen.getByRole("button", { name: "Open it" }));
+
+    expect(await screen.findByText("The market was not opened")).toBeInTheDocument();
+    expect(screen.getByText(/The closeTime of this market has passed, so it can no longer be opened/)).toBeInTheDocument();
+    expect(screen.getByText("Nothing was taken from your balance.")).toBeInTheDocument();
+  });
+
   it("follows an opening whose funding is still under way until the market is open", async () => {
     useFakeClock();
     const reads = marketReads(draft(), market({ status: "opening" }), market());

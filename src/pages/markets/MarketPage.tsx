@@ -22,7 +22,7 @@ import { PricePanel } from "./PricePanel";
 import { useHasOpenTrade } from "./sent-trades";
 import { ShareMarket } from "./ShareMarket";
 import { TradePanel } from "./TradePanel";
-import { marketStatusText, tradingEnded } from "./wording";
+import { marketStatusText, openedTooLate, tradingEnded } from "./wording";
 
 /**
  * While trading funds a market (202, "opening") the page reads it again this often for the first minute, then every
@@ -142,6 +142,7 @@ export function MarketPage() {
   const isTrader = user?.roles.includes("trader") ?? false;
   // Trading refuses buys and sales from the close time on, even before an admin closes the market.
   const ended = market !== null && tradingEnded(market);
+  const tooLate = market !== null && openedTooLate(market);
   const trading = market !== null && isTrader && market.status === "open" && !ended;
 
   const hasOpenTrade = useHasOpenTrade(market?.id ?? marketId);
@@ -213,13 +214,13 @@ export function MarketPage() {
         {market.status === "open" || market.status === "draft" ? (
           <p className="market-meta">
             <Icon name="clock" />
-            {ended ? "Trading ended" : "Closes"} {formatRelative(market.closeTime)}
+            {ended ? "Trading ended" : tooLate ? "Was to close" : "Closes"} {formatRelative(market.closeTime)}
           </p>
         ) : null}
         {/* Once the market is open its price moves, and the price panel shows it. */}
         {opened ? null : <OddsBar yesMicro={startingPriceMicro(market.startingPrice)} caption="Starting price" />}
       </div>
-      {created && market.status === "draft" ? (
+      {created && market.status === "draft" && !tooLate ? (
         <p className="success" role="status">
           The market is a draft. Open it to fund it from your balance and let the members trade.
         </p>

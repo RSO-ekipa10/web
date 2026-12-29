@@ -20,6 +20,11 @@ export function tradingEnded(market: { status: string | null; closeTime: string 
   return market.status === "open" && market.closeTime !== null && Date.parse(market.closeTime) <= now;
 }
 
+/** A draft past its close time: markets opens it no more, and nothing in a draft can be changed. */
+export function openedTooLate(market: Pick<Market, "status" | "closeTime">, now: number = Date.now()): boolean {
+  return market.status === "draft" && Date.parse(market.closeTime) <= now;
+}
+
 /** "Open", "Trading ended" once the close time has passed, or "Resolved: YES" once the outcome is known. */
 export function marketStatusText(market: Pick<Market, "status" | "outcome" | "closeTime">, now: number = Date.now()): string {
   if (tradingEnded(market, now)) return TRADING_ENDED_LABEL;
