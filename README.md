@@ -130,9 +130,10 @@ read it again.
   answered `temporarily_unavailable` with `authentication_expired`. Neither is an error while the stored session is still valid:
   the app goes on with that session, to the page the tab's latest sign-in was headed for. Any other failed callback
   shows the sign-in error page, also with a valid session.
-- **Back after a switch or a sign-out.** The browser may bring the page back as it was left, with what the other
-  organization or user saw. When the tab's session is another one by then, the page is emptied and loaded again; a
-  request it sends in the moment before gets no token.
+- **Back after a switch or a sign-out.** A browser may bring the page back as it was left, with what the other
+  organization or user saw. The document is `no-store`, which keeps it out of that cache in Firefox. Chrome may keep it
+  all the same, so the app looks as well: when the tab's session is another one by then, the page is emptied and loaded
+  again, and a request it sends in the moment before gets no token.
 - **Where the tokens live.** In `sessionStorage`, the library's user and its short-lived login state alike; never in
   `localStorage`. A lint rule forbids the name and a test checks where the library writes. The access token lives five
   minutes, and `AuthProvider` renews it with the refresh token when the library says it is about to run out. The realm
@@ -405,7 +406,8 @@ digest; Dependabot proposes updates) serves it on port 8080 as user 101. `nginx/
 | Request | Answer |
 |---|---|
 | `/assets/...` (hashed names) | `Cache-Control: public, max-age=31536000, immutable`; a missing file is asked for at the other Pods (below), and is a 404 with `no-store` when none has it |
-| `/index.html`, `/config.json` and other files | `Cache-Control: no-cache`, so the browser revalidates with the ETag; a missing file is a 404 |
+| `/index.html` | `Cache-Control: no-store`, so a deploy shows at once and Back brings no page of an earlier session out of the browser's memory |
+| `/config.json` and other files | `Cache-Control: no-cache`, so the browser revalidates with the ETag; a missing file is a 404 |
 | a path without a file extension (`/wallet`, `/auth/callback`, ...) | `index.html`, for the app's own routes |
 | `/v1/...` (the gateway sends the paths it does not route here) | a 404 problem with `Cache-Control: private, no-store` |
 | `/healthz` | `ok`, never cached and not logged: the probes and the image's health check |
@@ -440,7 +442,7 @@ The Helm chart in `helm/` is installed as the release `web`: the Service takes t
 routes `/` to `web:8080`. `values.yaml` documents every key. `config` becomes the `config.json` of a ConfigMap mounted
 over the image's file, and a change restarts the Pods; `networkPolicy.enabled` (on in prod) admits only the gateway, and lets the
 Pods out only to each other (the files of the other version, above) and to DNS;
-the chart's smoke test runs after every deploy (health endpoint, `config.json` names an issuer, `index.html` is `no-cache`
+the chart's smoke test runs after every deploy (health endpoint, `config.json` names an issuer, `index.html` is `no-store`
 and its script is there). An update begins with a canary (`canary.enabled`, turned on by the repository `deployments`, ADR-075): one Pod of the
 new version gets a share of the requests for a minute, while a judge in it repeats the smoke test. Only then does the
 Deployment get the version; when the canary fails, it stays as it was. The pipeline passes `image.repository`, `image.tag` and
