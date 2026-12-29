@@ -7,6 +7,8 @@ import { INVITE_CODE_MAX, INVITE_CODE_MIN, acceptInvite } from "../api/tenants";
 import { ChangeProblem } from "../components/ChangeProblem";
 import { Field } from "../components/Field";
 import { StatusMessage } from "../components/StatusMessage";
+import { useLostTries } from "../lib/lost-tries";
+import type { ChangeFailure } from "../lib/lost-tries";
 import type { JoinedState } from "../organizations/joined";
 import { useOrganizations } from "../organizations/OrganizationsContext";
 
@@ -26,7 +28,8 @@ export function JoinPage() {
   const { organizations, loading, error: listError, handOver } = useOrganizations();
   const [code, setCode] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const [failure, setFailure] = useState<unknown>(null);
+  const [failure, setFailure] = useState<ChangeFailure | null>(null);
+  const tries = useLostTries();
   const [busy, setBusy] = useState(false);
 
   async function submit(event: FormEvent) {
@@ -50,12 +53,12 @@ export function JoinPage() {
       const joined: JoinedState = { role, tenantId, already: memberOf ? memberOf.has(tenantId) : undefined };
       void navigate("/profile", { state: { joined } });
     } catch (error) {
-      setFailure(error);
+      setFailure(tries.failed(trimmed, error));
       setBusy(false);
     }
   }
 
-  const advice = adviceFor(failure);
+  const advice = adviceFor(failure?.error);
   return (
     <section className="content-narrow">
       <h1>Join an organization</h1>
@@ -81,7 +84,7 @@ export function JoinPage() {
         </button>
       </form>
       {busy ? <StatusMessage>Joining...</StatusMessage> : null}
-      {failure ? <ChangeProblem error={failure} refused="You could not join" done="you joined" again="Press Join again. If you are a member already, that changes nothing." showTitle={false} /> : null}
+      {failure ? <ChangeProblem failure={failure} refused="You could not join" done="you joined" again="Press Join again. If you are a member already, that changes nothing." showTitle={false} /> : null}
       {advice ? <p>{advice}</p> : null}
     </section>
   );

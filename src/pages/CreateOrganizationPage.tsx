@@ -2,12 +2,14 @@ import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { useApi } from "../api/ApiContext";
-import { ApiError, isOutcomeUnknown } from "../api/errors";
+import { ApiError } from "../api/errors";
 import { createTenant, listAllMyOrganizations, SLUG_PATTERN, TENANT_NAME_MAX } from "../api/tenants";
 import type { MyOrganization } from "../api/tenants";
+import { ChangeProblem } from "../components/ChangeProblem";
 import { Field } from "../components/Field";
-import { ProblemDisplay } from "../components/ProblemDisplay";
 import { StatusMessage } from "../components/StatusMessage";
+import { useLostTries } from "../lib/lost-tries";
+import type { ChangeFailure } from "../lib/lost-tries";
 import type { JoinedState } from "../organizations/joined";
 import { useOrganizations } from "../organizations/OrganizationsContext";
 
@@ -26,19 +28,19 @@ export function slugFrom(name: string): string {
     .replace(/-+$/, "");
 }
 
-interface Failure {
-  error: unknown;
-  outcomeUnknown: boolean;
+interface Failure extends ChangeFailure {
   /** The user's organization that had the slug before. */
   taken?: MyOrganization;
+  /** The memberships were read after the lost answer, and the organization is not among them. */
+  notThere: boolean;
 }
 
 /** Refusals a repeat gets because the first try went through after all. */
 const REPEATED: ReadonlySet<string | null> = new Set(["slug_taken", "tenant_limit_reached"]);
 
 /** What the user can do about a refusal; the service's own words, and the wait of a Retry-After, say what happened. */
-function adviceFor({ error, outcomeUnknown, taken }: Failure): string | null {
-  if (outcomeUnknown || !(error instanceof ApiError)) return null;
+function adviceFor({ error, unknown, taken }: Failure): string | null {
+  if (unknown || !(error instanceof ApiError)) return null;
   if (taken && error.code === "slug_taken") return `Your organization ${taken.name} has this slug. Pick another slug, or switch to ${taken.name} on your profile.`;
   switch (error.code) {
     case "email_not_verified":
@@ -71,6 +73,7 @@ export function CreateOrganizationPage() {
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
+  const tries = useLostTries();
   // The memberships from before the first try with a slug: what has it later and is not among them came from that try.
   const firstTry = useRef<{ slug: string; before: ReadonlySet<string> | null } | null>(null);
 
@@ -101,22 +104,17 @@ export function CreateOrganizationPage() {
       const { tenant, membership } = await createTenant(api, { name: trimmedName, slug });
       goOn({ role: membership.role, tenantId: tenant.id, created: tenant.name, already: false });
     } catch (error) {
-      const outcomeUnknown = isOutcomeUnknown(error);
-      const own = outcomeUnknown || (error instanceof ApiError && REPEATED.has(error.code)) ? await ownWith(slug) : undefined;
+      const failed = tries.failed(slug, error);
+      const mine = failed.unknown || (error instanceof ApiError && REPEATED.has(error.code)) ? await listAllMyOrganizations(api).catch(() => null) : null;
+      const own = mine?.organizations.find((organization) => organization.slug === slug);
       if (own && !before?.has(own.tenantId)) {
         // Without the memberships from before nobody can tell a new organization from an old one, so nothing is claimed.
         goOn({ role: own.role, tenantId: own.tenantId, ...(before ? { created: own.name, already: false } : {}) });
         return;
       }
-      setFailure({ error, outcomeUnknown, ...(own ? { taken: own } : {}) });
+      setFailure({ ...failed, notThere: mine !== null, ...(own ? { taken: own } : {}) });
       setBusy(false);
     }
-  }
-
-  /** The user's organization with that slug as tenants has it; undefined as well when the list cannot be read. */
-  async function ownWith(wanted: string): Promise<MyOrganization | undefined> {
-    const list = await listAllMyOrganizations(api).catch(() => null);
-    return list?.organizations.find((organization) => organization.slug === wanted);
   }
 
   const advice = failure && adviceFor(failure);
@@ -150,14 +148,13 @@ export function CreateOrganizationPage() {
         </button>
       </form>
       {busy ? <StatusMessage>Creating the organization...</StatusMessage> : null}
-      {failure?.outcomeUnknown ? (
-        <ProblemDisplay
-          error={failure.error}
-          heading="It is not known yet whether the organization was created"
-          advice="Your organizations do not show it so far. Press the button again with the same slug: a slug can be used once, so this never makes a second one."
+      {failure ? (
+        <ChangeProblem
+          failure={failure}
+          refused="The organization was not created"
+          done="the organization was created"
+          again={`${failure.notThere ? "Your organizations do not show it so far. " : ""}Press the button again with the same slug: a slug can be used once, so this never makes a second one.`}
         />
-      ) : failure ? (
-        <ProblemDisplay error={failure.error} heading="The organization was not created" />
       ) : null}
       {advice ? <p>{advice}</p> : null}
     </section>

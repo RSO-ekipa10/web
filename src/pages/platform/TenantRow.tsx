@@ -8,8 +8,10 @@ import { ChangeProblem } from "../../components/ChangeProblem";
 import { StatusMessage } from "../../components/StatusMessage";
 import { Time } from "../../components/Time";
 import { focusLost } from "../../lib/focus";
+import { useLostTries } from "../../lib/lost-tries";
+import type { ChangeFailure } from "../../lib/lost-tries";
 
-type Step = { kind: "idle" } | { kind: "asking" } | { kind: "saving" } | { kind: "failed"; error: unknown };
+type Step = { kind: "idle" } | { kind: "asking" } | { kind: "saving" } | { kind: "failed"; failure: ChangeFailure };
 
 /** The first characters of an id tell creators apart in a list; the whole id is in the title. */
 const SHORT_ID = 8;
@@ -22,6 +24,7 @@ const SHORT_ID = 8;
 export function TenantRow({ tenant, onChanged }: { tenant: TenantListItem; onChanged: (changed: Tenant) => void }) {
   const api = useApi();
   const [step, setStep] = useState<Step>({ kind: "idle" });
+  const tries = useLostTries();
   const [reason, setReason] = useState("");
   const [checked, setChecked] = useState(false);
   const trimmed = reason.trim();
@@ -44,11 +47,12 @@ export function TenantRow({ tenant, onChanged }: { tenant: TenantListItem; onCha
     setStep({ kind: "saving" });
     try {
       onChanged(await work());
+      tries.settled();
       setStep({ kind: "idle" });
       setReason("");
       setChecked(false);
     } catch (error) {
-      setStep({ kind: "failed", error });
+      setStep({ kind: "failed", failure: tries.failed(suspended ? "reactivate" : "suspend", error) });
     }
   }
 
@@ -117,7 +121,7 @@ export function TenantRow({ tenant, onChanged }: { tenant: TenantListItem; onCha
               </form>
             ) : null}
             {step.kind === "saving" ? <StatusMessage>Saving...</StatusMessage> : null}
-            {step.kind === "failed" ? <ChangeProblem error={step.error} refused="The status was not changed" done="the status was changed" again="Do it again to be sure. Doing it twice changes nothing." /> : null}
+            {step.kind === "failed" ? <ChangeProblem failure={step.failure} refused="The status was not changed" done="the status was changed" again="Do it again to be sure. Doing it twice changes nothing." /> : null}
           </td>
         </tr>
       )}

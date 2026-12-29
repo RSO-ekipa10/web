@@ -8,6 +8,8 @@ import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
 import { Time } from "../../components/Time";
 import { focusLost } from "../../lib/focus";
+import { useLostTries } from "../../lib/lost-tries";
+import type { ChangeFailure } from "../../lib/lost-tries";
 import type { PagedList } from "../../lib/use-paged-list";
 
 interface OpenInvitesProps {
@@ -70,11 +72,12 @@ function InviteTable({ tenantId, userId, list }: OpenInvitesProps) {
   );
 }
 
-type Step = { kind: "idle" } | { kind: "asking" } | { kind: "revoking" } | { kind: "revoked" } | { kind: "failed"; error: unknown };
+type Step = { kind: "idle" } | { kind: "asking" } | { kind: "revoking" } | { kind: "revoked" } | { kind: "failed"; failure: ChangeFailure };
 
 function InviteRow({ tenantId, invite, isOwn }: { tenantId: string; invite: OpenInvite; isOwn: boolean }) {
   const api = useApi();
   const [step, setStep] = useState<Step>({ kind: "idle" });
+  const tries = useLostTries();
   const row = useRef<HTMLTableRowElement>(null);
   const revoke = useRef<HTMLButtonElement>(null);
   const confirm = useRef<HTMLButtonElement>(null);
@@ -94,7 +97,7 @@ function InviteRow({ tenantId, invite, isOwn }: { tenantId: string; invite: Open
       await revokeInvite(api, tenantId, invite.id);
       setStep({ kind: "revoked" });
     } catch (error) {
-      setStep({ kind: "failed", error });
+      setStep({ kind: "failed", failure: tries.failed("revoke", error) });
     }
   }
 
@@ -137,7 +140,7 @@ function InviteRow({ tenantId, invite, isOwn }: { tenantId: string; invite: Open
               </div>
             ) : null}
             {step.kind === "revoking" ? <StatusMessage>Revoking the invite...</StatusMessage> : null}
-            {step.kind === "failed" ? <ChangeProblem error={step.error} refused="The invite was not revoked" done="the invite was revoked" again="Revoke it again to be sure. Doing it twice changes nothing." /> : null}
+            {step.kind === "failed" ? <ChangeProblem failure={step.failure} refused="The invite was not revoked" done="the invite was revoked" again="Revoke it again to be sure. Doing it twice changes nothing." /> : null}
           </td>
         </tr>
       ) : null}

@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useApi } from "../../api/ApiContext";
-import { isOutcomeUnknown } from "../../api/errors";
 import { changeMemberRole, MEMBER_ROLES, MEMBER_ROLE_LABELS } from "../../api/tenants";
 import type { Member, MemberRole, Membership } from "../../api/tenants";
 import { ChangeProblem } from "../../components/ChangeProblem";
 import { StatusMessage } from "../../components/StatusMessage";
 import { Time } from "../../components/Time";
 import { focusLost } from "../../lib/focus";
+import { useLostTries } from "../../lib/lost-tries";
+import type { ChangeFailure } from "../../lib/lost-tries";
 
 interface MemberRowProps {
   tenantId: string;
@@ -19,13 +20,14 @@ interface MemberRowProps {
   onChanged: (membership: Membership) => void;
 }
 
-type Outcome = { kind: "none" } | { kind: "saving" } | { kind: "saved"; role: MemberRole } | { kind: "failed"; error: unknown };
+type Outcome = { kind: "none" } | { kind: "saving" } | { kind: "saved"; role: MemberRole } | { kind: "failed"; failure: ChangeFailure };
 
 /** A member and the role picker; the outcome of a change shows in a row of its own under it. */
 export function MemberRow({ tenantId, member, isSelf, onlyAdmin = false, locked = false, onChanged }: MemberRowProps) {
   const api = useApi();
   const [picked, setPicked] = useState<MemberRole>(member.role);
   const [outcome, setOutcome] = useState<Outcome>({ kind: "none" });
+  const tries = useLostTries();
   const saving = outcome.kind === "saving";
   const picker = useRef<HTMLSelectElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
@@ -43,13 +45,15 @@ export function MemberRow({ tenantId, member, isSelf, onlyAdmin = false, locked 
     setOutcome({ kind: "saving" });
     try {
       const membership = await changeMemberRole(api, tenantId, member.userId, picked);
+      tries.settled();
       setOutcome({ kind: "saved", role: membership.role });
       onChanged(membership);
     } catch (error) {
       // E.g. demoting the last tenant admin: the service says why, and the picker goes back to the real role. After a lost
       // answer nobody knows which one that is, and the choice stays to be saved again.
-      if (!isOutcomeUnknown(error)) setPicked(member.role);
-      setOutcome({ kind: "failed", error });
+      const failure = tries.failed(picked, error);
+      if (!failure.unknown) setPicked(member.role);
+      setOutcome({ kind: "failed", failure });
     }
   }
 
@@ -109,7 +113,7 @@ export function MemberRow({ tenantId, member, isSelf, onlyAdmin = false, locked 
                 Saved: {MEMBER_ROLE_LABELS[outcome.role]}. The member&apos;s current session keeps the old role until it renews, at most 5 minutes.
               </p>
             ) : null}
-            {outcome.kind === "failed" ? <ChangeProblem error={outcome.error} refused="The role was not changed" done="the role was changed" again="Save it again to be sure. Doing it twice changes nothing." /> : null}
+            {outcome.kind === "failed" ? <ChangeProblem failure={outcome.failure} refused="The role was not changed" done="the role was changed" again="Save it again to be sure. Doing it twice changes nothing." /> : null}
           </td>
         </tr>
       )}
