@@ -208,6 +208,28 @@ describe("the organization in the header", () => {
   });
 });
 
+describe("a failed read while the identity provider catches up", () => {
+  it("does not end the waiting", async () => {
+    useFakeClock();
+    let reads = 0;
+    server.use(
+      contractHandler("listMyOrganizations", () => {
+        reads += 1;
+        if (reads === 2) return unavailable("database_unavailable");
+        return reply(200, { items: [organization(), otherOrganization()], nextCursor: null, identityPending: reads === 1 });
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    expect(await switcher()).toBeDisabled();
+    await advance(ORGANIZATIONS_PENDING_WAIT_MS);
+    await waitFor(() => expect(reads).toBe(2));
+    await advance(ORGANIZATIONS_PENDING_WAIT_MS);
+    await waitFor(async () => expect(await switcher()).toBeEnabled());
+    expect(reads).toBe(3);
+  });
+});
+
 describe("a switch that cannot start because the identity provider is away", () => {
   const stalled = "The sign-in could not start.";
 

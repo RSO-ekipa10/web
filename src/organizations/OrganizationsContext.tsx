@@ -75,17 +75,22 @@ export function OrganizationsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const readAgainLater = () => {
+      if (round.waited >= ORGANIZATIONS_PENDING_LIMIT_MS) return;
+      const pause = round.reloaded && round.waits < ORGANIZATIONS_SOON_WAITS ? ORGANIZATIONS_SOON_WAIT_MS : ORGANIZATIONS_PENDING_WAIT_MS;
+      timer = setTimeout(() => setRound(({ count, waits, waited, reloaded }) => ({ count: count + 1, waits: waits + 1, waited: waited + pause, reloaded })), pause);
+    };
     listAllMyOrganizations(api, controller.signal).then(
       (next) => {
         if (controller.signal.aborted) return;
         setSnapshot({ ...next, loading: false, error: null });
-        if (next.identityPending && round.waited < ORGANIZATIONS_PENDING_LIMIT_MS) {
-          const pause = round.reloaded && round.waits < ORGANIZATIONS_SOON_WAITS ? ORGANIZATIONS_SOON_WAIT_MS : ORGANIZATIONS_PENDING_WAIT_MS;
-          timer = setTimeout(() => setRound(({ count, waits, waited, reloaded }) => ({ count: count + 1, waits: waits + 1, waited: waited + pause, reloaded })), pause);
-        }
+        if (next.identityPending) readAgainLater();
       },
       (error: unknown) => {
-        if (!controller.signal.aborted) setSnapshot((previous) => ({ ...previous, loading: false, error }));
+        if (controller.signal.aborted) return;
+        setSnapshot((previous) => ({ ...previous, loading: false, error }));
+        // One failed read must not end the wait for a new membership.
+        if (round.reloaded || round.waits > 0) readAgainLater();
       },
     );
     return () => {
