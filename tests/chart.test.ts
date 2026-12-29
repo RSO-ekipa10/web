@@ -46,6 +46,12 @@ describe("the NetworkPolicy", () => {
     expect(outgoing).not.toContain("ipBlock");
   });
 
+  it("writes no address of a visitor into the log of nginx", () => {
+    const format = /log_format main ([^;]+);/.exec(file("nginx/nginx.conf"))?.[1];
+    expect(format).toContain("$status");
+    expect(format).not.toMatch(/forwarded|real_?ip/i);
+  });
+
   it("covers everything nginx connects to: the port of the peers is the Service's", () => {
     const { service } = parse(chart("values.yaml")) as { service: { port: number } };
     const targets = [...file("nginx/default.conf.template").matchAll(/^\s*proxy_pass (\S+);$/gm)].map(([, target]) => target);
