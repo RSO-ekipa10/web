@@ -511,7 +511,7 @@ describe("the token of a share link", () => {
     cleanup();
     const oidc = createFakeOidc();
     oidc.signinCallback.mockImplementation(() => {
-      oidc.user = Object.assign(user, { state: { returnTo } });
+      oidc.user = Object.assign(user, { state: { returnTo, switchTo: { alias: TENANT_ID, name: "Acme Traders" } } });
       return Promise.resolve(user);
     });
     renderApp({ oidc, path: "/auth/callback?code=abc&state=xyz", router });

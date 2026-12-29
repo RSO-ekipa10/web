@@ -1,4 +1,7 @@
 {{- if .Values.networkPolicy.enabled }}
+# In: the API gateway, its own Pods and the smoke test. Out: its own Pods and DNS alone, since nginx only serves files; a Pod
+# somebody has taken over reaches neither the other services nor the metadata address of the machine, which hands out the
+# machine's own token. The smoke test asks the Service from outside, so the policy leaves its Pod out.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -9,7 +12,9 @@ spec:
   podSelector:
     matchLabels:
       {{- include "web.selectorLabels" . | nindent 6 }}
-  policyTypes: ["Ingress"]
+    matchExpressions:
+      - { key: app.kubernetes.io/component, operator: NotIn, values: [smoke-test] }
+  policyTypes: ["Ingress", "Egress"]
   ingress:
     - ports:
         - { port: http, protocol: TCP }
@@ -28,4 +33,20 @@ spec:
             matchLabels:
               app.kubernetes.io/component: smoke-test
               app.kubernetes.io/instance: {{ .Release.Name }}
+  egress:
+    # The files of another version, asked for during an update.
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "web.selectorLabels" . | nindent 14 }}
+      ports:
+        - { port: {{ .Values.service.port }}, protocol: TCP }
+    # DNS, for the name of those Pods.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
 {{- end }}

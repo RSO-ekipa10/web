@@ -9,8 +9,8 @@ export const SHORT_PAUSES_MS = [1_000, 3_000];
  */
 export const LONG_PAUSES_MS = [1_000, 3_000, 8_000, 15_000, 20_000];
 
-// OAuth's own words for "not now"; every other error it names is a no.
-const PASSING = new Set(["temporarily_unavailable", "server_error"]);
+// OAuth's own words for "not now", and Keycloak's while its database is away; every other error it names is a no.
+const PASSING = new Set(["temporarily_unavailable", "server_error", "unknown_error"]);
 
 /**
  * Whether the identity provider refused: the session is over and asking again cannot change it. No answer, a gateway's

@@ -60,11 +60,8 @@ function sitePath(name: string, value: string): string {
   return value;
 }
 
-/** Either a path on this origin or another origin; "" keeps the calls here. */
-function apiPrefix(value: string | undefined): string {
-  if (value === undefined) return "";
-  return value.startsWith("/") ? withoutTrailingSlashes(sitePath("apiBase", value)) : absoluteAddress("apiBase", value);
-}
+/** Only of this origin: connect-src in the page's policy names no other one for the API. */
+const apiPrefix = (value: string | undefined): string => (value === undefined ? "" : withoutTrailingSlashes(sitePath("apiBase", value)));
 
 export function parseConfig(raw: unknown): AppConfig {
   if (!isSettings(raw)) throw new ConfigError("config.json must hold one JSON object");

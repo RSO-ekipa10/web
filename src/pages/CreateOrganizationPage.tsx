@@ -1,12 +1,15 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { useApi } from "../api/ApiContext";
 import { ApiError } from "../api/errors";
-import { createTenant, SLUG_PATTERN, TENANT_NAME_MAX } from "../api/tenants";
+import { createTenant, listAllMyOrganizations, SLUG_PATTERN, TENANT_NAME_MAX } from "../api/tenants";
+import type { MyOrganization } from "../api/tenants";
+import { ChangeProblem } from "../components/ChangeProblem";
 import { Field } from "../components/Field";
-import { ProblemDisplay } from "../components/ProblemDisplay";
 import { StatusMessage } from "../components/StatusMessage";
+import { useLostTries } from "../lib/lost-tries";
+import type { ChangeFailure } from "../lib/lost-tries";
 import type { JoinedState } from "../organizations/joined";
 import { useOrganizations } from "../organizations/OrganizationsContext";
 
@@ -25,9 +28,20 @@ export function slugFrom(name: string): string {
     .replace(/-+$/, "");
 }
 
+interface Failure extends ChangeFailure {
+  /** The user's organization that had the slug before. */
+  taken?: MyOrganization;
+  /** The memberships were read after the lost answer, and the organization is not among them. */
+  notThere: boolean;
+}
+
+/** Refusals a repeat gets because the first try went through after all. */
+const REPEATED: ReadonlySet<string | null> = new Set(["slug_taken", "tenant_limit_reached"]);
+
 /** What the user can do about a refusal; the service's own words, and the wait of a Retry-After, say what happened. */
-function adviceFor(error: unknown): string | null {
-  if (!(error instanceof ApiError)) return null;
+function adviceFor({ error, unknown, taken }: Failure): string | null {
+  if (unknown || !(error instanceof ApiError)) return null;
+  if (taken && error.code === "slug_taken") return `Your organization ${taken.name} has this slug. Pick another slug, or switch to ${taken.name} on your profile.`;
   switch (error.code) {
     case "email_not_verified":
       return "Open the link in the verification e-mail, then sign out and sign in again.";
@@ -45,17 +59,23 @@ function adviceFor(error: unknown): string | null {
 /**
  * Any signed-in user creates an organization and is its tenant admin at once (POST /v1/tenants). As after a join, the
  * profile page then waits until the identity provider has the membership and moves the session into it.
+ *
+ * The request has no Idempotency-Key, but a slug exists once: after a lost answer the memberships tell whether the
+ * organization is there, and a repeat with the same slug never makes a second one.
  */
 export function CreateOrganizationPage() {
   const api = useApi();
   const navigate = useNavigate();
-  const { handOver } = useOrganizations();
+  const { organizations, loading, error: listError, handOver } = useOrganizations();
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [slugEdited, setSlugEdited] = useState(false);
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<unknown>(null);
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const tries = useLostTries();
+  // The memberships from before the first try with a slug: what has it later and is not among them came from that try.
+  const firstTry = useRef<{ slug: string; before: ReadonlySet<string> | null } | null>(null);
 
   const trimmedName = name.trim();
   const nameError = trimmedName.length === 0 || trimmedName.length > TENANT_NAME_MAX ? NAME_ERROR : null;
@@ -72,18 +92,32 @@ export function CreateOrganizationPage() {
     setFailure(null);
     if (nameError || slugError) return;
     setBusy(true);
+    if (firstTry.current?.slug !== slug) {
+      firstTry.current = { slug, before: loading || listError ? null : new Set(organizations.map((organization) => organization.tenantId)) };
+    }
+    const { before } = firstTry.current;
+    const goOn = (joined: JoinedState) => {
+      handOver();
+      void navigate("/profile", { state: { joined } });
+    };
     try {
       const { tenant, membership } = await createTenant(api, { name: trimmedName, slug });
-      handOver();
-      const joined: JoinedState = { role: membership.role, tenantId: tenant.id, created: tenant.name, already: false };
-      void navigate("/profile", { state: { joined } });
+      goOn({ role: membership.role, tenantId: tenant.id, created: tenant.name, already: false });
     } catch (error) {
-      setFailure(error);
+      const failed = tries.failed(slug, error);
+      const mine = failed.unknown || (error instanceof ApiError && REPEATED.has(error.code)) ? await listAllMyOrganizations(api).catch(() => null) : null;
+      const own = mine?.organizations.find((organization) => organization.slug === slug);
+      if (own && !before?.has(own.tenantId)) {
+        // Without the memberships from before nobody can tell a new organization from an old one, so nothing is claimed.
+        goOn({ role: own.role, tenantId: own.tenantId, ...(before ? { created: own.name, already: false } : {}) });
+        return;
+      }
+      setFailure({ ...failed, notThere: mine !== null, ...(own ? { taken: own } : {}) });
       setBusy(false);
     }
   }
 
-  const advice = adviceFor(failure);
+  const advice = failure && adviceFor(failure);
   return (
     <section className="content-narrow">
       <h1>New organization</h1>
@@ -114,7 +148,14 @@ export function CreateOrganizationPage() {
         </button>
       </form>
       {busy ? <StatusMessage>Creating the organization...</StatusMessage> : null}
-      {failure ? <ProblemDisplay error={failure} heading="The organization was not created" /> : null}
+      {failure ? (
+        <ChangeProblem
+          failure={failure}
+          refused="The organization was not created"
+          done="the organization was created"
+          again={`${failure.notThere ? "Your organizations do not show it so far. " : ""}Press the button again with the same slug: a slug can be used once, so this never makes a second one.`}
+        />
+      ) : null}
       {advice ? <p>{advice}</p> : null}
     </section>
   );

@@ -8,10 +8,12 @@ import type { Deposit } from "../../api/payments";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
 import { useConfig } from "../../config/ConfigContext";
+import { describeWait } from "../../lib/format";
 import { goToExternal, isSafeCheckoutUrl } from "../../lib/navigation";
 import { useIdempotencyKey } from "../../lib/use-idempotency-key";
 import { useCurrentSuspended } from "../../organizations/OrganizationsContext";
 import { AMOUNT_RULE, AmountField, parseAmount } from "./AmountField";
+import { TooManyDeposits } from "./TooManyDeposits";
 
 type Phase = "idle" | "sending" | "leaving";
 
@@ -83,7 +85,13 @@ export function DepositForm() {
   }
 
   const busy = phase !== "idle";
-  const paused = failure?.error instanceof ApiError && failure.error.code === "deposits_paused";
+  const refusal = failure?.error instanceof ApiError ? failure.error.code : null;
+  const paused = refusal === "deposits_paused";
+  const tooMany = refusal === "too_many_open_deposits";
+  const dayUsedUp = refusal === "too_many_deposits";
+  // payments has stored it by then: it waits for the provider and takes one of the user's open places.
+  const waiting = failure?.error instanceof ApiError && refusal === "provider_unavailable" ? failure.error : null;
+  const soon = waiting?.retryAfterSeconds == null ? "in a moment" : `in ${describeWait(waiting.retryAfterSeconds)}`;
   const changeAmount = (value: string) => {
     setAmountText(value);
     setFieldError(null);
@@ -106,10 +114,18 @@ export function DepositForm() {
           heading="It is not known yet whether the deposit was started"
           advice="You were not charged: you pay only on the payment page. Press the button again with the same amount, and the same deposit goes on."
         />
+      ) : waiting ? (
+        <ProblemDisplay
+          error={waiting}
+          heading="The deposit waits for the payment provider"
+          showTitle={false}
+          advice={`You were not charged. Press the button again ${soon} with the same amount, and the same deposit goes on; another amount would start another one.`}
+        />
       ) : failure ? (
-        <ProblemDisplay error={failure.error} heading="The deposit was not started" showTitle={!paused} />
+        <ProblemDisplay error={failure.error} heading="The deposit was not started" showTitle={!paused && !tooMany && !dayUsedUp} />
       ) : null}
       {paused ? <p>You were not charged. Deposits you have already started go on.</p> : null}
+      {tooMany ? <TooManyDeposits /> : null}
     </form>
   );
 }

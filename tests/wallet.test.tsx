@@ -2,7 +2,7 @@ import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { AMOUNT_MAX, PENDING_DEPOSIT_KEY, recallDeposit } from "../src/api/payments";
+import { AMOUNT_MAX, PENDING_DEPOSIT_KEY, recallDeposit, rememberDeposit } from "../src/api/payments";
 import { goToExternal } from "../src/lib/navigation";
 import { DEPOSIT_POLL_MAX, DEPOSIT_POLL_MS } from "../src/pages/wallet/DepositReturnPage";
 import { WITHDRAWAL_POLL_MAX, WITHDRAWAL_POLL_MS } from "../src/pages/wallet/WithdrawalProgress";
@@ -174,11 +174,23 @@ describe("deposit", () => {
     renderApp({ user: traderOidc(), path: "/wallet" });
 
     await startDeposit("300");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Try again in about 9 seconds.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Press the button again in about 9 seconds with the same amount");
     await typing().click(screen.getByRole("button", { name: "Go to payment" }));
 
     await waitFor(() => expect(goToExternal).toHaveBeenCalled());
     expect(keys).toEqual([keys[0], keys[0]]);
+  });
+
+  it("says that a deposit waits while the provider is away: payments has it, and the same amount goes on with it", async () => {
+    server.use(contractHandler("createDeposit", () => unavailable("provider_unavailable")));
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await startDeposit("300");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The deposit waits for the payment provider");
+    expect(alert).toHaveTextContent("You were not charged.");
+    expect(alert).toHaveTextContent("with the same amount, and the same deposit goes on");
+    expect(alert).not.toHaveTextContent("not started");
   });
 
   it("says that deposits are paused, and that the ones under way are not", async () => {
@@ -193,6 +205,65 @@ describe("deposit", () => {
     expect(alert).not.toHaveTextContent("Service Unavailable");
     expect(screen.getByText("You were not charged. Deposits you have already started go on.")).toBeInTheDocument();
     expect(goToExternal).not.toHaveBeenCalled();
+  });
+
+  it("says how long to wait when the day is used up", async () => {
+    const dayUsedUp = problem(429, "Too Many Requests", { code: "too_many_deposits", detail: "The user has made too many deposits in the last 24 hours; try again later" });
+    server.use(contractHandler("createDeposit", () => reply(429, dayUsedUp, { headers: { "Retry-After": "30600" } })));
+    renderApp({ user: traderOidc(), path: "/wallet" });
+    await startDeposit("300");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The deposit was not started");
+    expect(alert).toHaveTextContent("too many deposits in the last 24 hours");
+    expect(alert).toHaveTextContent("Try again in about 9 hours");
+    expect(alert).not.toHaveTextContent("Too Many Requests");
+  });
+
+  describe("with too many open ones", () => {
+    const tooMany = () =>
+      contractHandler("createDeposit", () =>
+        reply(409, problem(409, "Conflict", { code: "too_many_open_deposits", detail: "The user has too many deposits that are not paid yet: pay or cancel one, or wait until they expire" })),
+      );
+
+    it("leaves the way out to the service when the organization's limit is reached: the user may have none to pay", async () => {
+      const detail = "The organization has too many deposits that are not paid yet; try again once some are paid or expire";
+      server.use(contractHandler("createDeposit", () => reply(409, problem(409, "Conflict", { code: "too_many_open_deposits", detail }))));
+      renderApp({ user: traderOidc(), path: "/wallet" });
+      await startDeposit("300");
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+      expect(screen.queryByText(/pay or cancel/i)).not.toBeInTheDocument();
+    });
+
+    it("says how to get on, and leads to the one this tab started last", async () => {
+      rememberDeposit(deposit().id);
+      server.use(tooMany(), contractHandler("getDeposit", () => reply(200, deposit())));
+      renderApp({ user: traderOidc(), path: "/wallet" });
+      await startDeposit("300");
+
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("The deposit was not started");
+      expect(alert).not.toHaveTextContent("Conflict");
+      expect(screen.getByText(/ends by itself after 30 minutes/)).toBeInTheDocument();
+      expect(await screen.findByRole("link", { name: "Go on with the deposit of 1,250 credits (EUR 12.50)" })).toHaveAttribute("href", CHECKOUT_URL);
+    });
+
+    it.each([
+      ["is over", () => reply(200, deposit({ status: "succeeded" }))],
+      ["has no payment page yet", () => reply(200, deposit({ checkoutUrl: null }))],
+      ["has an address the app does not open", () => reply(200, deposit({ checkoutUrl: "javascript:alert(1)" }))],
+      ["belongs to another organization", () => reply(404, problem(404, "Not Found", { code: "deposit_not_found" }))],
+    ])("shows no link when that one %s", async (_case, answer) => {
+      const read = vi.fn(answer);
+      rememberDeposit(deposit().id);
+      server.use(tooMany(), contractHandler("getDeposit", read));
+      renderApp({ user: traderOidc(), path: "/wallet" });
+      await startDeposit("300");
+      expect(await screen.findByText(/ends by itself after 30 minutes/)).toBeInTheDocument();
+      await waitFor(() => expect(read).toHaveBeenCalled());
+      expect(screen.queryByRole("link", { name: /Go on with the deposit/ })).not.toBeInTheDocument();
+    });
   });
 
   it("sends the same key again when the gateway stopped waiting for the first answer", async () => {
@@ -499,6 +570,19 @@ describe("withdrawal", () => {
     expect(await screen.findByText("Paid out: 500 credits (EUR 5.00).")).toBeInTheDocument();
     expect(keys).toHaveLength(2);
     expect(keys[1]).not.toBe(keys[0]);
+  });
+
+  it("says how long to wait when the day is used up", async () => {
+    const dayUsedUp = problem(429, "Too Many Requests", { code: "too_many_withdrawals", detail: "The user has made too many withdrawals in the last 24 hours; try again later" });
+    server.use(contractHandler("createWithdrawal", () => reply(429, dayUsedUp, { headers: { "Retry-After": "600" } })));
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    await withdraw("500");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The withdrawal was not made");
+    expect(alert).toHaveTextContent("too many withdrawals in the last 24 hours");
+    expect(alert).toHaveTextContent("Try again in about 10 minutes");
+    expect(alert).not.toHaveTextContent("Too Many Requests");
   });
 
   it("says that withdrawals are paused, and tries again with the same key", async () => {

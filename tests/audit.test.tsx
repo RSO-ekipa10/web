@@ -1,8 +1,8 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { auditQuery, narrows, NO_FILTERS } from "../src/api/audit";
-import type { AuditEntry } from "../src/api/audit";
+import type { AuditEntry, VerifyResult } from "../src/api/audit";
 import { formatDateTime } from "../src/lib/format";
 import { readFilters, typesOf } from "../src/pages/audit/AuditFilterForm";
 import type { FilterValues } from "../src/pages/audit/AuditFilterForm";
@@ -327,7 +327,7 @@ describe("the check of the audit log's chain", () => {
   const check = () => screen.findByRole("button", { name: "Check the log" });
 
   /** A check whose answer waits until the test lets it go. */
-  function slowCheck(result: { valid: boolean; entries: number; brokenAtSeq: number | null }) {
+  function slowCheck(result: VerifyResult) {
     const queries: string[][] = [];
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => {
@@ -344,7 +344,7 @@ describe("the check of the audit log's chain", () => {
   }
 
   it("asks only on request, and says that the log is intact and how many entries were read", async () => {
-    const slow = slowCheck({ valid: true, entries: 1204, brokenAtSeq: null });
+    const slow = slowCheck({ valid: true, entries: 1204, brokenAtSeq: null, next: null });
     openLog();
     const button = await check();
     expect(slow.queries).toEqual([]);
@@ -364,7 +364,7 @@ describe("the check of the audit log's chain", () => {
   });
 
   it("leaves the focus where the admin moved it while the check ran", async () => {
-    const slow = slowCheck({ valid: true, entries: 3, brokenAtSeq: null });
+    const slow = slowCheck({ valid: true, entries: 3, brokenAtSeq: null, next: null });
     openLog();
     const user = typing();
     await user.click(await check());
@@ -380,14 +380,14 @@ describe("the check of the audit log's chain", () => {
     [1, "The log is intact: 1 entry checked, each chained to the one before."],
     [0, "Nothing to check yet: the log has no entries."],
   ])("counts %i entries in words", async (entries, words) => {
-    server.use(contractHandler("verifyAuditChain", () => reply(200, { valid: true, entries, brokenAtSeq: null })));
+    server.use(contractHandler("verifyAuditChain", () => reply(200, { valid: true, entries, brokenAtSeq: null, next: null })));
     openLog();
     await typing().click(await check());
     expect(await screen.findByText(words)).toBeInTheDocument();
   });
 
   it("names the first entry of a broken log", async () => {
-    server.use(contractHandler("verifyAuditChain", () => reply(200, { valid: false, entries: 12, brokenAtSeq: 9 })));
+    server.use(contractHandler("verifyAuditChain", () => reply(200, { valid: false, entries: 12, brokenAtSeq: 9, next: null })));
     openLog();
     await typing().click(await check());
 
@@ -399,7 +399,7 @@ describe("the check of the audit log's chain", () => {
   });
 
   it("says that the log is broken even when the service names no entry", async () => {
-    server.use(contractHandler("verifyAuditChain", () => reply(200, { valid: false, entries: 1, brokenAtSeq: null })));
+    server.use(contractHandler("verifyAuditChain", () => reply(200, { valid: false, entries: 1, brokenAtSeq: null, next: null })));
     openLog();
     await typing().click(await check());
 
@@ -410,7 +410,7 @@ describe("the check of the audit log's chain", () => {
 
   it("gives the wait when audit runs as many checks as it allows, and checks on the next press", async () => {
     let busy = true;
-    server.use(contractHandler("verifyAuditChain", () => (busy ? unavailable("verify_busy", 20) : reply(200, { valid: true, entries: 3, brokenAtSeq: null }))));
+    server.use(contractHandler("verifyAuditChain", () => (busy ? unavailable("verify_busy", 20) : reply(200, { valid: true, entries: 3, brokenAtSeq: null, next: null }))));
     openLog();
     const user = typing();
     await user.click(await check());
@@ -428,11 +428,96 @@ describe("the check of the audit log's chain", () => {
     expect(screen.queryByText(/yours did not start/)).not.toBeInTheDocument();
   });
 
+  describe("of a long log", () => {
+    const hashAt = (seq: number) => String(seq / 100_000).repeat(64);
+    /** A log of three pieces: 100,000 entries, as many again and 5 more. The pieces after the first wait for `held`. */
+    function longLog(broken: Partial<VerifyResult> = {}) {
+      const log = { asked: [] as string[], held: null as Promise<void> | null, answer: null as (() => Response) | null };
+      server.use(
+        contractHandler("verifyAuditChain", async ({ query }) => {
+          const after = Number(query.get("after") ?? 0);
+          log.asked.push(`${after} ${query.get("hash") ?? "-"}`);
+          if (after > 0) await log.held;
+          if (log.answer) return log.answer();
+          const last = after === 200_000;
+          const end = after + 100_000;
+          return reply(200, { valid: true, entries: last ? 5 : 100_000, brokenAtSeq: null, next: last ? null : { after: end, hash: hashAt(end) }, ...(after === 100_000 ? broken : {}) });
+        }),
+      );
+      return log;
+    }
+    /** Starts the check, and holds the second piece until release(). */
+    async function upToTheSecondPiece(log: ReturnType<typeof longLog>) {
+      let release: () => void = () => undefined;
+      log.held = new Promise((resolve) => (release = resolve));
+      openLog();
+      await typing().click(await check());
+      expect(await screen.findByText("Checking every entry... The first 100,000 entries are in order.")).toBeInTheDocument();
+      return () => release();
+    }
+
+    it("goes on piece by piece, says how far it is and adds the pieces up", async () => {
+      const log = longLog();
+      const release = await upToTheSecondPiece(log);
+      release();
+      expect(await screen.findByText("The log is intact: 200,005 entries checked, each chained to the one before.")).toBeInTheDocument();
+      expect(log.asked).toEqual(["0 -", `100000 ${hashAt(100_000)}`, `200000 ${hashAt(200_000)}`]);
+    });
+
+    it("ends at the first piece that is broken", async () => {
+      const log = longLog({ valid: false, brokenAtSeq: 150_000 });
+      openLog();
+      await typing().click(await check());
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("The first entry that does not fit is number 150000");
+      expect(alert).toHaveTextContent("200,000 entries read.");
+      expect(log.asked).toHaveLength(2);
+    });
+
+    it("can be stopped, and goes on from there", async () => {
+      const log = longLog();
+      const release = await upToTheSecondPiece(log);
+      await typing().click(screen.getByRole("button", { name: "Stop" }));
+      expect(await screen.findByText("The check was stopped. The first 100,000 entries are in order; the rest was not read.")).toBeInTheDocument();
+      expect(await check()).toHaveFocus();
+      release();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(log.asked).toHaveLength(2);
+
+      await typing().click(screen.getByRole("button", { name: "Go on" }));
+      expect(await screen.findByText(/^The log is intact: 200,005 entries checked/)).toBeInTheDocument();
+      expect(log.asked.slice(2)).toEqual([`100000 ${hashAt(100_000)}`, `200000 ${hashAt(200_000)}`]);
+    });
+
+    it("keeps what it has when a later piece fails", async () => {
+      const log = longLog();
+      const release = await upToTheSecondPiece(log);
+      log.answer = () => unavailable("verify_busy", 20);
+      release();
+      expect(await screen.findByRole("alert")).toHaveTextContent("Try again in about 20 seconds.");
+      expect(screen.getByText("The first 100,000 entries are in order; the rest was not read.")).toBeInTheDocument();
+      expect(screen.queryByText(/yours did not start/)).not.toBeInTheDocument();
+      log.answer = null;
+      await typing().click(screen.getByRole("button", { name: "Go on" }));
+      expect(await screen.findByText(/^The log is intact: 200,005 entries checked/)).toBeInTheDocument();
+    });
+
+    it("ends when the admin leaves the page", async () => {
+      const log = longLog();
+      const release = await upToTheSecondPiece(log);
+      await typing().click(screen.getByRole("link", { name: "Profile" }));
+      await screen.findByRole("heading", { level: 1, name: "Profile" });
+      release();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(log.asked).toHaveLength(2);
+    });
+  });
+
   it("shows any other refusal in the service's words, and drops the last result for a new check", async () => {
     let allowed = true;
     server.use(
       contractHandler("verifyAuditChain", () =>
-        allowed ? reply(200, { valid: true, entries: 3, brokenAtSeq: null }) : reply(403, problem(403, "Forbidden", { code: "forbidden", detail: "The role tenant-admin is needed." })),
+        allowed ? reply(200, { valid: true, entries: 3, brokenAtSeq: null, next: null }) : reply(403, problem(403, "Forbidden", { code: "forbidden", detail: "The role tenant-admin is needed." })),
       ),
     );
     openLog();

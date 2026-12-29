@@ -202,6 +202,49 @@ describe("running a market", () => {
     expect(screen.queryByRole("button", { name: "Open the market" })).not.toBeInTheDocument();
   });
 
+  it("offers no opening of a draft whose close time has passed", async () => {
+    marketReads(draft({ closeTime: PAST }));
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    const region = await actions();
+    expect(within(region).getByText(/The close time of this draft has passed, so it can no longer be opened\./)).toBeInTheDocument();
+    expect(within(region).getByRole("link", { name: "markets" })).toHaveAttribute("href", "/markets");
+    expect(screen.queryByRole("button", { name: "Open the market" })).not.toBeInTheDocument();
+    expect(screen.getByText(/^Was to close /)).toBeInTheDocument();
+  });
+
+  it("explains a draft whose close time came while the page was open", async () => {
+    marketReads(draft());
+    const refusal = problem(400, "Bad Request", {
+      code: "validation_failed",
+      detail: "Some fields of the request are not acceptable",
+      errors: [{ field: "closeTime", message: "The closeTime of this market has passed, so it can no longer be opened" }],
+    });
+    server.use(contractHandler("openMarket", () => reply(400, refusal)));
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    const user = typing();
+
+    await user.click(within(await actions()).getByRole("button", { name: "Open the market" }));
+    await user.click(screen.getByRole("button", { name: "Open it" }));
+
+    expect(await screen.findByText("The market was not opened")).toBeInTheDocument();
+    expect(screen.getByText(/The closeTime of this market has passed, so it can no longer be opened/)).toBeInTheDocument();
+    expect(screen.getByText("Nothing was taken from your balance.")).toBeInTheDocument();
+  });
+
+  it("asks nobody to open a draft again whose funding was refused after its close time", async () => {
+    useFakeClock();
+    const soon = new Date(Date.now() + 60_000).toISOString();
+    marketReads(market({ status: "opening", openedAt: null, closeTime: soon }), draft({ version: 3, closeTime: PAST }));
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    expect(await screen.findByText(/Trading is taking the funding/)).toBeInTheDocument();
+
+    await act(() => vi.advanceTimersByTimeAsync(OPENING_POLL_MS));
+
+    expect(await screen.findByText(/^Trading did not take the funding/)).toBeInTheDocument();
+    expect(screen.getByText(/The close time of this draft has passed/)).toBeInTheDocument();
+    expect(screen.queryByText(/open it again/)).not.toBeInTheDocument();
+  });
+
   it("follows an opening whose funding is still under way until the market is open", async () => {
     useFakeClock();
     const reads = marketReads(draft(), market({ status: "opening" }), market());
@@ -217,6 +260,64 @@ describe("running a market", () => {
     await act(() => vi.advanceTimersByTimeAsync(OPENING_POLL_MS));
     expect(await screen.findByRole("button", { name: "Close trading" })).toBeInTheDocument();
     expect(reads()).toBe(3);
+  });
+
+  it("says so when trading refuses the funding after all, until the market is opened again", async () => {
+    useFakeClock();
+    const opening = market({ status: "opening", openedAt: null });
+    marketReads(draft(), opening, draft({ version: 3 }));
+    server.use(contractHandler("openMarket", () => reply(202, opening)));
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    const user = typing();
+    const open = async () => {
+      await user.click(within(await actions()).getByRole("button", { name: "Open the market" }));
+      await user.click(screen.getByRole("button", { name: "Open it" }));
+    };
+
+    await open();
+    expect(await screen.findByText(/Trading is taking the funding/)).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(OPENING_POLL_MS));
+    await act(() => vi.advanceTimersByTimeAsync(OPENING_POLL_MS));
+    const said = /Trading did not take the funding, so the market is a draft again and nothing was taken from the balance\. .* at least 1,000 credits/;
+    expect(await screen.findByText(said)).toHaveAttribute("role", "status");
+
+    server.use(contractHandler("openMarket", () => reply(202, market({ status: "opening", openedAt: null, version: 4 }))));
+    await open();
+    await waitFor(() => expect(screen.queryByText(said)).not.toBeInTheDocument());
+  });
+
+  it("does not go back to an older state when a slow read ends after an action", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let reads = 0;
+    let closings = 0;
+    server.use(
+      contractHandler("getMarket", async () => {
+        reads += 1;
+        if (reads === 2) await held;
+        return reply(200, market());
+      }),
+      http.post(`*/v1/markets/${MARKET_ID}/close`, () =>
+        ++closings === 1 ? new HttpResponse(null, { status: 504 }) : HttpResponse.json(market({ status: "closed", closedAt: "2027-03-31T12:00:00Z", version: 3 })),
+      ),
+    );
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    const user = typing();
+    const close = async () => {
+      await user.click(within(await actions()).getByRole("button", { name: "Close trading" }));
+      await user.click(within(screen.getByRole("group", { name: "Confirm" })).getByRole("button", { name: /close/i }));
+    };
+
+    await close();
+    await waitFor(() => expect(reads).toBe(2));
+    await close();
+    await waitFor(() => expect(details("Status")).toBe("Closed"));
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(details("Status")).toBe("Closed");
+    expect(screen.queryByRole("button", { name: "Close trading" })).not.toBeInTheDocument();
   });
 
   it("keeps checking an opening that takes long, more slowly after the first minute, also after a failed read", async () => {

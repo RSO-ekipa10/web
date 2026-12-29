@@ -189,6 +189,30 @@ describe("making a link", () => {
     await waitFor(() => expect(lists()).toBe(2));
   });
 
+  it("says how to make room for one more link", async () => {
+    const detail = "You already have 20 active links to this market; revoke one to make another";
+    showMarket();
+    linksAre();
+    server.use(contractHandler("createShareLink", () => reply(409, problem(409, "Conflict", { code: "too_many_share_links", detail }))));
+    renderApp({ user: traderOidc(), path: PATH });
+    await openLinks();
+    await make();
+    expect(await screen.findByText(detail)).toBeInTheDocument();
+  });
+
+  it("says when the next link can be made after a day's worth of them", async () => {
+    const detail = "You have made 50 share links in the last 24 hours; try again later";
+    showMarket();
+    linksAre();
+    const usedUp = problem(429, "Too Many Requests", { code: "share_link_limit_reached", detail });
+    server.use(contractHandler("createShareLink", () => reply(429, usedUp, { headers: { "Retry-After": "30600" } })));
+    renderApp({ user: traderOidc(), path: PATH });
+    await openLinks();
+    await make();
+    expect(await screen.findByText(detail)).toBeInTheDocument();
+    expect(screen.getByText("Try again in about 9 hours.")).toBeInTheDocument();
+  });
+
   it("makes no link in a suspended organization but still revokes one", async () => {
     server.use(
       contractHandler("getMe", () => reply(200, me({ tenantStatus: "suspended" }))),
@@ -315,15 +339,18 @@ describe("the links made so far", () => {
     expect((await rows())[0]).toHaveFocus();
   });
 
-  it("says why a link was not revoked and offers it again", async () => {
+  it.each([
+    ["tenant_not_ready", "The link was not revoked"],
+    ["database_unavailable", "It is not known yet whether the link was revoked"],
+  ])("says what is known after a revocation failed with %s, and offers it again", async (code, said) => {
     showMarket();
     linksAre(shareLink());
-    server.use(contractHandler("revokeShareLink", () => unavailable("database_unavailable")));
+    server.use(contractHandler("revokeShareLink", () => unavailable(code)));
     renderApp({ user: traderOidc(), path: PATH });
     await openLinks();
     await typing().click(await screen.findByRole("button", { name: "Revoke" }));
     await typing().click(screen.getByRole("button", { name: "Revoke the link" }));
-    expect(await screen.findByText("The link was not revoked")).toBeInTheDocument();
+    expect(await screen.findByText(said)).toBeInTheDocument();
     expect(screen.getByText("Active")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Revoke" })).toHaveFocus();
   });

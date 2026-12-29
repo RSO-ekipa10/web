@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { Link } from "react-router";
 import { useApi } from "../../api/ApiContext";
-import { ApiError, isOutcomeUnknown } from "../../api/errors";
+import { ApiError } from "../../api/errors";
 import { closeMarket, openMarket, resolveMarket } from "../../api/markets";
 import type { Market, MarketStatus, Outcome } from "../../api/markets";
 import { useBalanceSignal } from "../../components/BalanceContext";
@@ -10,8 +10,10 @@ import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
 import { focusLost } from "../../lib/focus";
 import { formatCredits } from "../../lib/format";
+import { useLostTries } from "../../lib/lost-tries";
+import type { ChangeFailure } from "../../lib/lost-tries";
 import { useCurrentSuspended } from "../../organizations/OrganizationsContext";
-import { MARKET_STATUS_LABELS, tradingEnded } from "./wording";
+import { MARKET_STATUS_LABELS, openedTooLate, tradingEnded } from "./wording";
 
 type Action = { kind: "open" } | { kind: "close" } | { kind: "resolve"; outcome: Outcome };
 
@@ -53,6 +55,9 @@ function adviceFor(action: Action, error: unknown) {
       );
     case "funding_rejected":
       return "Trading refused the funding and took nothing; the market is a draft again.";
+    case "validation_failed":
+      // The close time came while the page was open; the problem names the field.
+      return action.kind === "open" ? "Nothing was taken from your balance." : null;
     case "invalid_state":
       return "The market changed meanwhile; the page now shows where it stands.";
     case "tenant_suspended":
@@ -91,8 +96,9 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
   const [busy, setBusy] = useState(false);
   // The status is the one the action was sent for.
   // `moved`: a repeat after a lost answer found the market in another state, so the first try may well have done it.
-  const [failure, setFailure] = useState<{ action: Action; error: unknown; status: MarketStatus; moved: boolean } | null>(null);
+  const [failure, setFailure] = useState<(ChangeFailure & { action: Action; status: MarketStatus; moved: boolean }) | null>(null);
   const lost = useRef<Action["kind"] | null>(null);
+  const tries = useLostTries();
   // markets refuses every change of a suspended organization's markets.
   const suspended = useCurrentSuspended();
   const section = useRef<HTMLElement>(null);
@@ -122,6 +128,7 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
       const next =
         action.kind === "open" ? await openMarket(api, market.id) : action.kind === "close" ? await closeMarket(api, market.id) : await resolveMarket(api, market.id, action.outcome);
       lost.current = null;
+      tries.settled();
       setAsking(null);
       onChange(next);
       // Opening takes the funding; a resolution pays the winners and sends the creator what is left. Trading applies
@@ -130,10 +137,11 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
     } catch (error) {
       setAsking(null);
       const moved = lost.current === action.kind && error instanceof ApiError && error.code === "invalid_state";
-      setFailure({ action, error, status: market.status, moved });
+      const failed = tries.failed(action.kind, error);
+      setFailure({ ...failed, action, status: market.status, moved });
       // A refusal for the state, a funding that fell back to draft, or an action that may have been done: show what the
       // service has.
-      const unknown = isOutcomeUnknown(error);
+      const { unknown } = failed;
       if (unknown) lost.current = action.kind;
       if (unknown || (error instanceof ApiError && (error.status === 409 || error.status === 502))) onStale();
       if (unknown && action.kind !== "close") refreshUntilChanged();
@@ -148,7 +156,13 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
   };
 
   let buttons = null;
-  if (market.status === "draft") {
+  if (openedTooLate(market)) {
+    buttons = (
+      <p className="hint">
+        The close time of this draft has passed, so it can no longer be opened. Make a new one on the <Link to="/markets">markets</Link> page.
+      </p>
+    );
+  } else if (market.status === "draft") {
     buttons =
       market.createdBy === userId ? (
         <button type="button" className="button" data-action="open" disabled={suspended} onClick={() => ask({ kind: "open" })}>
@@ -180,7 +194,7 @@ export function AdminActions({ market, userId, onChange, onStale }: AdminActions
 
   const overdue = tradingEnded(market);
   const acting = market.status === "open" || market.status === "closed" || (market.status === "draft" && market.createdBy === userId);
-  const unknown = failure !== null && isOutcomeUnknown(failure.error);
+  const unknown = failure?.unknown === true;
   const advice = failure && !unknown && !failure.moved ? adviceFor(failure.action, failure.error) : null;
   const escape = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || busy) return;

@@ -2,11 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { useApi } from "../../api/ApiContext";
 import { LINK_TYPE_LABELS, revokeShareLink } from "../../api/markets";
 import type { ShareLink } from "../../api/markets";
+import { ChangeProblem } from "../../components/ChangeProblem";
 import { ListFooter } from "../../components/ListFooter";
 import { ProblemDisplay } from "../../components/ProblemDisplay";
 import { StatusMessage } from "../../components/StatusMessage";
 import { Time } from "../../components/Time";
 import { focusLost } from "../../lib/focus";
+import { useLostTries } from "../../lib/lost-tries";
+import type { ChangeFailure } from "../../lib/lost-tries";
 import type { PagedList } from "../../lib/use-paged-list";
 
 const STATUS: Record<ShareLink["status"], { label: string; pill: string }> = {
@@ -91,11 +94,12 @@ interface LinkRowProps {
   onRevoked: () => void;
 }
 
-type Step = { kind: "idle" } | { kind: "asking" } | { kind: "revoking" } | { kind: "failed"; error: unknown };
+type Step = { kind: "idle" } | { kind: "asking" } | { kind: "revoking" } | { kind: "failed"; failure: ChangeFailure };
 
 function LinkRow({ marketId, link, isOwn, onRevoked }: LinkRowProps) {
   const api = useApi();
   const [step, setStep] = useState<Step>({ kind: "idle" });
+  const tries = useLostTries();
   const row = useRef<HTMLTableRowElement>(null);
   const revoke = useRef<HTMLButtonElement>(null);
   const confirm = useRef<HTMLButtonElement>(null);
@@ -116,7 +120,7 @@ function LinkRow({ marketId, link, isOwn, onRevoked }: LinkRowProps) {
       onRevoked();
       setStep({ kind: "idle" });
     } catch (error) {
-      setStep({ kind: "failed", error });
+      setStep({ kind: "failed", failure: tries.failed("revoke", error) });
     }
   }
 
@@ -162,7 +166,7 @@ function LinkRow({ marketId, link, isOwn, onRevoked }: LinkRowProps) {
               </div>
             ) : null}
             {step.kind === "revoking" ? <StatusMessage>Revoking the link...</StatusMessage> : null}
-            {step.kind === "failed" ? <ProblemDisplay error={step.error} heading="The link was not revoked" /> : null}
+            {step.kind === "failed" ? <ChangeProblem failure={step.failure} refused="The link was not revoked" done="the link was revoked" again="Revoke it again to be sure. Doing it twice changes nothing." /> : null}
           </td>
         </tr>
       ) : null}

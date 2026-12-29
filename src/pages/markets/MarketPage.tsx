@@ -22,7 +22,7 @@ import { PricePanel } from "./PricePanel";
 import { useHasOpenTrade } from "./sent-trades";
 import { ShareMarket } from "./ShareMarket";
 import { TradePanel } from "./TradePanel";
-import { marketStatusText, tradingEnded } from "./wording";
+import { marketStatusText, openedTooLate, tradingEnded } from "./wording";
 
 /**
  * While trading funds a market (202, "opening") the page reads it again this often for the first minute, then every
@@ -66,6 +66,16 @@ interface Loaded {
   market: Market | null;
   error: unknown;
   loading: boolean;
+  /** Trading did not take the funding after all: the market was opening and is a draft again. */
+  unfunded: boolean;
+}
+
+/** What a read brings. One that started before an action can end after its answer and has the older state then. */
+function afterRead(previous: Loaded, read: Market): Loaded {
+  const known = previous.market?.id === read.id ? previous.market : null;
+  const market = known !== null && known.version > read.version ? known : read;
+  const unfunded = market.status === "draft" && (known?.status === "opening" || (known?.status === "draft" && previous.unfunded));
+  return { market, error: null, loading: false, unfunded };
 }
 
 /** One market (GET /v1/markets/{id}): what it trades at, a trader's purchases and sales while it is open, a tenant admin's actions. */
@@ -75,7 +85,7 @@ export function MarketPage() {
   const { user } = useAuth();
   const { refresh } = useBalanceSignal();
   const created = (useLocation().state as { created?: boolean } | null)?.created === true;
-  const [loaded, setLoaded] = useState<Loaded>({ market: null, error: null, loading: true });
+  const [loaded, setLoaded] = useState<Loaded>({ market: null, error: null, loading: true, unfunded: false });
   const [round, setRound] = useState(0);
   // With its market: a sequence counts within one market, and the page can move on to another.
   const [traded, setTraded] = useState<{ marketId: string; sequence: number } | null>(null);
@@ -96,7 +106,7 @@ export function MarketPage() {
     const controller = new AbortController();
     getMarket(api, marketId, controller.signal).then(
       (market) => {
-        if (!controller.signal.aborted) setLoaded({ market, error: null, loading: false });
+        if (!controller.signal.aborted) setLoaded((previous) => afterRead(previous, market));
       },
       (error: unknown) => {
         if (!controller.signal.aborted) setLoaded((previous) => ({ ...previous, error, loading: false }));
@@ -132,6 +142,7 @@ export function MarketPage() {
   const isTrader = user?.roles.includes("trader") ?? false;
   // Trading refuses buys and sales from the close time on, even before an admin closes the market.
   const ended = market !== null && tradingEnded(market);
+  const tooLate = market !== null && openedTooLate(market);
   const trading = market !== null && isTrader && market.status === "open" && !ended;
 
   const hasOpenTrade = useHasOpenTrade(market?.id ?? marketId);
@@ -203,15 +214,21 @@ export function MarketPage() {
         {market.status === "open" || market.status === "draft" ? (
           <p className="market-meta">
             <Icon name="clock" />
-            {ended ? "Trading ended" : "Closes"} {formatRelative(market.closeTime)}
+            {ended ? "Trading ended" : tooLate ? "Was to close" : "Closes"} {formatRelative(market.closeTime)}
           </p>
         ) : null}
         {/* Once the market is open its price moves, and the price panel shows it. */}
         {opened ? null : <OddsBar yesMicro={startingPriceMicro(market.startingPrice)} caption="Starting price" />}
       </div>
-      {created && market.status === "draft" ? (
+      {created && market.status === "draft" && !tooLate ? (
         <p className="success" role="status">
           The market is a draft. Open it to fund it from your balance and let the members trade.
+        </p>
+      ) : null}
+      {loaded.unfunded ? (
+        <p className="notice-box" role="status">
+          Trading did not take the funding, so the market is a draft again and nothing was taken from the balance.
+          {tooLate ? null : <> Check that its creator has at least {formatCredits(market.fundingAmount)}, then open it again.</>}
         </p>
       ) : null}
       {error ? <ProblemDisplay error={error} heading="Could not read the market again" /> : null}
@@ -254,7 +271,7 @@ export function MarketPage() {
             <p className="notice">Tenant admins run the organization's markets and do not trade in them.</p>
           ) : null}
           {isAdmin && user ? (
-            <AdminActions market={market} userId={user.id} onChange={(next) => setLoaded({ market: next, error: null, loading: false })} onStale={reload} />
+            <AdminActions market={market} userId={user.id} onChange={(next) => setLoaded({ market: next, error: null, loading: false, unfunded: false })} onStale={reload} />
           ) : null}
           {user ? <ShareMarket key={market.id} market={market} userId={user.id} isAdmin={isAdmin} /> : null}
         </div>

@@ -10,7 +10,8 @@ export const BASE_SCOPE = "openid profile email";
  * The realm's client scope that adds the organization and its groups to the token. Plain, the first sign-in of a member
  * of several organizations names none (the realm asks for the password first) and a second one in the same session
  * shows Keycloak's picker; "chance-organization:<alias>" asks for that one, and a non-member's token names none
- * (organization-switch.ts).
+ * (organization-switch.ts). A session of the plain scope loses its role at the first renewal after the user joins another
+ * organization, so AuthProvider follows it with a sign-in by name.
  */
 export const ORGANIZATION_SCOPE = "chance-organization";
 
@@ -29,6 +30,9 @@ export function scopeFor(alias?: string | null): string {
  * callback, in whichever tab the mail link opened.
  */
 export const SIGN_UP_PROMPT = "create";
+
+/** The "prompt" of a request that must not show a page: the session answers it, or the callback gets login_required. */
+export const SILENT_PROMPT = "none";
 
 // oidc-client-ts 3.5 has no error class for it, only this message; the oidc tests pin it against the library.
 const MISSING_STATE = "No matching state found in storage";
@@ -59,7 +63,7 @@ export type OidcClient = Pick<UserManager, "getUser" | "storeUser" | "signinRedi
  * The tokens and the short-lived login state stay in sessionStorage (ADR-024). No user info call: the ID token has
  * the name, the access token the roles and the tenant.
  *
- * automaticSilentRenew is off on purpose. The realm rotates refresh tokens and refuses a reused one, so the library's
+ * automaticSilentRenew is off on purpose. The realm rotates refresh tokens and takes a used one once more at most, so the library's
  * timer next to a renewal of our own could spend the same refresh token twice. AuthProvider renews on the "expiring"
  * event through the one renewal that every caller shares.
  *

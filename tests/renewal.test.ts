@@ -10,6 +10,7 @@ describe("isRefusal", () => {
     ["a client the realm does not know", new ErrorResponse({ error: "invalid_client" }), true],
     ["a provider that asks to come back", new ErrorResponse({ error: "temporarily_unavailable" }), false],
     ["a provider that failed itself", new ErrorResponse({ error: "server_error" }), false],
+    ["Keycloak without its database", new ErrorResponse({ error: "unknown_error" }), false],
     ["no answer in time", new ErrorTimeout("Network timed out"), false],
     ["no connection", new TypeError("Failed to fetch"), false],
     ["the gateway's error page", new Error("Invalid response Content-Type: text/html"), false],

@@ -13,3 +13,8 @@ export function isSafeCheckoutUrl(value: string): boolean {
 export function goToExternal(url: string): void {
   window.location.assign(url);
 }
+
+/** Loads the page again, for one whose session is another by now. */
+export function reloadPage(): void {
+  window.location.reload();
+}

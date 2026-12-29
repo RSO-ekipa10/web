@@ -101,3 +101,13 @@ export function createFakeOidc(initial: User | null = null) {
 }
 
 export type FakeOidc = ReturnType<typeof createFakeOidc>;
+
+/** The next renewals bring this user, which is stored and announced before the call ends, as the library does. */
+export function renewTo(oidc: FakeOidc, user: User): void {
+  oidc.signinSilent.mockImplementation(async () => {
+    await oidc.getUser();
+    oidc.user = user;
+    oidc.emit.loaded(user);
+    return user;
+  });
+}

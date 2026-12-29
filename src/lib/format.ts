@@ -1,8 +1,10 @@
-/** The wait a Retry-After asks for, in words: "about 30 seconds", "about 2 minutes". */
+/** The wait a Retry-After asks for, in words: "about 30 seconds", "about 2 minutes", "about 16 hours". */
 export function describeWait(seconds: number): string {
   const whole = Math.max(1, Math.ceil(seconds));
   if (whole < 120) return `about ${whole} ${whole === 1 ? "second" : "seconds"}`;
-  return `about ${Math.ceil(whole / 60)} minutes`;
+  if (whole <= 2 * 3600) return `about ${Math.ceil(whole / 60)} minutes`;
+  // A limit that counts a day can ask for one.
+  return `about ${Math.ceil(whole / 3600)} hours`;
 }
 
 /** "1,250 credits". */

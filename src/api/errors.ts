@@ -20,7 +20,7 @@ export interface ApiErrorInit {
  */
 const OPEN_CODES: ReadonlySet<string> = new Set(["internal_error", "database_unavailable", "deposit_busy", "withdrawal_busy"]);
 
-/** The codes of a refusal made before the service looks at the Idempotency-Key. */
+/** The codes of a refusal made before the service looks at the Idempotency-Key, or whether a slug is there already. */
 const EARLY_CODES: ReadonlySet<string> = new Set([
   "unauthorized",
   "forbidden",
@@ -29,6 +29,8 @@ const EARLY_CODES: ReadonlySet<string> = new Set([
   "tenant_not_ready",
   "overloaded",
   "tenant_busy",
+  "tenant_creation_paused",
+  "tenant_creation_busy",
 ]);
 
 /** An answer that is no success, typed. Pages show its title and detail, never the raw body. */

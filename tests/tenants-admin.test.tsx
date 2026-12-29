@@ -1,7 +1,8 @@
+import { http, HttpResponse } from "msw";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Invite } from "../src/api/tenants";
+import type { Invite, OpenInvite } from "../src/api/tenants";
 import { contractHandler, problem, reply, unavailable } from "./support/contract";
 import {
   INVITE_CODE,
@@ -21,8 +22,19 @@ import {
 import { renderApp } from "./support/render";
 import { server } from "./support/server";
 
+const INVITE_ID = "0193f1c6-0d2f-7b54-8e67-5a9c3d1b7f20";
+const OTHER_INVITE_ID = "0193f1c6-0d2f-7b54-8e67-5a9c3d1b7f21";
 const typing = () => userEvent.setup({ delay: null });
-const invite = (overrides: Partial<Invite> = {}): Invite => ({ code: INVITE_CODE, role: "tenant-admin", maxUses: 1, expiresAt: "2026-11-18T10:00:00Z", ...overrides });
+const invite = (overrides: Partial<Invite> = {}): Invite => ({ id: INVITE_ID, code: INVITE_CODE, role: "tenant-admin", maxUses: 1, expiresAt: "2026-11-18T10:00:00Z", ...overrides });
+const openInvite = (overrides: Partial<OpenInvite> = {}): OpenInvite => ({
+  id: INVITE_ID,
+  role: "trader",
+  usesLeft: 7,
+  expiresAt: "2099-01-15T09:35:00Z",
+  createdBy: USER_ID,
+  createdAt: "2026-12-12T09:35:00Z",
+  ...overrides,
+});
 const page = <T,>(items: T[], nextCursor: string | null = null) => reply(200, { items, nextCursor });
 
 beforeEach(() => server.use(...quietHandlers()));
@@ -103,6 +115,16 @@ describe("tenants, for a platform admin", () => {
     expect(within(screen.getByRole("table")).getByText("3")).toBeInTheDocument();
   });
 
+  it("does not say that the status stayed when the answer was lost", async () => {
+    server.use(
+      contractHandler("listTenants", () => page([tenantRow({ status: "suspended", statusVersion: 1, suspendedAt: "2026-11-02T10:00:00Z", suspendedReason: "Spam" })])),
+      http.post(`*/v1/tenants/${TENANT_ID}/reactivate`, () => new HttpResponse(null, { status: 504 })),
+    );
+    renderApp({ user: platformAdminOidc(), path: "/platform/tenants" });
+    await typing().click(await screen.findByRole("button", { name: "Reactivate Acme Traders" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("It is not known yet whether the status was changed");
+  });
+
   it("reactivates a suspended tenant, and shows a refusal in the service's words", async () => {
     let fail = true;
     server.use(
@@ -173,6 +195,116 @@ describe("tenants, for a platform admin", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load more tenants");
     expect(screen.getByRole("rowheader", { name: "Acme Traders acme-traders" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Load more tenants" })).toBeEnabled();
+  });
+});
+
+describe("the open invites, for a tenant admin", () => {
+  const table = () => screen.findByRole("table", { name: "Open invites, oldest first" });
+  const rows = async () =>
+    within(await table())
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => Array.from((row as HTMLTableRowElement).cells, (cell) => cell.textContent));
+  const press = (name: string) => typing().click(screen.getByRole("button", { name }));
+
+  it("are listed page by page with their role, the places left and who made them", async () => {
+    const asked: unknown[] = [];
+    server.use(
+      contractHandler("listInvites", ({ params, query }) => {
+        asked.push([params["id"], query.get("cursor")]);
+        return query.get("cursor") === "i-2" ? page([openInvite({ id: OTHER_INVITE_ID, role: "tenant-admin", usesLeft: 1, createdBy: "someone-else" })]) : page([openInvite()], "i-2");
+      }),
+    );
+    renderApp({ user: tenantAdminOidc(), path: "/organization/invites" });
+    await table();
+    await press("Load more invites");
+    await waitFor(async () => expect(await rows()).toHaveLength(2));
+    expect(await rows()).toEqual([
+      ["Trader", "7", expect.stringContaining("by you"), expect.any(String), "Revoke"],
+      ["Tenant admin", "1", expect.stringContaining("by another tenant admin"), expect.any(String), "Revoke"],
+    ]);
+    expect(asked).toEqual([
+      [TENANT_ID, null],
+      [TENANT_ID, "i-2"],
+    ]);
+  });
+
+  it("are none, or cannot be read, in words", async () => {
+    let reads = 0;
+    server.use(contractHandler("listInvites", () => (++reads === 1 ? unavailable("database_unavailable") : page([]))));
+    renderApp({ user: tenantAdminOidc(), path: "/organization/invites" });
+    expect(await screen.findByText("Could not load the open invites")).toBeInTheDocument();
+    await press("Try again");
+    expect(await screen.findByText("No invite is open.")).toBeInTheDocument();
+  });
+
+  it("can be revoked, each after a question", async () => {
+    const revoked = vi.fn();
+    server.use(
+      contractHandler("listInvites", () => page([openInvite()])),
+      contractHandler("revokeInvite", ({ params }) => {
+        revoked(params);
+        return reply(204, undefined);
+      }),
+    );
+    renderApp({ user: tenantAdminOidc(), path: "/organization/invites" });
+    await table();
+
+    await press("Revoke");
+    expect(screen.getByRole("button", { name: "Revoke the invite" })).toHaveFocus();
+    await press("Keep it");
+    expect(revoked).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Revoke" })).toHaveFocus();
+
+    await press("Revoke");
+    await press("Revoke the invite");
+    expect(await within(await table()).findByText("Revoked")).toBeInTheDocument();
+    expect(revoked).toHaveBeenCalledExactlyOnceWith({ id: TENANT_ID, inviteId: INVITE_ID });
+    expect(screen.queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument();
+    expect(document.activeElement).toHaveRole("row");
+  });
+
+  it.each([
+    ["overloaded", "The invite was not revoked"],
+    ["database_unavailable", "It is not known yet whether the invite was revoked"],
+  ])("stay open when the revocation fails with %s, which can be tried again", async (code, said) => {
+    server.use(
+      contractHandler("listInvites", () => page([openInvite()])),
+      contractHandler("revokeInvite", () => unavailable(code)),
+    );
+    renderApp({ user: tenantAdminOidc(), path: "/organization/invites" });
+    await table();
+    await press("Revoke");
+    await press("Revoke the invite");
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Revoke" })).toBeEnabled();
+  });
+
+  it("are read again after a new one, also when its answer was lost and its code with it", async () => {
+    let creations = 0;
+    server.use(
+      contractHandler("listInvites", () => page([openInvite(), openInvite({ id: OTHER_INVITE_ID, usesLeft: 1 })].slice(0, creations))),
+      http.post(`*/v1/tenants/${TENANT_ID}/invites`, () => (++creations === 1 ? HttpResponse.json(invite(), { status: 201 }) : new HttpResponse(null, { status: 504 }))),
+    );
+    renderApp({ user: tenantAdminOidc(), path: "/organization/invites" });
+    await screen.findByText("No invite is open.");
+    await press("Create invite");
+    await waitFor(async () => expect(await rows()).toHaveLength(1));
+
+    await press("Create invite");
+    expect(await screen.findByText("It is not known yet whether the invite was created")).toBeInTheDocument();
+    expect(screen.queryByText("No invite was created")).not.toBeInTheDocument();
+    await waitFor(async () => expect(await rows()).toHaveLength(2));
+  });
+
+  it("can be revoked while the organization is suspended, since their codes work again after it", async () => {
+    server.use(
+      contractHandler("listMyOrganizations", () => reply(200, { items: [organization({ role: "tenant-admin", status: "suspended" })], nextCursor: null, identityPending: false })),
+      contractHandler("listInvites", () => page([openInvite()])),
+    );
+    renderApp({ user: tenantAdminOidc(), path: "/organization/invites" });
+    expect(await screen.findByText("No new invites while the organization is suspended.")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Revoke" })).toBeEnabled();
   });
 });
 
@@ -381,6 +513,25 @@ describe("members, for a tenant admin", () => {
     expect(alert).toHaveTextContent("The role was not changed");
     expect(alert).toHaveTextContent("A tenant keeps at least one tenant admin.");
     expect(screen.getByLabelText(`Role for ${USER_ID}`)).toHaveValue("tenant-admin");
+  });
+
+  it("does not say that a role stayed when the answer was lost, and keeps the choice to be saved again", async () => {
+    const userId = member().userId;
+    const saved = { tenantId: TENANT_ID, userId, role: "tenant-admin", joinedAt: "2026-11-11T10:00:00Z", updatedAt: "2026-11-11T11:00:00Z" };
+    let changes = 0;
+    server.use(
+      contractHandler("listMembers", ({ query }) => page(query.get("role") === "tenant-admin" ? [member({ userId: USER_ID, role: "tenant-admin" })] : [member()])),
+      http.put(`*/v1/tenants/${TENANT_ID}/members/${userId}/role`, () => (++changes === 1 ? new HttpResponse(null, { status: 504 }) : HttpResponse.json(saved))),
+    );
+    renderApp({ user: tenantAdminOidc(), path: "/organization/members" });
+    await pickRole(userId, "tenant-admin");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("It is not known yet whether the role was changed");
+    expect(alert).toHaveTextContent("Save it again to be sure.");
+    expect(screen.getByLabelText(`Role for ${userId}`)).toHaveValue("tenant-admin");
+    await typing().click(screen.getByRole("button", { name: `Save the role of ${userId}` }));
+    expect(await screen.findByText(/Saved: Tenant admin/)).toBeInTheDocument();
   });
 
   it("keeps the only tenant admin's own role and says how to change it, until another member is tenant admin", async () => {

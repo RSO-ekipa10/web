@@ -13,6 +13,7 @@ const failed = (status: number, code: string | null = null) => new ApiError({ st
 const session = (id: string, tenantId: string | null): AuthContextValue => ({
   status: "authenticated",
   user: { id, username: "ana", name: "Ana Novak", email: null, roles: ["trader"], tenantId },
+  movedFrom: null,
   error: null,
   notice: null,
   login: () => Promise.resolve(),
@@ -71,6 +72,20 @@ describe("the key of an attempt", () => {
       expect(after(failed(504), refusal)).toEqual({ unknown: true, kept: true });
     },
   );
+
+  it.each([
+    ["does not get that far", failed(401, "unauthorized"), true],
+    ["is refused for good", failed(409, "too_many_open_deposits"), false],
+  ])("of a request that waits at the service: a repeat that %s", (_repeat, refusal, kept) => {
+    expect(after(failed(503, "provider_unavailable"), refusal)).toEqual({ unknown: false, kept });
+  });
+
+  it("is not kept for a request that never got that far itself", () => {
+    const { keyFor, done } = form();
+    const first = keyFor("buy:30");
+    done(failed(401, "unauthorized"));
+    expect(keyFor("buy:30")).not.toBe(first);
+  });
 
   it("is settled by a repeat that the service refuses after it found no first try", () => {
     expect(after(failed(504), failed(409, "insufficient_credits"))).toEqual({ unknown: false, kept: false });

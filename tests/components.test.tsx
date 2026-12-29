@@ -65,6 +65,7 @@ describe("ProblemDisplay", () => {
 describe("helpers", () => {
   it("say a wait in words", () => {
     expect([0, 0.2, 1, 45, 119, 150].map(describeWait)).toEqual(["about 1 second", "about 1 second", "about 1 second", "about 45 seconds", "about 119 seconds", "about 3 minutes"]);
+    expect([3600, 7200, 7201, 86_400].map(describeWait)).toEqual(["about 60 minutes", "about 120 minutes", "about 3 hours", "about 24 hours"]);
   });
 
   it("make version 4 UUIDs that differ", () => {

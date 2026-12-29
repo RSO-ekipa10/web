@@ -279,7 +279,8 @@ components:
       in: query
       description: |
         The `tradeSequence` trading answered the caller's order with. Until that trade is included the answer is
-        `409 updating`; ask again shortly.
+        `409 updating`: ask again shortly, give up after a few seconds and read without `afterSequence`. The service
+        cannot tell a trade on its way from one that never arrives.
       schema: {type: integer, minimum: 1, maximum: 9007199254740991}
 
   responses:
@@ -342,7 +343,7 @@ components:
     Updating:
       description: |
         The trade named by `afterSequence` is not included yet (`updating`); `lastTradeSequence` is the newest one that
-        is.
+        is. When it is higher than yours, the price is newer than your trade already: read without `afterSequence`.
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
@@ -357,7 +358,7 @@ components:
     ServiceUnavailable:
       description: |
         Ask again after `Retry-After`. `identity_provider_unavailable`: the signing keys cannot be fetched.
-        `tenant_not_ready`: the tenant is still being set up here, or its schema cannot be upgraded just now.
+        `tenant_not_ready`: the tenant is still being set up here, or its data is not available just now.
         `history_paused`: the history is switched off.
         `database_unavailable`: the database is out of reach or too busy.
       headers:

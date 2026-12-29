@@ -73,15 +73,25 @@ export const listAuditEntries = (api: ApiClient, filters: AuditFilters, cursor: 
 export interface VerifyResult {
   /** No entry is wrong; a log without entries holds too. */
   valid: boolean;
-  /** How many entries were read: all of them, those after a wrong one too. */
+  /** How many entries this piece of the check read, those after a wrong one too. */
   entries: number;
   /** The number of the first wrong entry; after a removed one, the entry that follows the gap. */
   brokenAtSeq: number | null;
+  /** Where the log goes on behind this piece; null at its end. */
+  next: VerifyFrom | null;
+}
+
+/** The entry a piece of the check starts after, with the hash it had. */
+export interface VerifyFrom {
+  after: number;
+  hash: string;
 }
 
 /**
  * Audit reads every entry of the tenant again: the numbers without a gap, each entry naming the hash of the one before,
- * each hash that of its entry. It runs one check of a tenant at a time and only a few in all; one more gets 503
- * verify_busy with the wait.
+ * each hash that of its entry. One request reads a limited number of them, and the whole log holds when every piece does.
+ * It runs one check of a tenant at a time and only a few in all; one more gets 503 verify_busy with the wait. A check
+ * ends when its caller hangs up.
  */
-export const verifyAuditChain = (api: ApiClient): Promise<VerifyResult> => api.get<VerifyResult>("/v1/audit/verify");
+export const verifyAuditChain = (api: ApiClient, from: VerifyFrom | null, signal?: AbortSignal): Promise<VerifyResult> =>
+  api.get<VerifyResult>("/v1/audit/verify", from ? { after: from.after, hash: from.hash } : undefined, signal);

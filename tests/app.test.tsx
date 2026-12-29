@@ -104,7 +104,7 @@ describe("without a session", () => {
 
 describe("the login", () => {
   it("ends on the page the user asked for, not on the start page", async () => {
-    const back = oidcUser({ roles: ["tenant-admin"], organization: [TENANT_ID], state: { returnTo: "/audit" } });
+    const back = oidcUser({ roles: ["tenant-admin"], organization: [TENANT_ID], state: { returnTo: "/audit", switchTo: { alias: TENANT_ID, name: "Acme Traders" } } });
     const oidc = createFakeOidc(back);
     oidc.signinCallback.mockResolvedValue(back);
     renderApp({ oidc, path: "/auth/callback?code=abc&state=xyz" });
@@ -257,8 +257,8 @@ describe("moving around", () => {
   });
 
   it("sends the callback address on to the start page", async () => {
-    renderApp({ user: traderOidc(), path: "/auth/callback" });
-    expect(await heading("Markets")).toBeInTheDocument();
+    renderApp({ user: platformAdminOidc(), path: "/auth/callback" });
+    expect(await heading("Tenants")).toBeInTheDocument();
   });
 
   it("answers an unknown address with 'page not found'", async () => {

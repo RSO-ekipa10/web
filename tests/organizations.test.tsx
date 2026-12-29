@@ -1,13 +1,14 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { NavigateFunction } from "react-router";
 import type { MyOrganization } from "../src/api/tenants";
 import { forgetPickerAsked, pickerAskedFor, rememberPickerAsked } from "../src/auth/organization-picker";
+import { tabOrganization } from "../src/auth/tab-organization";
 import { ORGANIZATIONS_PENDING_LIMIT_MS, ORGANIZATIONS_PENDING_WAIT_MS, ORGANIZATIONS_SOON_WAIT_MS, ORGANIZATIONS_SOON_WAITS } from "../src/organizations/OrganizationsContext";
 import { useFakeClock } from "./support/clock";
 import { contractHandler, reply, unavailable } from "./support/contract";
-import { createFakeOidc, oidcUser } from "./support/fake-oidc";
+import { createFakeOidc, oidcUser, renewTo } from "./support/fake-oidc";
 import {
   INVITE_CODE,
   market,
@@ -115,6 +116,30 @@ describe("the organization in the header", () => {
     expect(oidc.signinRedirect).toHaveBeenLastCalledWith(switchToGlobex("/wallet?tab=withdraw"));
   });
 
+  it("waits for the button when an arrow key has changed the choice, and takes it back with the choice", async () => {
+    const third = organization({ alias: "0193f1c2-7a4e-7c3b-9d51-2f6a8b0c4e99", tenantId: "0193f1c2-7a4e-7c3b-9d51-2f6a8b0c4e99", name: "Initech" });
+    memberships([organization(), otherOrganization(), third]);
+    const oidc = renderApp({ user: traderOidc(), path: "/wallet" });
+    const select = await switcher();
+    // jsdom leaves the choice to the browser, so the key and the change it makes are sent by hand.
+    const arrow = (value: string) => {
+      fireEvent.keyDown(select, { key: "ArrowDown" });
+      fireEvent.change(select, { target: { value } });
+    };
+
+    arrow(otherOrganization().alias);
+    expect(header().getByRole("button", { name: "Switch" })).toBeInTheDocument();
+    arrow(third.alias);
+    expect(select).toHaveValue(third.alias);
+    arrow(organization().alias);
+    expect(header().queryByRole("button", { name: "Switch" })).not.toBeInTheDocument();
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+
+    arrow(otherOrganization().alias);
+    await typing().click(header().getByRole("button", { name: "Switch" }));
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith(switchToGlobex("/wallet"));
+  });
+
   it("asks the identity provider once more when the token names none of several memberships", async () => {
     memberships([organization(), otherOrganization()]);
     let navigate!: NavigateFunction;
@@ -126,6 +151,22 @@ describe("the organization in the header", () => {
     await act(() => navigate("/profile"));
     await screen.findByRole("heading", { level: 1, name: "Profile" });
     expect(oidc.signinRedirect).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks again on the next page when the sign-in for the picker could not start", async () => {
+    memberships([organization(), otherOrganization()]);
+    let navigate!: NavigateFunction;
+    const oidc = createFakeOidc(newcomerOidc());
+    oidc.signinRedirect.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    renderApp({ oidc, path: "/wallet", onNavigate: (to) => (navigate = to) });
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledTimes(1));
+    await settled();
+    expect(oidc.signinRedirect).toHaveBeenCalledTimes(1);
+    expect(pickerAskedFor(USER_ID)).toBe(false);
+
+    await act(() => navigate("/profile"));
+    await waitFor(() => expect(oidc.signinRedirect).toHaveBeenCalledTimes(2));
+    expect(pickerAskedFor(USER_ID)).toBe(true);
   });
 
   it("does not ask for a single membership, which the first token already names", async () => {
@@ -192,6 +233,55 @@ describe("the organization in the header", () => {
   });
 });
 
+describe("a failed read while the identity provider catches up", () => {
+  it("does not end the waiting", async () => {
+    useFakeClock();
+    let reads = 0;
+    server.use(
+      contractHandler("listMyOrganizations", () => {
+        reads += 1;
+        if (reads === 2) return unavailable("database_unavailable");
+        return reply(200, { items: [organization(), otherOrganization()], nextCursor: null, identityPending: reads === 1 });
+      }),
+    );
+    renderApp({ user: traderOidc(), path: "/wallet" });
+
+    expect(await switcher()).toBeDisabled();
+    await advance(ORGANIZATIONS_PENDING_WAIT_MS);
+    await waitFor(() => expect(reads).toBe(2));
+    await advance(ORGANIZATIONS_PENDING_WAIT_MS);
+    await waitFor(async () => expect(await switcher()).toBeEnabled());
+    expect(reads).toBe(3);
+  });
+});
+
+describe("a switch that cannot start because the identity provider is away", () => {
+  const stalled = "The sign-in could not start.";
+
+  it("is told under the select, which keeps the organization and can be used again", async () => {
+    memberships([organization(), otherOrganization()]);
+    const oidc = renderApp({ user: traderOidc(), path: "/wallet" });
+    oidc.signinRedirect.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+    const select = await switcher();
+    await typing().selectOptions(select, "Globex · Tenant admin");
+    expect(await inHeader((h) => h.getByRole("alert"))).toHaveTextContent(stalled);
+    expect(select).toHaveValue(organization().alias);
+
+    await typing().selectOptions(select, "Globex · Tenant admin");
+    expect(oidc.signinRedirect).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(header().queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  it("is told over the list of the profile", async () => {
+    memberships([organization(), otherOrganization()]);
+    const oidc = renderApp({ user: traderOidc(), path: "/profile" });
+    oidc.signinRedirect.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await typing().click(await screen.findByRole("button", { name: "Switch to Globex" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(stalled);
+  });
+});
+
 describe("a switch the identity provider refuses", () => {
   it("says so over the page it comes back to, in the old organization, and not on the next page", async () => {
     // Globex removed the user meanwhile: the list no longer has it, and the token of the switch names no organization.
@@ -212,6 +302,48 @@ describe("a switch the identity provider refuses", () => {
     await act(() => navigate("/profile"));
     await screen.findByRole("heading", { level: 1, name: "Profile" });
     expect(screen.queryByText(/Could not switch/)).not.toBeInTheDocument();
+  });
+});
+
+describe("a tab left behind by another one that switched", () => {
+  /** What Keycloak renews this tab's token to: Acme without the role, and Globex, where the other tab is. */
+  const mixed = () => oidcUser({ sub: USER_ID, organization: { [OTHER_TENANT_ID]: { groups: ["/tenant-admin"] }, [organization().alias]: {} } });
+
+  it("says so instead of the page, and goes back by name to the same page when asked", async () => {
+    memberships([organization(), otherOrganization()]);
+    const oidc = renderApp({ user: traderOidc(), path: "/wallet?tab=withdraw" });
+    await switcher();
+    // Noted a moment after the select is there.
+    await waitFor(() => expect(tabOrganization()?.name).toBe("Acme Traders"));
+
+    renewTo(oidc, mixed());
+    await act(() => Promise.resolve(oidc.emit.expiring()));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Another tab has moved on" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("This tab was in Acme Traders");
+    expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+    await settled();
+    expect(oidc.signinRedirect).not.toHaveBeenCalled();
+
+    oidc.signinRedirect.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await typing().click(screen.getByRole("button", { name: "Go back to Acme Traders" }));
+    expect(await screen.findByText("The sign-in could not start.")).toBeInTheDocument();
+    await typing().click(screen.getByRole("button", { name: "Go back to Acme Traders" }));
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith({
+      state: { returnTo: "/wallet?tab=withdraw", switchTo: { alias: organization().alias, name: "Acme Traders" } },
+      scope: `openid profile email chance-organization:${organization().alias}`,
+    });
+  });
+
+  it("offers the choice of an organization to who cannot go back", async () => {
+    memberships([organization(), otherOrganization()]);
+    const oidc = renderApp({ user: traderOidc(), path: "/wallet" });
+    await switcher();
+    renewTo(oidc, mixed());
+    await act(() => Promise.resolve(oidc.emit.expiring()));
+
+    await typing().click(await screen.findByRole("button", { name: "Choose an organization" }));
+    expect(oidc.signinRedirect).toHaveBeenLastCalledWith({ state: { returnTo: "/" } });
   });
 });
 
@@ -696,6 +828,7 @@ describe("moving the session into the organization just joined or created", () =
 
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Switch to Globex" })).toHaveLength(2));
     expect(screen.queryByText("Moving you into Globex...")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("The sign-in could not start.");
     await typing().click(screen.getAllByRole("button", { name: "Switch to Globex" })[0]!);
     expect(oidc.signinRedirect).toHaveBeenCalledTimes(2);
     expect(oidc.signinRedirect).toHaveBeenLastCalledWith(intoGlobex);
@@ -768,5 +901,10 @@ describe("moving the session into the organization just joined or created", () =
 
     await advance(3 * ORGANIZATIONS_PENDING_WAIT_MS);
     expect(reads()).toBe(1 + ORGANIZATIONS_SOON_WAITS + longWaits);
+
+    expect(screen.getByText(/which takes longer than usual/)).toBeInTheDocument();
+    await typing().click(screen.getByRole("button", { name: "Read the list again" }));
+    await waitFor(() => expect(reads()).toBe(2 + ORGANIZATIONS_SOON_WAITS + longWaits));
+    expect(await screen.findByText(/the list checks by itself/)).toBeInTheDocument();
   });
 });

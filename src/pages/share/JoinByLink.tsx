@@ -3,9 +3,11 @@ import { useNavigate } from "react-router";
 import { useApi } from "../../api/ApiContext";
 import { ApiError } from "../../api/errors";
 import { joinByShareLink } from "../../api/tenants";
-import { ProblemDisplay } from "../../components/ProblemDisplay";
+import { ChangeProblem } from "../../components/ChangeProblem";
 import { StatusMessage } from "../../components/StatusMessage";
 import { useFocusBack } from "../../lib/focus";
+import { useLostTries } from "../../lib/lost-tries";
+import type { ChangeFailure } from "../../lib/lost-tries";
 import type { JoinedState } from "../../organizations/joined";
 import { useOrganizations } from "../../organizations/OrganizationsContext";
 
@@ -29,7 +31,8 @@ export function JoinByLink({ token, name }: { token: string; name: string }) {
   const navigate = useNavigate();
   const { handOver } = useOrganizations();
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<unknown>(null);
+  const [failure, setFailure] = useState<ChangeFailure | null>(null);
+  const tries = useLostTries();
   const button = useRef<HTMLButtonElement>(null);
   useFocusBack(busy, button);
 
@@ -42,12 +45,12 @@ export function JoinByLink({ token, name }: { token: string; name: string }) {
       const state: JoinedState = { role, tenantId, marketId, already: !joined };
       void navigate("/profile", { state: { joined: state } });
     } catch (error) {
-      setFailure(error);
+      setFailure(tries.failed("join", error));
       setBusy(false);
     }
   }
 
-  const advice = adviceFor(failure);
+  const advice = adviceFor(failure?.error);
   return (
     <>
       <p>With this link you can join {name}. You become a trader there and trade with credits of that organization only.</p>
@@ -57,7 +60,7 @@ export function JoinByLink({ token, name }: { token: string; name: string }) {
         </button>
       </div>
       {busy ? <StatusMessage>{`Joining ${name}...`}</StatusMessage> : null}
-      {failure ? <ProblemDisplay error={failure} heading="You could not join" showTitle={false} /> : null}
+      {failure ? <ChangeProblem failure={failure} refused="You could not join" done="you joined" again="Press the button again. If you are a member already, that changes nothing." showTitle={false} /> : null}
       {advice ? <p>{advice}</p> : null}
     </>
   );

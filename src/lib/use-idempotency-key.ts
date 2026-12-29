@@ -23,8 +23,8 @@ interface PageMemory {
   kept: Map<string, Attempt>;
   /** The kept ones that had to make room in the storage. */
   displaced: Set<string>;
-  /** Of the last keyFor. */
-  last: { signature: string; attempt: Attempt } | null;
+  /** Of the last keyFor; `again`: an earlier request has gone out under this key. */
+  last: { signature: string; attempt: Attempt; again: boolean } | null;
 }
 
 const isUsable = ({ at }: Attempt): boolean => Date.now() - at < KEY_LIFETIME_MS;
@@ -80,8 +80,9 @@ function changeStored(name: string | null, { kept, displaced }: PageMemory, chan
  *
  * A signature holds what the request asks for, e.g. "deposit:1250": the same signature is the same request. Its key stays
  * after an answer that leaves the outcome unknown (ApiError.outcomeUnknown) and after one that asks for the same request
- * later (429, 503). The service then finishes the first try instead of starting a second deposit or purchase. Any other
- * answer settles the attempt, and the next submit gets a new key; so does a request that differs.
+ * later (429, 503), also when a repeat is then refused before the service looks at the key, for a session that ended for
+ * instance. The service then finishes the first try instead of starting a second deposit or purchase. Any other answer
+ * settles the attempt, and the next submit gets a new key; so does a request that differs.
  *
  * done() settles only the attempt of the last keyFor: a refusal of another amount in between does not forget an earlier
  * amount whose answer was lost. It returns whether the outcome of that attempt is unknown, which a repeat does not change
@@ -104,9 +105,10 @@ export function useIdempotencyKey(scope: string) {
       const page = memory.current.get(place) ?? { kept: readStored(name), displaced: new Set<string>(), last: null };
       memory.current.set(place, page);
       const known = page.kept.get(signature);
-      const attempt = known && isUsable(known) ? known : { key: newIdempotencyKey(), open: false, at: Date.now() };
+      const again = known !== undefined && isUsable(known);
+      const attempt = again ? known : { key: newIdempotencyKey(), open: false, at: Date.now() };
       page.kept.set(signature, attempt);
-      page.last = { signature, attempt };
+      page.last = { signature, attempt, again };
       changeStored(name, page, (stored) => {
         // As the newest one, and open from here on for whoever reads it after a reload, which would lose the answer.
         stored.delete(signature);
@@ -121,10 +123,11 @@ export function useIdempotencyKey(scope: string) {
     (error?: unknown): boolean => {
       const page = memory.current.get(place);
       if (!page?.last) return false;
-      const { signature, attempt } = page.last;
+      const { signature, attempt, again } = page.last;
       const refusal = error instanceof ApiError ? error : null;
       attempt.open = error !== undefined && (isOutcomeUnknown(error) || (attempt.open && refusal !== null && refusal.refusedUnseen));
-      const settled = !attempt.open && !refusal?.isRetryable;
+      // A repeat refused before the service looked for the first try says nothing about that one, which may be waiting there.
+      const settled = !attempt.open && !refusal?.isRetryable && !(again && refusal?.refusedUnseen);
       if (settled && page.kept.get(signature) === attempt) page.kept.delete(signature);
       changeStored(name, page, (stored) => {
         // The answer may come after the form is gone, and a later form may have dropped this attempt or begun another.

@@ -6,6 +6,9 @@ export interface SwitchTarget {
   name: string;
 }
 
+/** Stands in for the name where only the alias is known: a token has no names. */
+export const UNNAMED_ORGANIZATION = "your organization";
+
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
 // Both states come from storage (the library's, the history's), so their shape is checked, not assumed.

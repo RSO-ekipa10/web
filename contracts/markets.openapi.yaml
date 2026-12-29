@@ -49,6 +49,8 @@ info:
     Errors and headers
     - Errors are RFC 9457 `application/problem+json` documents with a stable `code`. The problem `type` is
       `urn:chance:problem:<code with dashes>`, for example `urn:chance:problem:insufficient-credits`.
+    - Creating a market and making a share link answer `429` with `Retry-After` when as many were made in the last 24
+      hours as the service allows (`market_limit_reached`, `share_link_limit_reached`).
     - Every authenticated endpoint can answer `503` with `Retry-After`. The causes are: the identity provider's
       signing keys cannot be fetched (`identity_provider_unavailable`), the caller's tenant is not yet set up in this
       service (`tenant_not_ready`), the service's database is out of reach or too busy (`database_unavailable`), and,
@@ -165,6 +167,7 @@ paths:
         `closeTime` has to be later than now plus the configured lead time (5 minutes by default) and no more than
         366 days ahead. `fundingAmount` is a whole number of credits inside the configured limits (100 to 100000 by
         default). `sharing` cannot be changed later. Fields that are not in the schema are rejected.
+        An organization can make 50 markets (the default) in 24 hours, whatever becomes of them.
       requestBody:
         required: true
         content:
@@ -232,6 +235,8 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
+        "429":
+          $ref: "#/components/responses/DailyLimitReached"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /v1/markets/{id}:
@@ -311,7 +316,9 @@ paths:
           unknown, so the market stays `opening` (202). The service keeps repeating the same call in the background
           until it learns the outcome.
 
-        If the market is already `opening`, the answer is 202 immediately and no new call is made.
+        If the market is already `opening`, the answer is 202 immediately and no new call is made. A draft whose
+        `closeTime` has passed can no longer be opened (400, code `validation_failed`, field `closeTime`); no credits
+        are taken.
       parameters:
         - $ref: "#/components/parameters/MarketId"
       responses:
@@ -611,6 +618,8 @@ paths:
       description: |
         Allowed for whomever the market's sharing policy names, with one of the link types it lists. The market has to be
         open, closed or resolved. The answer holds the token, which cannot be read again. ShareLinkCreated is published.
+        One person can have 20 active links to a market; revoking one, or its expiry, makes room for the next.
+        One person can make 50 links (the default) in 24 hours, to all markets together and ended ones included.
       parameters:
         - $ref: "#/components/parameters/MarketId"
       requestBody:
@@ -694,13 +703,38 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          $ref: "#/components/responses/InvalidState"
+          description: |
+            The market's status does not allow it (code `invalid_state`), or the caller has 20 active links to this
+            market already (code `too_many_share_links`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                notShareable:
+                  value:
+                    type: urn:chance:problem:invalid-state
+                    title: Conflict
+                    status: 409
+                    detail: A market that is draft cannot be shared yet
+                    instance: /v1/markets/019ad2e0-13f7-7c44-8a6b-0d9e2f5b7a10/share-links
+                    code: invalid_state
+                tooManyLinks:
+                  value:
+                    type: urn:chance:problem:too-many-share-links
+                    title: Conflict
+                    status: 409
+                    detail: You already have 20 active links to this market; revoke one to make another
+                    instance: /v1/markets/019ad2e0-13f7-7c44-8a6b-0d9e2f5b7a10/share-links
+                    code: too_many_share_links
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "414":
           $ref: "#/components/responses/UriTooLong"
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
+        "429":
+          $ref: "#/components/responses/DailyLimitReached"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
     get:
@@ -1193,6 +1227,17 @@ components:
                 errors:
                   - field: closeTime
                     message: closeTime has to lie more than 5 minutes ahead
+            closeTimePassed:
+              value:
+                type: urn:chance:problem:validation-failed
+                title: Bad Request
+                status: 400
+                detail: Some fields of the request are not acceptable
+                instance: /v1/markets/019ad2e0-13f7-7c44-8a6b-0d9e2f5b7a10/open
+                code: validation_failed
+                errors:
+                  - field: closeTime
+                    message: The closeTime of this market has passed, so it can no longer be opened
             malformed:
               value:
                 type: urn:chance:problem:bad-request
@@ -1340,14 +1385,6 @@ components:
                 detail: The market was changed by another request and is now resolved
                 instance: /v1/markets/019ad2e0-13f7-7c44-8a6b-0d9e2f5b7a10/resolve
                 code: invalid_state
-            notShareable:
-              value:
-                type: urn:chance:problem:invalid-state
-                title: Conflict
-                status: 409
-                detail: A market that is draft cannot be shared yet
-                instance: /v1/markets/019ad2e0-13f7-7c44-8a6b-0d9e2f5b7a10/share-links
-                code: invalid_state
     PayloadTooLarge:
       description: The request body is larger than 16 KiB (code `bad_request`)
       content:
@@ -1387,13 +1424,45 @@ components:
             detail: Unsupported Media Type
             instance: /v1/markets
             code: bad_request
+    DailyLimitReached:
+      description: |
+        As many were made in the last 24 hours as the service allows, and nothing was stored. There is room for one more
+        after the number of seconds in `Retry-After`. The `code` tells what was counted:
+        - `market_limit_reached`: the markets of the caller's organization.
+        - `share_link_limit_reached`: the share links the caller has made, to all markets together.
+      headers:
+        Retry-After:
+          description: Number of seconds to wait before trying again
+          schema:
+            type: integer
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            market_limit_reached:
+              value:
+                type: urn:chance:problem:market-limit-reached
+                title: Too Many Requests
+                status: 429
+                detail: This organization has made 50 markets in the last 24 hours; try again later
+                instance: /v1/markets
+                code: market_limit_reached
+            share_link_limit_reached:
+              value:
+                type: urn:chance:problem:share-link-limit-reached
+                title: Too Many Requests
+                status: 429
+                detail: You have made 50 share links in the last 24 hours; try again later
+                instance: /v1/markets/019ad2e0-13f7-7c44-8a6b-0d9e2f5b7a10/share-links
+                code: share_link_limit_reached
     ServiceUnavailable:
       description: |
         The service cannot answer now. Retry after the number of seconds in `Retry-After`. The `code` tells the cause:
         - `identity_provider_unavailable`: the identity provider's signing keys cannot be fetched, so the token cannot
           be verified. This does not mean the token is bad. A token that is expired, badly signed, from the wrong
           issuer or audience, malformed or signed with an unknown key id gets `401` instead.
-        - `tenant_not_ready`: the caller's tenant is not yet set up in this service.
+        - `tenant_not_ready`: the caller's tenant is not yet set up in this service, or its schema is lost and has to be restored.
         - `trading_unavailable` (only when opening): trading could not be called and nothing was sent. The market is
           back in draft.
         - `database_unavailable`: the service's database is out of reach or too busy. Only here may a change have been
@@ -1487,6 +1556,7 @@ components:
             - tenant_not_ready
             - tenant_suspended
             - share_link_not_permitted
+            - too_many_share_links
         organization:
           type: object
           description: Only with the code `share_link_not_permitted`

@@ -64,7 +64,7 @@
           "pattern": "^(https?://[A-Za-z0-9._-]{1,253}(:[0-9]{1,5})?(/.*)?)?$"
         },
         "clientId": { "type": "string", "minLength": 1 },
-        "apiBase": { "type": "string", "pattern": "^(https?://[^\\s]+)?$" },
+        "apiBase": { "type": "string", "pattern": "^(/[^/\\s\\\\][^\\s\\\\]*)?$" },
         "depositSuccessPath": { "$ref": "#/definitions/sitePath" },
         "depositCancelPath": { "$ref": "#/definitions/sitePath" },
         "auditExportUrl": {
