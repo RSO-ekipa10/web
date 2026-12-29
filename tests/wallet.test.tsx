@@ -195,16 +195,16 @@ describe("deposit", () => {
     expect(goToExternal).not.toHaveBeenCalled();
   });
 
-  it("says how long to wait when the hour is used up", async () => {
-    const hourUsedUp = problem(429, "Too Many Requests", { code: "too_many_deposits", detail: "The user has made too many deposits in the last hour; try again later" });
-    server.use(contractHandler("createDeposit", () => reply(429, hourUsedUp, { headers: { "Retry-After": "1500" } })));
+  it("says how long to wait when the day is used up", async () => {
+    const dayUsedUp = problem(429, "Too Many Requests", { code: "too_many_deposits", detail: "The user has made too many deposits in the last 24 hours; try again later" });
+    server.use(contractHandler("createDeposit", () => reply(429, dayUsedUp, { headers: { "Retry-After": "30600" } })));
     renderApp({ user: traderOidc(), path: "/wallet" });
     await startDeposit("300");
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("The deposit was not started");
-    expect(alert).toHaveTextContent("too many deposits in the last hour");
-    expect(alert).toHaveTextContent("Try again in about 25 minutes");
+    expect(alert).toHaveTextContent("too many deposits in the last 24 hours");
+    expect(alert).toHaveTextContent("Try again in about 9 hours");
     expect(alert).not.toHaveTextContent("Too Many Requests");
   });
 
@@ -550,15 +550,15 @@ describe("withdrawal", () => {
     expect(keys[1]).not.toBe(keys[0]);
   });
 
-  it("says how long to wait when the hour is used up", async () => {
-    const hourUsedUp = problem(429, "Too Many Requests", { code: "too_many_withdrawals", detail: "The user has made too many withdrawals in the last hour; try again later" });
-    server.use(contractHandler("createWithdrawal", () => reply(429, hourUsedUp, { headers: { "Retry-After": "600" } })));
+  it("says how long to wait when the day is used up", async () => {
+    const dayUsedUp = problem(429, "Too Many Requests", { code: "too_many_withdrawals", detail: "The user has made too many withdrawals in the last 24 hours; try again later" });
+    server.use(contractHandler("createWithdrawal", () => reply(429, dayUsedUp, { headers: { "Retry-After": "600" } })));
     renderApp({ user: traderOidc(), path: "/wallet" });
 
     await withdraw("500");
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("The withdrawal was not made");
-    expect(alert).toHaveTextContent("too many withdrawals in the last hour");
+    expect(alert).toHaveTextContent("too many withdrawals in the last 24 hours");
     expect(alert).toHaveTextContent("Try again in about 10 minutes");
     expect(alert).not.toHaveTextContent("Too Many Requests");
   });
