@@ -189,6 +189,7 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
   }, [pathname, search]);
   const [session, setSession] = useState<Session>(LOADING);
   const started = useRef<Promise<void>>(undefined);
+  const starting = useRef(true);
   const inFlight = useRef<Promise<User | null>>(undefined);
   /** The last renewal was refused: its refresh token is spent. */
   const refused = useRef(false);
@@ -398,7 +399,13 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
         if (!isRefusal(error)) throw new Error(UNREACHABLE, { cause: error });
         await endSession();
       }
-    })().catch((error: unknown) => setSession(broken(error)));
+    })().then(
+      () => {
+        starting.current = false;
+      },
+      // A start that fails says so until the page is loaded again.
+      (error: unknown) => setSession(broken(error)),
+    );
   }, [manager, navigate, renew, login, goOn, endSession]);
 
   useEffect(() => {
@@ -408,6 +415,8 @@ export function AuthProvider({ manager, children }: { manager: OidcClient; child
       manager.events.addUserUnloaded(() => setSession(signedOut())),
       // A renewal that is still trying has the last word; its new user arrives through "loaded".
       manager.events.addAccessTokenExpired(() => {
+        // Of the session from before, a second after it was read: what becomes of it is the start's to say.
+        if (starting.current) return;
         if (inFlight.current === undefined) void endSession();
         else void inFlight.current.catch(() => null).then((user) => (user === null ? endSession() : undefined));
       }),
