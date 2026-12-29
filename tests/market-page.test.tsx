@@ -231,6 +231,20 @@ describe("running a market", () => {
     expect(screen.getByText("Nothing was taken from your balance.")).toBeInTheDocument();
   });
 
+  it("asks nobody to open a draft again whose funding was refused after its close time", async () => {
+    useFakeClock();
+    const soon = new Date(Date.now() + 60_000).toISOString();
+    marketReads(market({ status: "opening", openedAt: null, closeTime: soon }), draft({ version: 3, closeTime: PAST }));
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    expect(await screen.findByText(/Trading is taking the funding/)).toBeInTheDocument();
+
+    await act(() => vi.advanceTimersByTimeAsync(OPENING_POLL_MS));
+
+    expect(await screen.findByText(/^Trading did not take the funding/)).toBeInTheDocument();
+    expect(screen.getByText(/The close time of this draft has passed/)).toBeInTheDocument();
+    expect(screen.queryByText(/open it again/)).not.toBeInTheDocument();
+  });
+
   it("follows an opening whose funding is still under way until the market is open", async () => {
     useFakeClock();
     const reads = marketReads(draft(), market({ status: "opening" }), market());

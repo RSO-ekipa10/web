@@ -227,7 +227,8 @@ export function MarketPage() {
       ) : null}
       {loaded.unfunded ? (
         <p className="notice-box" role="status">
-          Trading did not take the funding, so the market is a draft again and nothing was taken from the balance. Check that its creator has at least {formatCredits(market.fundingAmount)}, then open it again.
+          Trading did not take the funding, so the market is a draft again and nothing was taken from the balance.
+          {tooLate ? null : <> Check that its creator has at least {formatCredits(market.fundingAmount)}, then open it again.</>}
         </p>
       ) : null}
       {error ? <ProblemDisplay error={error} heading="Could not read the market again" /> : null}
