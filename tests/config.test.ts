@@ -8,7 +8,7 @@ describe("parseConfig", () => {
     const file = {
       issuer: ISSUER,
       clientId: "web-staging",
-      apiBase: "https://api.chance.test",
+      apiBase: "/edge",
       depositSuccessPath: "/paid",
       depositCancelPath: "/not-paid",
       auditExportUrl: "https://export.chance.test/api/audit-export",
@@ -33,7 +33,6 @@ describe("parseConfig", () => {
 
   it("drops trailing slashes from the issuer and the API prefix", () => {
     expect(parseConfig({ issuer: `${ISSUER}/` }).issuer).toBe(ISSUER);
-    expect(parseConfig({ issuer: ISSUER, apiBase: "https://api.chance.test//" }).apiBase).toBe("https://api.chance.test");
     expect(parseConfig({ issuer: ISSUER, apiBase: "/edge/" }).apiBase).toBe("/edge");
   });
 
@@ -55,7 +54,7 @@ describe("parseConfig", () => {
   it.each([
     ["apiBase", "v1"],
     ["apiBase", "//elsewhere.test"],
-    ["apiBase", "ws://api.chance.test"],
+    ["apiBase", "https://api.chance.test"],
     ["depositSuccessPath", "paid"],
     ["depositSuccessPath", "https://elsewhere.test/paid"],
     ["depositCancelPath", "//elsewhere.test/x"],

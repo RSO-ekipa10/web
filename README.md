@@ -94,7 +94,7 @@ read it again.
 |---|---|---|---|
 | `issuer` | yes | none | The Keycloak realm that issues the tokens, e.g. `https://chance.example/realms/chance` |
 | `clientId` | no | `web` | The realm's public client for this app |
-| `apiBase` | no | `""` | Put in front of every API path; empty keeps the calls on this origin, the normal case |
+| `apiBase` | no | `""` | A path put in front of every API path, e.g. `/edge`; empty is the normal case. The API is always on this origin: the page's policy allows calls to no other |
 | `depositSuccessPath` | no | `/deposits/success` | Where the payment page returns the buyer after paying; the path of payments' `DEPOSIT_SUCCESS_URL` |
 | `depositCancelPath` | no | `/deposits/cancelled` | The same after declining; the path of payments' `DEPOSIT_CANCEL_URL` |
 | `auditExportUrl` | no | none | The audit-export function, e.g. `https://chance-audit-export.example/api/audit-export`, without a query, a fragment or a user. It gets the user's token, so it is `https`, or plain `http` on `localhost` or `127.0.0.1` for a local function host (the chart takes `https` only). The audit page offers its Export only when it is set; its origin joins `connect-src` when the container starts; `public/config.json` leaves it out |
