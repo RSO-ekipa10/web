@@ -73,6 +73,20 @@ describe("the key of an attempt", () => {
     },
   );
 
+  it.each([
+    ["does not get that far", failed(401, "unauthorized"), true],
+    ["is refused for good", failed(409, "too_many_open_deposits"), false],
+  ])("of a request that waits at the service: a repeat that %s", (_repeat, refusal, kept) => {
+    expect(after(failed(503, "provider_unavailable"), refusal)).toEqual({ unknown: false, kept });
+  });
+
+  it("is not kept for a request that never got that far itself", () => {
+    const { keyFor, done } = form();
+    const first = keyFor("buy:30");
+    done(failed(401, "unauthorized"));
+    expect(keyFor("buy:30")).not.toBe(first);
+  });
+
   it("is settled by a repeat that the service refuses after it found no first try", () => {
     expect(after(failed(504), failed(409, "insufficient_credits"))).toEqual({ unknown: false, kept: false });
     expect(after(failed(504), failed(503, "orders_paused"))).toEqual({ unknown: false, kept: true });
