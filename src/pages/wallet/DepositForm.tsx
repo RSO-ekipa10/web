@@ -87,6 +87,7 @@ export function DepositForm() {
   const refusal = failure?.error instanceof ApiError ? failure.error.code : null;
   const paused = refusal === "deposits_paused";
   const tooMany = refusal === "too_many_open_deposits";
+  const hourUsedUp = refusal === "too_many_deposits";
   const changeAmount = (value: string) => {
     setAmountText(value);
     setFieldError(null);
@@ -110,7 +111,7 @@ export function DepositForm() {
           advice="You were not charged: you pay only on the payment page. Press the button again with the same amount, and the same deposit goes on."
         />
       ) : failure ? (
-        <ProblemDisplay error={failure.error} heading="The deposit was not started" showTitle={!paused && !tooMany} />
+        <ProblemDisplay error={failure.error} heading="The deposit was not started" showTitle={!paused && !tooMany && !hourUsedUp} />
       ) : null}
       {paused ? <p>You were not charged. Deposits you have already started go on.</p> : null}
       {tooMany ? <TooManyDeposits /> : null}

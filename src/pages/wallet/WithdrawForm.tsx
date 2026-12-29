@@ -20,6 +20,7 @@ import { WithdrawalProgress } from "./WithdrawalProgress";
 const STORED_REFUSALS = new Set(["insufficient_credits", "trading_unavailable"]);
 
 const isPaused = (error: unknown): boolean => error instanceof ApiError && error.code === "withdrawals_paused";
+const isHourUsedUp = (error: unknown): boolean => error instanceof ApiError && error.code === "too_many_withdrawals";
 
 function adviceFor(error: unknown): string | null {
   if (!(error instanceof ApiError)) return null;
@@ -161,7 +162,7 @@ export function WithdrawForm({ withdrawable = null }: { withdrawable?: number | 
           whether the credits were taken.
         </p>
       ) : null}
-      {failure ? <ProblemDisplay error={failure} heading="The withdrawal was not made" showTitle={!isPaused(failure)} /> : null}
+      {failure ? <ProblemDisplay error={failure} heading="The withdrawal was not made" showTitle={!isPaused(failure) && !isHourUsedUp(failure)} /> : null}
       {advice ? <p>{advice}</p> : null}
       {withdrawals.map(({ made, repeated }) => (
         <WithdrawalProgress key={made.id} initial={made} repeated={repeated} onUnderWay={track} />
