@@ -66,6 +66,16 @@ interface Loaded {
   market: Market | null;
   error: unknown;
   loading: boolean;
+  /** Trading did not take the funding after all: the market was opening and is a draft again. */
+  unfunded: boolean;
+}
+
+/** What a read brings. One that started before an action can end after its answer and has the older state then. */
+function afterRead(previous: Loaded, read: Market): Loaded {
+  const known = previous.market?.id === read.id ? previous.market : null;
+  const market = known !== null && known.version > read.version ? known : read;
+  const unfunded = market.status === "draft" && (known?.status === "opening" || (known?.status === "draft" && previous.unfunded));
+  return { market, error: null, loading: false, unfunded };
 }
 
 /** One market (GET /v1/markets/{id}): what it trades at, a trader's purchases and sales while it is open, a tenant admin's actions. */
@@ -75,7 +85,7 @@ export function MarketPage() {
   const { user } = useAuth();
   const { refresh } = useBalanceSignal();
   const created = (useLocation().state as { created?: boolean } | null)?.created === true;
-  const [loaded, setLoaded] = useState<Loaded>({ market: null, error: null, loading: true });
+  const [loaded, setLoaded] = useState<Loaded>({ market: null, error: null, loading: true, unfunded: false });
   const [round, setRound] = useState(0);
   // With its market: a sequence counts within one market, and the page can move on to another.
   const [traded, setTraded] = useState<{ marketId: string; sequence: number } | null>(null);
@@ -96,7 +106,7 @@ export function MarketPage() {
     const controller = new AbortController();
     getMarket(api, marketId, controller.signal).then(
       (market) => {
-        if (!controller.signal.aborted) setLoaded({ market, error: null, loading: false });
+        if (!controller.signal.aborted) setLoaded((previous) => afterRead(previous, market));
       },
       (error: unknown) => {
         if (!controller.signal.aborted) setLoaded((previous) => ({ ...previous, error, loading: false }));
@@ -214,6 +224,11 @@ export function MarketPage() {
           The market is a draft. Open it to fund it from your balance and let the members trade.
         </p>
       ) : null}
+      {loaded.unfunded ? (
+        <p className="notice-box" role="status">
+          Trading did not take the funding, so the market is a draft again and nothing was taken from the balance. Check that its creator has at least {formatCredits(market.fundingAmount)}, then open it again.
+        </p>
+      ) : null}
       {error ? <ProblemDisplay error={error} heading="Could not read the market again" /> : null}
       <div key={market.id} className={panel ? "market-layout market-layout-trading" : "market-layout"}>
         <div className="market-main">
@@ -254,7 +269,7 @@ export function MarketPage() {
             <p className="notice">Tenant admins run the organization's markets and do not trade in them.</p>
           ) : null}
           {isAdmin && user ? (
-            <AdminActions market={market} userId={user.id} onChange={(next) => setLoaded({ market: next, error: null, loading: false })} onStale={reload} />
+            <AdminActions market={market} userId={user.id} onChange={(next) => setLoaded({ market: next, error: null, loading: false, unfunded: false })} onStale={reload} />
           ) : null}
           {user ? <ShareMarket key={market.id} market={market} userId={user.id} isAdmin={isAdmin} /> : null}
         </div>

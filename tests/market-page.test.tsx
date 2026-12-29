@@ -219,6 +219,64 @@ describe("running a market", () => {
     expect(reads()).toBe(3);
   });
 
+  it("says so when trading refuses the funding after all, until the market is opened again", async () => {
+    useFakeClock();
+    const opening = market({ status: "opening", openedAt: null });
+    marketReads(draft(), opening, draft({ version: 3 }));
+    server.use(contractHandler("openMarket", () => reply(202, opening)));
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    const user = typing();
+    const open = async () => {
+      await user.click(within(await actions()).getByRole("button", { name: "Open the market" }));
+      await user.click(screen.getByRole("button", { name: "Open it" }));
+    };
+
+    await open();
+    expect(await screen.findByText(/Trading is taking the funding/)).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(OPENING_POLL_MS));
+    await act(() => vi.advanceTimersByTimeAsync(OPENING_POLL_MS));
+    const said = /Trading did not take the funding, so the market is a draft again and nothing was taken from the balance\. .* at least 1,000 credits/;
+    expect(await screen.findByText(said)).toHaveAttribute("role", "status");
+
+    server.use(contractHandler("openMarket", () => reply(202, market({ status: "opening", openedAt: null, version: 4 }))));
+    await open();
+    await waitFor(() => expect(screen.queryByText(said)).not.toBeInTheDocument());
+  });
+
+  it("does not go back to an older state when a slow read ends after an action", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let reads = 0;
+    let closings = 0;
+    server.use(
+      contractHandler("getMarket", async () => {
+        reads += 1;
+        if (reads === 2) await held;
+        return reply(200, market());
+      }),
+      http.post(`*/v1/markets/${MARKET_ID}/close`, () =>
+        ++closings === 1 ? new HttpResponse(null, { status: 504 }) : HttpResponse.json(market({ status: "closed", closedAt: "2027-03-31T12:00:00Z", version: 3 })),
+      ),
+    );
+    renderApp({ user: tenantAdminOidc(), path: PATH });
+    const user = typing();
+    const close = async () => {
+      await user.click(within(await actions()).getByRole("button", { name: "Close trading" }));
+      await user.click(within(screen.getByRole("group", { name: "Confirm" })).getByRole("button", { name: /close/i }));
+    };
+
+    await close();
+    await waitFor(() => expect(reads).toBe(2));
+    await close();
+    await waitFor(() => expect(details("Status")).toBe("Closed"));
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(details("Status")).toBe("Closed");
+    expect(screen.queryByRole("button", { name: "Close trading" })).not.toBeInTheDocument();
+  });
+
   it("keeps checking an opening that takes long, more slowly after the first minute, also after a failed read", async () => {
     useFakeClock();
     let failNext = false;
