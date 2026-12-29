@@ -19,7 +19,7 @@ gateway serves it as the backend of `/` (Service `web`) and routes `/v1/...` to 
 ## Run locally
 
 Node.js 24 or newer. Locally the app uses the same pieces as the other repositories: Keycloak from
-[`identity`](../identity) (`docker compose up -d --build` there; port 8081, realm imported with
+[`identity`](https://github.com/RSO-ekipa10/identity) (`docker compose up -d --build` there; port 8081, realm imported with
 `CHANCE_WEB_URL=http://localhost:5173`) and a gateway on `http://localhost:8000` that routes `/v1/...`.
 
 ```bash
